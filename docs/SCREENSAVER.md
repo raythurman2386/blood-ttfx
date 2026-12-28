@@ -1,0 +1,75 @@
+# KDE Plasma Wayland screensaver setup
+
+`tools/demo/install-screensaver.sh` installs a clean, user-level fullscreen ttfx
+screensaver on Fedora KDE Plasma Wayland without touching system files or needing sudo.
+
+It uses:
+
+- **swayidle** (Fedora package, `ext-idle-notify-v1`) to watch real Wayland idle time;
+- a dedicated **Konsole** fullscreen window with hidden menubar/toolbars/tabbar, no
+  transparency and a black `TTFX-Screensaver` color scheme;
+- `ttfx screensaver -i ravenwood.txt` with a different random effect each pass;
+- a **systemd user service** (`ttfx-screensaver.service`) enabled at login.
+
+On idle, the screensaver opens fullscreen. Pressing any key exits ttfx, and mouse/keyboard
+activity or a lock/suspend event stops the Konsole process and removes it cleanly. No
+desktop configuration or KDE lock-screen files are changed.
+
+## Install / update
+
+```sh
+tools/demo/install-screensaver.sh
+```
+
+Defaults: 300 s idle trigger, 3 s hold, speed 1, random effect each pass, Ravenwood ASCII
+art. Override at install time:
+
+```sh
+TTFX_IDLE_SECONDS=180 TTFX_HOLD_SECONDS=2 TTFX_EFFECT=aquarium tools/demo/install-screensaver.sh
+TTFX_EFFECT=waves TTFX_EFFECT_ARGS='--wave-count 2' tools/demo/install-screensaver.sh
+```
+
+If `swayidle` is not installed, the script uses it from `PATH`, an existing
+`~/.local/share/ttfx-screensaver/bin/swayidle`, `SWAYIDLE_BIN`, or downloads/extracts the
+Fedora RPM locally with `dnf download` + `rpm2cpio` (no root required).
+
+Installed paths:
+
+```text
+~/.local/share/ttfx-screensaver/
+  bin/ttfx, bin/swayidle, bin/run-inner
+  bin/start-screensaver.sh, bin/stop-screensaver.sh
+  art/ravenwood.txt, config.env, swayidle.conf
+~/.local/share/konsole/TTFX-Screensaver.colorscheme
+~/.config/systemd/user/ttfx-screensaver.service
+~/.local/bin/ttfx-screensaver
+~/.local/state/ttfx-screensaver/screensaver.log
+```
+
+## Commands
+
+```sh
+ttfx-screensaver start     # show the screensaver now
+ttfx-screensaver stop      # close it if running
+ttfx-screensaver status    # systemd user service status
+ttfx-screensaver restart   # reload swayidle after editing swayidle.conf / config.env
+ttfx-screensaver log       # last lines of the Konsole/ttfx log
+systemctl --user kill --signal=SIGUSR1 ttfx-screensaver.service  # test idle trigger now
+```
+
+Edit `~/.local/share/ttfx-screensaver/config.env` to change art/hold/speed/effect, then
+`ttfx-screensaver restart`. Edit `swayidle.conf` to change the idle timeout, then restart.
+
+## Uninstall
+
+```sh
+systemctl --user disable --now ttfx-screensaver.service
+rm -f ~/.config/systemd/user/ttfx-screensaver.service \
+      ~/.local/bin/ttfx-screensaver \
+      ~/.local/share/konsole/TTFX-Screensaver.colorscheme
+rm -rf ~/.local/share/ttfx-screensaver ~/.local/state/ttfx-screensaver
+systemctl --user daemon-reload
+```
+
+This is a screensaver, not a lock screen. Configure KDE's own screen locking separately if
+you want authentication after idle; the service stops its Konsole window on lock/suspend.

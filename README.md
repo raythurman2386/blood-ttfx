@@ -198,7 +198,7 @@ per ttfx's parity suites.
 | `host/src/` | `main.blood` CLI/dispatch/run loop, `tty_runtime.blood` terminal runtime, `wave0_tests.blood`, and `parsers/<name>.blood` for the 26 per-effect option parsers |
 | `tools/parity/` | Inputs, 230 cases / 460 golden rows, M0 hashes, `check.sh`, `m0_check.sh`, `compare_ref.sh`, `stdout_check.sh` |
 | `tools/bench/` | Benchmark harness (`bench.py`), inputs and `results.json` |
-| `tools/demo/` | Ravenwood screensaver launcher, non-PTY CLI smoke suite (`smoke.sh`), GIF renderer (`make_gif.py`) |
+| `tools/demo/` | Ravenwood screensaver launcher/installer, non-PTY CLI smoke suite (`smoke.sh`), GIF renderer (`make_gif.py`) |
 | `docs/` | `ARCHITECTURE.md`, `PARITY.md`, `CUSTOM_EFFECTS.md`, `EFFECTS_PLAN.md`, `BENCHMARKS.md`, `screenshots/`, `media/` |
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the module boundaries, data flow and
@@ -222,7 +222,9 @@ structs in namespace `ttfx`, implement `Effect` (and optionally `dispatch_callba
 `impl Effect`), then add a subcommand parser and dispatch branch in `host/src/main.blood`.
 `pulse` is the minimal worked example; `blooddrip`, `pipes` and `aquarium` are fuller
 original effects, documented in [docs/BLOODDRIP.md](docs/BLOODDRIP.md) and
-[docs/SCREENSAVERS.md](docs/SCREENSAVERS.md).
+[docs/SCREENSAVERS.md](docs/SCREENSAVERS.md). For a full-screen Linux/KDE Plasma Wayland
+screensaver setup, see [docs/SCREENSAVER.md](docs/SCREENSAVER.md) and
+`tools/demo/install-screensaver.sh`.
 
 ## License
 
