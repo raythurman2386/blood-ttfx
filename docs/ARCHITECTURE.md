@@ -10,7 +10,7 @@ only the host can touch files, stdio, terminals, clocks or processes.
 src/
   core/      low-level pure utilities (types, RNG, geometry, easing, graphics, hexterm)
   engine/    input preprocessing, model/state, stepping/rendering, parsers, particles/trees
-  effects/   all 37 effects plus the `pulse` custom-effect example
+  effects/   all 37 ttfx effects + original `blooddrip` + `pulse` custom example
   formats/   `.ttfx` motion-cartridge codec and standalone HTML exporter
   tests/     core, engine, format, Wave 0 and host-independent tests
 host/
@@ -52,7 +52,7 @@ docs/        architecture, parity, benchmarks, custom effects, roadmap and media
 
 | Task | Primary location |
 | --- | --- |
-| New effect | `src/effects/<name>.blood` (`namespace ttfx`, implement `Effect`), optional parser in `host/src/parsers/<name>.blood`, dispatch/help in `host/src/main.blood` |
+| New effect | `src/effects/<name>.blood` (`namespace ttfx`, implement `Effect`), optional parser in `host/src/parsers/<name>.blood`, dispatch/help in `host/src/main.blood`; see `blooddrip` and `pulse` examples |
 | Shared visual/motion/path/scene behavior | `src/engine/model.blood`, `src/engine/engine.blood` |
 | Input preprocessing/layout | `src/engine/input.blood` |
 | Color/gradient/easing/geometry/RNG helpers | `src/core/` |

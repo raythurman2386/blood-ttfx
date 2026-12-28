@@ -1,0 +1,138 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// CLI option parser for `ttfx blooddrip` (original custom effect).
+namespace ttfx_cli
+
+priv fn blooddrip_take_list(args: Vec<str>, start: u64) -> (Vec<str>, u64) {
+    let out: Vec<str> = []
+    let i: u64 = start
+    while i < args.len() {
+        let tok: str = args[i].clone()
+        if tok.len() > 1u64 && tok.byte(0u64) == 45u8 { break }
+        out.push(tok)
+        i += 1u64
+    }
+    (out, i)
+}
+
+priv fn blooddrip_need_value(args: Vec<str>, i: u64) -> Option<(str, u64)> {
+    if i >= args.len() { return .None }
+    .Some((args[i].clone(), i + 1u64))
+}
+
+priv fn blooddrip_parse_colors(vals: Vec<str>) -> Option<Vec<ttfx.Color>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<ttfx.Color> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_color_arg(vals[i].clone()) {
+            .Some(c) => out.push(c),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+priv fn blooddrip_append_colors(mut dest: Vec<ttfx.Color>, src: Vec<ttfx.Color>) {
+    let i: u64 = 0u64
+    while i < src.len() {
+        dest.push(src[i])
+        i += 1u64
+    }
+}
+
+pub fn parse_blooddrip_args(args: Vec<str>) -> Option<ttfx.BloodDripConfig> {
+    let cfg: ttfx.BloodDripConfig = ttfx.BloodDripConfig.default()
+    let seen_colors: bool = false
+    let seen_chance: bool = false
+    let seen_speed: bool = false
+    let seen_length: bool = false
+    let seen_delay: bool = false
+    let seen_symbol: bool = false
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a == "--blood-colors" {
+            let (vals, ni) = blooddrip_take_list(args, i + 1u64)
+            match blooddrip_parse_colors(vals) {
+                .Some(cs) => {
+                    if seen_colors {
+                        blooddrip_append_colors(mut cfg.blood_colors, cs)
+                    } else {
+                        cfg.blood_colors = cs
+                        seen_colors = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--drip-chance" {
+            if seen_chance { return .None }
+            match blooddrip_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_non_negative_ratio(v) {
+                        .Some(r) => cfg.drip_chance = r,
+                        .None => return .None,
+                    }
+                    seen_chance = true
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--drip-speed" {
+            if seen_speed { return .None }
+            match blooddrip_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_positive_float(v) {
+                        .Some(f) => cfg.drip_speed = f,
+                        .None => return .None,
+                    }
+                    seen_speed = true
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--drip-length" {
+            if seen_length { return .None }
+            match blooddrip_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_positive_int(v) {
+                        .Some(n) => cfg.drip_length = n,
+                        .None => return .None,
+                    }
+                    seen_length = true
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--drip-delay" {
+            if seen_delay { return .None }
+            match blooddrip_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_non_negative_int(v) {
+                        .Some(n) => cfg.drip_delay = n,
+                        .None => return .None,
+                    }
+                    seen_delay = true
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--drop-symbol" {
+            if seen_symbol { return .None }
+            match blooddrip_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_symbol(v) {
+                        .Some(s) => cfg.drop_symbol = s,
+                        .None => return .None,
+                    }
+                    seen_symbol = true
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else { return .None }
+    }
+    .Some(cfg)
+}

@@ -2,9 +2,14 @@
 
 ## Unreleased — 2026-12-28
 
+- Added original **`blooddrip`** effect (`src/effects/blooddrip.blood`,
+  `host/src/parsers/blooddrip.blood`): arterial-to-coagulated text tint, viscous bead
+  swell, gravity-accelerated drops, velocity-stretched trailing threads with pinch-off,
+  bottom splats/fade, configurable palette/chance/speed/length/delay/symbol, help/random
+  list wiring, docs (`docs/BLOODDRIP.md`) and unit/smoke coverage (90 tests).
 - Broad performance pass across all 37 benchmarked effects while preserving byte-exact
   parity (460/460 effect rows vs both ttfx engines, 112/112 M0, 164/164 stdout/stderr/frame
-  checks, 89/89 tests, clean lints):
+  checks, 90/90 tests, clean lints):
   - Effect-local hot paths: cached gradient spectra/visual templates, dense ID-indexed
     coord/color/state tables, direct path/scene/event construction, lazy per-character
     setup where parity-safe, batched sorted active-set merges, head cursors and in-place

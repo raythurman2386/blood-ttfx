@@ -1,0 +1,459 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// blooddrip: an original blood-ttfx effect inspired by the physics of blood
+/// dripping. Blood is viscous and shear-thinning, so a drop first beads at a
+/// source, stretches a thin trailing thread as gravity accelerates it, pinches
+/// off, falls, and finally collapses into a dark splat. The effect tints the
+/// input as an arterial-to-coagulated ramp, then releases drips from selected
+/// characters with per-drop gravity, stretch, and pooling.
+namespace ttfx
+
+pub struct BloodDripConfig {
+    pub blood_colors: Vec<Color>
+    pub drip_chance: f64
+    pub drip_speed: f64
+    pub drip_length: i64
+    pub drip_delay: i64
+    pub drop_symbol: str
+}
+
+pub fn BloodDripConfig.default() -> BloodDripConfig {
+    let colors: Vec<Color> = [
+        blooddrip_hex_or("ff3347"),
+        blooddrip_hex_or("c4001a"),
+        blooddrip_hex_or("8b0012"),
+        blooddrip_hex_or("4a0009"),
+    ].to_vec()
+    BloodDripConfig {
+        blood_colors: colors,
+        drip_chance: 0.14,
+        drip_speed: 0.55,
+        drip_length: 6i64,
+        drip_delay: 18i64,
+        drop_symbol: "●",
+    }
+}
+
+priv fn blooddrip_hex_or(hex: str) -> Color {
+    Color.from_hex(hex) ?? Color.from_rgb(0u8, 0u8, 0u8)
+}
+
+priv fn blooddrip_error(msg: str) -> Option<EngineError> {
+    .Some(EngineError.Other(msg.clone()))
+}
+
+priv fn blooddrip_params(colors: ColorPair) -> VisualParams {
+    let p: VisualParams = VisualParams.default()
+    p.colors = .Some(colors)
+    p
+}
+
+priv fn blooddrip_input_pre(ctx: EngineCtx, id: u32) -> (bool, bool) {
+    let idx: u64 = id.to_u64()
+    let pre: bool = ctx.arena[idx].animation.existing_color_handling is ExistingColorHandling.Always
+        && ctx.arena[idx].uses_input_preexisting_colors
+    (pre, ctx.arena[idx].animation.input_bold)
+}
+
+/// Intern an input character visual, honoring `--existing-color-handling always`
+/// for characters that carried preexisting ANSI colors.
+priv fn blooddrip_input_visual(
+    mut ctx: EngineCtx, id: u32, symbol: str, color: Color,
+) -> u32 {
+    let idx: u64 = id.to_u64()
+    let (pre, pre_bold) = blooddrip_input_pre(ctx, id)
+    let no_color: bool = ctx.arena[idx].animation.no_color
+    let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+    let p: VisualParams = VisualParams.default()
+    if pre {
+        let colors = ColorPair.new(
+            ctx.arena[idx].animation.input_fg_color,
+            ctx.arena[idx].animation.input_bg_color,
+        )
+        p.colors = .Some(colors)
+        if pre_bold { p.bold = true }
+    } else {
+        p.colors = .Some(ColorPair.new(.Some(color), .None))
+    }
+    ctx.visuals.intern(symbol, p, no_color, use_xterm)
+}
+
+priv fn blooddrip_sample(ramp: Vec<Color>, fraction: f64) -> Color {
+    let n: u64 = ramp.len()
+    if n == 0u64 { return Color.from_rgb(140u8, 0u8, 12u8) }
+    let clamped: f64 = std.f64.max(0.0, std.f64.min(1.0, fraction))
+    let mut_index: u64 = (clamped * n.to_f64()).to_u64()
+    if mut_index >= n { mut_index = n - 1u64 }
+    ramp[mut_index]
+}
+
+priv fn blooddrip_ramp(colors: Vec<Color>) -> Vec<Color> {
+    let steps: Vec<i64> = [6i64].to_vec()
+    match Gradient.new(colors, steps, false, false) {
+        .Some(g) => g.spectrum,
+        .None => [blooddrip_hex_or("c4001a")].to_vec(),
+    }
+}
+
+priv fn blooddrip_tail_symbol(offset: i64) -> str {
+    if offset <= 1i64 {
+        "│"
+    } else if offset == 2i64 {
+        ":"
+    } else {
+        "."
+    }
+}
+
+priv fn blooddrip_tail_brightness(offset: i64, max_len: i64) -> f64 {
+    let span: f64 = if max_len > 1i64 { (max_len - 1i64).to_f64() } else { 1.0 }
+    let t: f64 = (offset - 1i64).to_f64() / span
+    let b: f64 = 0.72 - 0.42 * t
+    std.f64.max(0.22, b)
+}
+
+@derive(Copy)
+struct BloodDrop {
+    column: i64
+    origin_row: i64
+    head_f: f64
+    velocity: f64
+    delay: i64
+    age: i64
+    phase: u8
+    swell_time: i64
+    hold_time: i64
+    color_idx: u64
+    tail_len: i64
+    head_id: u32
+    done: bool
+}
+
+pub struct BloodDrip {
+    pub config: BloodDripConfig
+    input_ids: Vec<u32>
+    input_initial_vis: Vec<u32>
+    input_final_vis: Vec<u32>
+    input_reveal_at: Vec<i64>
+    input_revealed: Vec<bool>
+    revealed: u64
+    elapsed: i64
+    drops: Vec<BloodDrop>
+    drops_done: u64
+    head_vis: Vec<u32>
+    head_fade_vis: Vec<u32>
+    tail_vis: Vec<u32>
+}
+
+pub fn BloodDrip.new(config: BloodDripConfig) -> BloodDrip {
+    BloodDrip {
+        config: config.clone(),
+        input_ids: [],
+        input_initial_vis: [],
+        input_final_vis: [],
+        input_reveal_at: [],
+        input_revealed: [],
+        revealed: 0u64,
+        elapsed: 0i64,
+        drops: [],
+        drops_done: 0u64,
+        head_vis: [],
+        head_fade_vis: [],
+        tail_vis: [],
+    }
+}
+
+priv fn blooddrip_validate(cfg: BloodDripConfig) -> Option<EngineError> {
+    if cfg.blood_colors.len() == 0u64 { return blooddrip_error("blood-colors must not be empty") }
+    if cfg.drip_chance < 0.0 || cfg.drip_chance > 1.0 { return blooddrip_error("drip-chance must be in 0..1") }
+    if cfg.drip_speed <= 0.0 { return blooddrip_error("drip-speed must be positive") }
+    if cfg.drip_length < 1i64 { return blooddrip_error("drip-length must be at least 1") }
+    if cfg.drip_delay < 0i64 { return blooddrip_error("drip-delay must be non-negative") }
+    if cfg.drop_symbol.char_count() != 1u64 { return blooddrip_error("drop-symbol must be one scalar") }
+    .None
+}
+
+priv fn blooddrip_build_drop_visuals(
+    mut ctx: EngineCtx, cfg: BloodDripConfig,
+) -> (Vec<u32>, Vec<u32>, Vec<u32>) {
+    let no_color: bool = ctx.config.no_color
+    let use_xterm: bool = ctx.config.xterm_colors
+    let head: Vec<u32> = []
+    let fade: Vec<u32> = []
+    let tail: Vec<u32> = []
+    let ci: u64 = 0u64
+    while ci < cfg.blood_colors.len() {
+        let base: Color = cfg.blood_colors[ci]
+        let p: VisualParams = blooddrip_params(ColorPair.new(.Some(base), .None))
+        head.push(ctx.visuals.intern(cfg.drop_symbol.clone(), p, no_color, use_xterm))
+        let faded: Color = adjust_color_brightness(base, 0.42)
+        let pf: VisualParams = blooddrip_params(ColorPair.new(.Some(faded), .None))
+        fade.push(ctx.visuals.intern(cfg.drop_symbol.clone(), pf, no_color, use_xterm))
+        let oi: i64 = 1i64
+        while oi <= cfg.drip_length {
+            let sym: str = blooddrip_tail_symbol(oi)
+            let tc: Color = adjust_color_brightness(base, blooddrip_tail_brightness(oi, cfg.drip_length))
+            let pt: VisualParams = blooddrip_params(ColorPair.new(.Some(tc), .None))
+            tail.push(ctx.visuals.intern(sym, pt, no_color, use_xterm))
+            oi += 1i64
+        }
+        ci += 1u64
+    }
+    (head, fade, tail)
+}
+
+priv fn blooddrip_make_drop(
+    mut ctx: EngineCtx, cfg: BloodDripConfig, column: i64, row: i64, rng: Rng,
+) -> (BloodDrop, Rng) {
+    let r: Rng = rng
+    let color_idx: u64 = r.choice_index(cfg.blood_colors.len())
+    let delay: i64 = r.randint(0i64, cfg.drip_delay)
+    let swell: i64 = r.randint(3i64, 6i64)
+    let hold: i64 = r.randint(4i64, 8i64)
+    let head_id: u32 = ctx.add_character(cfg.drop_symbol.clone(), Coord.new(column, row))
+    ctx.arena[head_id.to_u64()].layer = 1i64
+    let oi: i64 = 0i64
+    while oi < cfg.drip_length {
+        let tail_id: u32 = ctx.add_character(blooddrip_tail_symbol(oi + 1i64).clone(), Coord.new(column, row))
+        ctx.arena[tail_id.to_u64()].layer = 1i64
+        oi += 1i64
+    }
+    let drop = BloodDrop {
+        column,
+        origin_row: row,
+        head_f: row.to_f64(),
+        velocity: 0.0,
+        delay,
+        age: 0i64,
+        phase: 0u8,
+        swell_time: swell,
+        hold_time: hold,
+        color_idx,
+        tail_len: 0i64,
+        head_id,
+        done: false,
+    }
+    (drop, r)
+}
+
+priv fn blooddrip_set_visual(mut ctx: EngineCtx, id: u32, vis: u32) {
+    ctx.arena[id.to_u64()].animation.current_character_visual = vis
+}
+
+impl Effect for BloodDrip {
+    fn build(mut e: BloodDrip, mut ctx: EngineCtx) -> Option<EngineError> {
+        let valid = blooddrip_validate(e.config.clone())
+        if valid is .Some(_) { return valid }
+        let cfg: BloodDripConfig = e.config.clone()
+        let ramp: Vec<Color> = blooddrip_ramp(cfg.blood_colors.clone())
+        let characters: Vec<u32> = ctx.get_characters(
+            CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+        )
+        if characters.len() == 0u64 { return .None }
+        let initial_color: Color = blooddrip_hex_or("d9d2c8")
+        let text_left: i64 = ctx.canvas.text_left
+        let text_top: i64 = ctx.canvas.text_top
+        let text_bottom: i64 = ctx.canvas.text_bottom
+        let text_right: i64 = ctx.canvas.text_right
+        let vspan: i64 = std.num.max(ctx.canvas.text_height - 1i64, 1i64)
+        let hspan: i64 = std.num.max(ctx.canvas.text_width - 1i64, 1i64)
+
+        e.input_ids = characters.clone()
+        let ci: u64 = 0u64
+        while ci < characters.len() {
+            let id: u32 = characters[ci]
+            let idx: u64 = id.to_u64()
+            let sym: str = ctx.arena[idx].input_symbol.clone()
+            let coord: Coord = ctx.arena[idx].input_coord
+            let vfrac: f64 = (coord.row - text_bottom).to_f64() / vspan.to_f64()
+            let hfrac: f64 = (coord.column - text_left).to_f64() / hspan.to_f64()
+            let frac: f64 = std.f64.max(0.0, std.f64.min(1.0, 0.72 * vfrac + 0.28 * hfrac))
+            let final_color: Color = blooddrip_sample(ramp.clone(), frac)
+            let init_vis: u32 = blooddrip_input_visual(mut ctx, id, sym.clone(), initial_color)
+            let final_vis: u32 = blooddrip_input_visual(mut ctx, id, sym.clone(), final_color)
+            e.input_initial_vis.push(init_vis)
+            e.input_final_vis.push(final_vis)
+            let reveal_at: i64 = (text_top - coord.row) + ((coord.column - text_left) / 6i64) * 2i64
+            e.input_reveal_at.push(reveal_at)
+            e.input_revealed.push(false)
+            blooddrip_set_visual(mut ctx, id, init_vis)
+            ctx.set_character_visibility(id, true)
+            ci += 1u64
+        }
+
+        let (head_vis, head_fade_vis, tail_vis) = blooddrip_build_drop_visuals(mut ctx, cfg.clone())
+        e.head_vis = head_vis
+        e.head_fade_vis = head_fade_vis
+        e.tail_vis = tail_vis
+
+        let rng: Rng = ctx.rng
+        let oi: u64 = 0u64
+        while oi < e.input_ids.len() {
+            let id: u32 = e.input_ids[oi]
+            let coord: Coord = ctx.arena[id.to_u64()].input_coord
+            let roll: f64 = rng.random()
+            if roll < cfg.drip_chance {
+                let (drop, nrng) = blooddrip_make_drop(mut ctx, cfg.clone(), coord.column, coord.row, rng)
+                e.drops.push(drop)
+                rng = nrng
+            }
+            oi += 1u64
+        }
+        // A visual effect should not be completely dry on tiny one-line inputs.
+        if e.drops.len() == 0u64 && cfg.drip_chance > 0.0 && e.input_ids.len() > 0u64 {
+            let id: u32 = e.input_ids[0u64]
+            let coord: Coord = ctx.arena[id.to_u64()].input_coord
+            let (drop, nrng) = blooddrip_make_drop(mut ctx, cfg.clone(), coord.column, coord.row, rng)
+            e.drops.push(drop)
+            rng = nrng
+        }
+        ctx.rng = rng
+        .None
+    }
+
+    fn next_frame(mut e: BloodDrip, mut ctx: EngineCtx) -> Option<str> {
+        if e.revealed >= e.input_ids.len() && e.drops_done >= e.drops.len() {
+            return .None
+        }
+        e.elapsed += 1i64
+
+        if e.revealed < e.input_ids.len() {
+            let i: u64 = 0u64
+            while i < e.input_ids.len() {
+                if !e.input_revealed[i] && e.input_reveal_at[i] <= e.elapsed {
+                    let id: u32 = e.input_ids[i]
+                    blooddrip_set_visual(mut ctx, id, e.input_final_vis[i])
+                    e.input_revealed[i] = true
+                    e.revealed += 1u64
+                }
+                i += 1u64
+            }
+        }
+
+        let max_tail: i64 = e.config.drip_length
+        let speed: f64 = e.config.drip_speed
+        let bottom: i64 = ctx.canvas.bottom
+        let di: u64 = 0u64
+        while di < e.drops.len() {
+            let d: BloodDrop = e.drops[di]
+            if !d.done {
+                if d.phase == 0u8 {
+                    let age: i64 = d.age + 1i64
+                    e.drops[di].age = age
+                    if age >= d.delay {
+                        e.drops[di].phase = 1u8
+                        e.drops[di].age = 0i64
+                    }
+                } else if d.phase == 1u8 {
+                    e.drops[di].age += 1i64
+                    let head: u32 = d.head_id
+                    ctx.arena[head.to_u64()].motion.set_coordinate(Coord.new(d.column, d.origin_row))
+                    blooddrip_set_visual(mut ctx, head, e.head_vis[d.color_idx])
+                    ctx.set_character_visibility(head, true)
+                    if e.drops[di].age >= d.swell_time {
+                        e.drops[di].phase = 2u8
+                        e.drops[di].age = 0i64
+                        e.drops[di].velocity = speed * 0.18
+                        e.drops[di].head_f = d.origin_row.to_f64()
+                    }
+                } else if d.phase == 2u8 {
+                    let accel_vel: f64 = d.velocity + speed * 0.12
+                    let clamped_vel: f64 = std.f64.min(speed, accel_vel)
+                    let next_f: f64 = d.head_f - clamped_vel
+                    e.drops[di].velocity = clamped_vel
+                    e.drops[di].head_f = next_f
+                    let row_i: i64 = round_half_even(next_f)
+                    let head_row: i64 = if row_i < bottom { bottom } else { row_i }
+                    let head: u32 = d.head_id
+                    ctx.arena[head.to_u64()].motion.set_coordinate(Coord.new(d.column, head_row))
+                    blooddrip_set_visual(mut ctx, head, e.head_vis[d.color_idx])
+                    ctx.set_character_visibility(head, true)
+                    let dist: i64 = d.origin_row - head_row
+                    let speed_ratio: f64 = clamped_vel / speed
+                    let desired: i64 = 1i64 + round_half_even(speed_ratio * (max_tail - 1i64).to_f64())
+                    let tail_n: i64 = std.num.min(desired, std.num.max(dist, 0i64))
+                    e.drops[di].tail_len = tail_n
+                    let k: i64 = 1i64
+                    while k <= max_tail {
+                        let tid: u32 = head + k.to_u32()
+                        if k <= tail_n {
+                            let ty: i64 = head_row + k
+                            ctx.arena[tid.to_u64()].motion.set_coordinate(Coord.new(d.column, ty))
+                            let vix: u64 = d.color_idx * max_tail.to_u64() + (k - 1i64).to_u64()
+                            blooddrip_set_visual(mut ctx, tid, e.tail_vis[vix])
+                            ctx.set_character_visibility(tid, true)
+                        } else {
+                            ctx.set_character_visibility(tid, false)
+                        }
+                        k += 1i64
+                    }
+                    if next_f <= bottom.to_f64() {
+                        e.drops[di].phase = 3u8
+                        e.drops[di].age = 0i64
+                        e.drops[di].velocity = 0.0
+                    }
+                } else {
+                    // Splat: the thread collapses into a short-lived pool bead.
+                    let age: i64 = e.drops[di].age + 1i64
+                    e.drops[di].age = age
+                    let head: u32 = d.head_id
+                    ctx.arena[head.to_u64()].motion.set_coordinate(Coord.new(d.column, bottom))
+                    ctx.set_character_visibility(head, true)
+                    let k: i64 = 1i64
+                    while k <= max_tail {
+                        let tid: u32 = head + k.to_u32()
+                        ctx.set_character_visibility(tid, false)
+                        k += 1i64
+                    }
+                    if age >= d.hold_time {
+                        ctx.set_character_visibility(head, false)
+                        e.drops[di].done = true
+                        e.drops_done += 1u64
+                    } else if age * 2i64 >= d.hold_time {
+                        blooddrip_set_visual(mut ctx, head, e.head_fade_vis[d.color_idx])
+                    }
+                }
+            }
+            di += 1u64
+        }
+        .Some(ctx.frame())
+    }
+}
+
+test "blooddrip defaults, drips, and finishes with tinted text" {
+    let cfg = BloodDripConfig.default()
+    assert cfg.blood_colors.len() == 4u64
+    assert cfg.drip_chance == 0.14
+    assert cfg.drip_speed == 0.55
+    assert cfg.drip_length == 6i64
+    assert cfg.drip_delay == 18i64
+    assert cfg.drop_symbol == "●"
+    let tcfg = TerminalConfig.default()
+    tcfg.ignore_terminal_dimensions = true
+    tcfg.canvas_height = 8i64
+    let ctx_opt = EngineCtx.parse("hi\nhi\nhi", tcfg, 80i64, 24i64, Rng.seeded(42u64))
+    let ctx = match ctx_opt { .Some(c) => c, .None => return }
+    let eff = BloodDrip.new(cfg)
+    match eff.build(mut ctx) { .Some(_) => assert false, .None => {} }
+    assert eff.drops.len() > 0u64
+    let first = match eff.next_frame(mut ctx) { .Some(f) => f, .None => return }
+    assert first.contains("38;2;")
+    let mut_count: u64 = 1u64
+    let mut_saw_drop: bool = false
+    if first.contains("●") { mut_saw_drop = true }
+    loop {
+        match eff.next_frame(mut ctx) {
+            .Some(frame) => {
+                mut_count += 1u64
+                if frame.contains("●") || frame.contains("│") || frame.contains(":") {
+                    mut_saw_drop = true
+                }
+            }
+            .None => break,
+        }
+    }
+    assert mut_count > 10u64
+    assert mut_saw_drop
+    assert eff.drops_done == eff.drops.len()
+    assert eff.revealed == eff.input_ids.len()
+}

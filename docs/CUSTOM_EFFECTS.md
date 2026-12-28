@@ -22,6 +22,13 @@ pub trait Effect {
 - Everything in the core package is pure (`caps: []`): no I/O or clock access. Use
   `ctx.rng` for randomness; `ctx.clock_time` is the engine's virtual/real time.
 
+## Original custom effect: `blooddrip`
+
+`src/effects/blooddrip.blood` is a fuller original effect built on the same public
+primitives: it simulates viscous blood beads, trailing threads, gravity and splats over
+the input text. Its CLI parser lives in `host/src/parsers/blooddrip.blood`. See
+[BLOODDRIP.md](BLOODDRIP.md) for the research notes, options and design.
+
 ## Worked example: `pulse`
 
 `src/effects/pulse.blood` defines `PulseConfig`, `Pulse`, implements `Effect`, and includes an
