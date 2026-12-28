@@ -28,8 +28,12 @@ RESULTS_JSON = ROOT / "tools" / "bench" / "results.json"
 RESULTS_MD = ROOT / "docs" / "BENCHMARKS.md"
 
 EFFECTS = [
-    "highlight", "wipe", "colorshift", "randomsequence", "expand", "scattered",
-    "waves", "middleout", "pour", "sweep", "decrypt",
+    "beams", "binarypath", "blackhole", "bouncyballs", "bubbles", "burn",
+    "colorshift", "crumble", "decrypt", "errorcorrect", "expand", "fireworks",
+    "highlight", "laseretch", "matrix", "middleout", "orbittingvolley",
+    "overflow", "pour", "print", "rain", "randomsequence", "rings", "scattered",
+    "slice", "slide", "smoke", "spotlights", "spray", "swarm", "sweep",
+    "synthgrid", "thunderstorm", "unstable", "vhstape", "waves", "wipe",
 ]
 
 TARGETS = {
@@ -197,13 +201,47 @@ def main() -> int:
            "| Binary | Peak RSS MiB |", "| --- | ---: |"]
     for name, value in rss.items():
         md.append(f"| {name} | {value} |")
+    # Data-driven summary of the rerun.
+    def geomean(values: list[float]) -> float:
+        if not values:
+            return 0.0
+        import math
+        return math.exp(sum(math.log(max(v, 1e-9)) for v in values) / len(values))
+
+    summary = []
+    for title, fname, cols, rows, mf, reps in specs:
+        cases = results["cases"][fname]
+        rows_ok = [
+            (e, r) for e, r in cases.items()
+            if r["blood"]["min_ms"] > 0 and r["ttfx"]["min_ms"] > 0 and r["legacy"]["min_ms"] > 0
+        ]
+        ratios_leg = [r["blood"]["min_ms"] / r["legacy"]["min_ms"] for _, r in rows_ok]
+        ratios_fx = [r["blood"]["min_ms"] / r["ttfx"]["min_ms"] for _, r in rows_ok]
+        faster_leg = sum(1 for x in ratios_leg if x <= 1.0)
+        faster_fx = sum(1 for x in ratios_fx if x <= 1.0)
+        slowest = sorted(rows_ok, key=lambda kv: kv[1]["blood"]["min_ms"] / max(kv[1]["ttfx"]["min_ms"], 1e-9), reverse=True)[:3]
+        slow_txt = ", ".join(
+            f"`{e}` ({r['blood']['min_ms'] / max(r['ttfx']['min_ms'], 1e-9):.1f}x fx)" for e, r in slowest
+        )
+        agree = sum(1 for r in cases.values() if r.get("frames_agree"))
+        summary.append(
+            f"- **{fname}** ({len(rows_ok)}/{len(cases)} effects timed; {agree}/{len(cases)} frame counts agree): "
+            f"Blood/legacy geomean **{geomean(ratios_leg):.2f}x** ({faster_leg}/{len(rows_ok)} at or faster than legacy); "
+            f"Blood/fx geomean **{geomean(ratios_fx):.2f}x** ({faster_fx}/{len(rows_ok)} at or faster than fx); "
+            f"slowest vs fx: {slow_txt}."
+        )
+
     md += ["", "## Reading the numbers", "",
+           "> This is a personal benchmark-curiosity project: a pure-Blood port of ttfx/TTE built to see how far the engine and language can be pushed, not an official ttfx release or a claim of production readiness.",
+           "",
            "- Build: Blood binary built with `--release --opt 3 --lto full`; reference ttfx is Cargo release (LTO).",
            "- Startup: Blood `--version` is about 2x faster than ttfx (no clap initialization/parser tables).",
-           "- Small inputs: all ported effects are within low-millisecond range of both ttfx engines.",
-           "- Large inputs (190x46): after the optimization pass, Blood is comparable to or faster than ttfx's legacy engine on build-heavy effects (`wipe`, `waves`, `pour`, `sweep`, `decrypt`, `colorshift`) and within ~1.1-1.35x on the remaining path/render-heavy effects (`highlight`, `expand`, `scattered`, `middleout`). The optimized flat-SoA fx engine is still faster on pure per-frame work.",
-           "- Peak RSS on the large `highlight` run is 33.1 MiB vs 24.5 MiB (ttfx legacy) and 11.3 MiB (ttfx fx).",
-           "", "## Optimizations applied", "",
+           "- All 37 ported effects are benchmarked here (v0.3.0 rerun); the earlier v0.1.1 optimization notes below still describe the shared engine work, while newer effects use the same shared engine without effect-specific tuning.",
+           *summary,
+           "- Peak RSS on the large `highlight` run is reported above (MiB).",
+           "",
+           "## Optimizations applied (v0.1.1 shared engine)",
+           "",
            "1. Per-tick clones removed: path/motion stepping works on indexed arena paths (fast path with no segment-event observers) and scene activation uses cached slots instead of string lookups; path completion/loop branches update fields in place.",
            "2. Indexed tables: `Animation.active_scene_slot` and `Motion.active_path_slot` replace per-tick string lookups; `Scene.frames` uses a head cursor instead of `Vec.remove(0)`.",
            "3. Dirty-row rendering: the cell grid is reused, rows are compared as packed `(charId, visualId)` cells and only changed rows are re-formatted and cached; output strings are pre-sized.",

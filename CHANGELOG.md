@@ -52,6 +52,10 @@
 - Added `docs/EFFECTS_PLAN.md` roadmap for the remaining 26 effects (shared particles/spanning
   tree/clock infrastructure + 4 porting waves).
 - Added native-host Ravenwood screensaver launcher using the new command.
+- Benchmark script expanded to all 37 effects and rerun at v0.3.0; `docs/BENCHMARKS.md`
+  and README now report the full rerun and frame-count agreement across all 37 effects.
+- Added README note clarifying the project is a personal benchmark-curiosity port, not an
+  official ttfx release or production-readiness claim.
 - Media kit: `docs/screenshots/` (10 reproducible 1080p/1600×1000 stills, contact sheet,
   HTML-player browser capture, `capture.sh`) and `docs/media/` (18 s 1080p60 Bloodshot promo
   film `ravenwood-ttfx.mp4`, three posters, film source link and QA record).

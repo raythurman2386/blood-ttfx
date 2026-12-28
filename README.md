@@ -4,6 +4,8 @@ Terminal text effects in pure [Blood](https://blood-lang.org) — a port of
 [ttfx](https://github.com/omacom/ttfx), itself a parity-exact Rust port of
 [TerminalTextEffects](https://github.com/ChrisBuilds/terminaltexteffects) (TTE v0.15.0).
 
+> **Note:** This is a personal benchmark-curiosity project — a pure-Blood port of ttfx/TerminalTextEffects built to explore the engine and language, not an official ttfx release or a claim of production readiness.
+
 A pure-Blood core (`caps: []`, no FFI, no runtime dependencies) holds the ANSI-aware input
 parser, canvas/layout, animation/motion/event engine, easing/geometry/graphics/RNG utilities
 and the effects. A thin native host (`host/`, `caps: [.Fs, .Net, .Process, .Stdio, .Env,
@@ -113,15 +115,19 @@ More posters, the film source link and the full QA record are in
 `python3 tools/bench/bench.py` compares this port directly with the reference ttfx 0.5.1
 binary (default fx engine and `TTFX_FX=0` legacy engine) on small, paragraph and large
 (46×190 cells) inputs. Full numbers are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
-These tables cover the 11 original effects measured at v0.1.1; the 26 Wave 1–4 effects
-added in v0.3.0 are not benchmarked here.
-After the optimization pass:
-- startup is faster than ttfx (0.47 ms vs 0.96 ms);
-- small-input runs are 0.7–1.9 ms per effect, faster than both ttfx engines;
-- on large inputs the port is 0.70–1.35× of ttfx's legacy engine (build-heavy effects such
-  as `waves`, `decrypt`, `pour`, `sweep` and `colorshift` beat it), while the specialized
-  flat-SoA fx engine is still faster on pure per-frame work (3.8–17.8×);
-- peak RSS on the large `highlight` run is 33.1 MiB vs 24.5 MiB (legacy) and 11.3 MiB (fx).
+
+The v0.3.0 rerun covers **all 37 effects** (this is a personal benchmark-curiosity project,
+not a production performance claim):
+- startup is faster than ttfx (0.46 ms vs 0.93 ms);
+- small input: Blood/legacy geomean **0.68×** (36/37 at or faster than legacy), Blood/fx **0.84×**;
+- paragraph input: Blood/legacy geomean **1.02×** (18/37 at or faster), Blood/fx **2.16×**;
+- large input: Blood/legacy geomean **1.11×** (20/37 at or faster than legacy; build-heavy
+  effects such as `waves`, `decrypt`, `pour`, `sweep`, `wipe`, `slide`, `print` beat legacy;
+  some newer event-heavy effects such as `rings`, `spotlights`, and `slice` are slower and
+  are good optimization candidates); Blood/fx geomean **5.80×** (the optimized flat-SoA fx
+  engine remains faster on pure per-frame work);
+- frame counts agree on all 37 effects for every input size;
+- peak RSS on the large `highlight` run: Blood **34.1 MiB**, legacy **24.6 MiB**, fx **11.5 MiB**.
 
 ## Verification
 
