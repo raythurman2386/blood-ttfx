@@ -1,6 +1,6 @@
 # Custom effects
 
-Blood 0.0.19 has no trait objects, so effects are statically dispatched through the
+Blood 0.0.25 has no trait objects, so effects are statically dispatched through the
 `ttfx.Effect` trait:
 
 ```blood
@@ -28,6 +28,16 @@ pub trait Effect {
 primitives: it simulates viscous blood beads, trailing threads, gravity and splats over
 the input text. Its CLI parser lives in `host/src/parsers/blooddrip.blood`. See
 [BLOODDRIP.md](BLOODDRIP.md) for the research notes, options and design.
+
+## Other original effects
+
+- `blooddrip` — viscous blood-drop simulation ([BLOODDRIP.md](BLOODDRIP.md)).
+- `pipes` — terminal 3D Pipes screensaver homage with elbow/tee/cross joints and a
+  mixed-mode teapot easter egg.
+- `aquarium` — terminal marine aquarium with fish, bubbles, swaying kelp and a
+  subtle caustic backdrop.
+
+See [SCREENSAVERS.md](SCREENSAVERS.md) for research notes, options and examples.
 
 ## Worked example: `pulse`
 

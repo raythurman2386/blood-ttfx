@@ -2,14 +2,26 @@
 
 ## Unreleased — 2026-12-28
 
-- Added original **`blooddrip`** effect (`src/effects/blooddrip.blood`,
-  `host/src/parsers/blooddrip.blood`): arterial-to-coagulated text tint, viscous bead
-  swell, gravity-accelerated drops, velocity-stretched trailing threads with pinch-off,
-  bottom splats/fade, configurable palette/chance/speed/length/delay/symbol, help/random
-  list wiring, docs (`docs/BLOODDRIP.md`) and unit/smoke coverage (90 tests).
+- Upgraded the pinned Blood toolchain and `verify` test_dep to **Blood 0.0.25**
+  (`package.lock` ref/commit/blake3 refreshed via `blood pkg update`). No source or
+  API migrations were needed; check, 92 tests, lints, release build, M0/effect parity,
+  stdout/stderr checks and smoke suite pass under 0.0.25.
+- Added original **`blooddrip`**, **`pipes`** and **`aquarium`** effects:
+  - `blooddrip` (`src/effects/blooddrip.blood`, `host/src/parsers/blooddrip.blood`):
+    arterial-to-coagulated text tint, viscous bead swell, gravity-accelerated drops,
+    velocity-stretched trailing threads with pinch-off, bottom splats/fade, configurable
+    palette/chance/speed/length/delay/symbol.
+  - `pipes` (`src/effects/pipes.blood`, `host/src/parsers/pipes.blood`): terminal homage to
+    Microsoft 3D Pipes with deterministic seeded growth, box-drawing joints, elbow/tee/cross/
+    mixed joint caps, palette/growth/turn controls and the 1/1000 mixed-mode teapot easter egg.
+  - `aquarium` (`src/effects/aquarium.blood`, `host/src/parsers/aquarium.blood`): terminal
+    homage to the classic Microsoft/SereneScreen marine aquarium with bobbing fish sprites,
+    rising wobbling bubbles, swaying kelp, caustic water dots and duration/palette controls.
+  - Docs (`docs/BLOODDRIP.md`, `docs/SCREENSAVERS.md`), help/random-effect wiring and
+    unit/smoke coverage (92 tests).
 - Broad performance pass across all 37 benchmarked effects while preserving byte-exact
   parity (460/460 effect rows vs both ttfx engines, 112/112 M0, 164/164 stdout/stderr/frame
-  checks, 90/90 tests, clean lints):
+  checks, 92/92 tests, clean lints):
   - Effect-local hot paths: cached gradient spectra/visual templates, dense ID-indexed
     coord/color/state tables, direct path/scene/event construction, lazy per-character
     setup where parity-safe, batched sorted active-set merges, head cursors and in-place

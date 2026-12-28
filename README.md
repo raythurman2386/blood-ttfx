@@ -23,21 +23,22 @@ Working foundation ported from ttfx's legacy engine (`TTFX_FX=0` reference):
 | Utilities: `pycompat`, `rng` (xoshiro256++), `easing`, `geometry`, `graphics`, `hexterm`, `ansi` formatting | Ported |
 | Wave 0 infrastructure: particle pool, spanning trees/links, wall/monotonic clock, `NoopEffect`, duplicate-event rejection | Ported (`src/engine/particles.blood`, `src/engine/spanning_tree.blood`, `src/engine/engine.blood`, `src/engine/model.blood`) |
 | Effects | **37 of 37**: `beams`, `binarypath`, `blackhole`, `bouncyballs`, `bubbles`, `burn`, `colorshift`, `crumble`, `decrypt`, `errorcorrect`, `expand`, `fireworks`, `highlight`, `laseretch`, `matrix`, `middleout`, `orbittingvolley`, `overflow`, `pour`, `print`, `rain`, `randomsequence`, `rings`, `scattered`, `slice`, `slide`, `smoke`, `spotlights`, `spray`, `swarm`, `sweep`, `synthgrid`, `thunderstorm`, `unstable`, `vhstape`, `waves`, `wipe` |
-| Original effect | `blooddrip` — viscous blood-drip simulation (gravity, trailing threads, splats, custom palette/options) — [docs/BLOODDRIP.md](docs/BLOODDRIP.md) |
+| Original effects | `blooddrip` — viscous blood-drip simulation ([docs/BLOODDRIP.md](docs/BLOODDRIP.md)); `pipes` and `aquarium` — optimized terminal homages to classic Microsoft screensavers ([docs/SCREENSAVERS.md](docs/SCREENSAVERS.md)) |
 | Custom effect example | `pulse` (`src/effects/pulse.blood`) wired as `ttfx pulse` |
 | Motion cartridges | `.ttfx` record/play with compression, validation, loop/repeat/hold/speed/alt-screen (`src/formats/recording.blood`) |
 | Screensaver runtime | Native `ttfx screensaver`: alt-screen, raw-mode any-key exit, key/signal cleanup, resize restart, hot reload, hold |
 | HTML export | `ttfx export` standalone browser player with inline ANSI SGR renderer (`src/formats/export.blood`) |
 | Motion controls | `--speed`, `--plain` / `--reduced-motion`, `NO_COLOR`, `TERM=dumb`, `TTFX_REDUCED_MOTION` |
-| Blood tests | **90 pass** (`blood test .`) |
+| Blood tests | **92 pass** (`blood test .`) |
 | M0 layout/render parity | **112 / 112** golden cases byte-exact (`tools/parity/m0_check.sh`) |
 | Effect frame parity | **230 cases / 460 golden rows** byte-exact (`tools/parity/check.sh`; identical to both ttfx engines via `tools/parity/compare_ref.sh`) |
 | Non-parity stdout/stderr parity | **164 / 164 cases across all 37 effects** byte-exact stdout, stderr and `frames=N` vs both engines (`tools/parity/stdout_check.sh`) |
 | Lints | `blood lint ttfx` and `blood lint ttfx-cli` clean |
 
 All 37 ttfx effects are ported and verified — the initial 11 plus the 26 Wave 1–4 effects
-built on the Wave 0 particle/spanning-tree/clock/event infrastructure — plus the original
-`blooddrip` effect (the reference-parity suite stays scoped to the 37 ttfx effects). Host gaps still open:
+built on the Wave 0 particle/spanning-tree/clock/event infrastructure — plus original
+`blooddrip`, `pipes` and `aquarium` effects (the reference-parity suite stays scoped to the
+37 ttfx effects). Host gaps still open:
 differential TTY cell writer, shell completion, random-effect include/exclude filters, and
 `--print-completion`. TTY behaviors (raw mode, any-key exit, signals, resize restart,
 alt-screen) are implemented in `host/src/tty_runtime.blood` but are not yet compared against
@@ -46,7 +47,7 @@ record and [docs/EFFECTS_PLAN.md](docs/EFFECTS_PLAN.md) for the completed roadma
 
 ## Quick start
 
-Requirements: Blood 0.0.19 (Linux/macOS), Clang 16+.
+Requirements: Blood 0.0.25 (Linux/macOS), Clang 16+.
 
 ```sh
 blood pkg fetch
@@ -62,6 +63,10 @@ printf 'Hello, World!\n' | ./target/ttfx-blood --seed 42 waves --wave-count 1
 
 # Original blood-drip effect (more room below the text shows longer drips)
 printf 'Blood in the machine\n' | ./target/ttfx-blood --canvas-height 14 --anchor-text n --seed 42 blooddrip
+
+# Original screensaver homages (full terminal canvas)
+printf 'ttfx\n' | ./target/ttfx-blood --canvas-width 0 --canvas-height 0 --anchor-text n pipes
+printf 'reef\n' | ./target/ttfx-blood --canvas-width 0 --canvas-height 0 --anchor-text n aquarium --duration 240
 
 # Record once, play anywhere, export for the web
 ./target/ttfx-blood record -i logo.txt -o logo.ttfx waves
@@ -143,7 +148,7 @@ tools/verify.sh
 tools/demo/smoke.sh              # non-PTY CLI smoke suite (add SMOKE_PARITY=0 to skip parity)
 ```
 
-`tools/verify.sh` runs `blood check`, `blood test` (90 tests), both lints, the native build,
+`tools/verify.sh` runs `blood check`, `blood test` (92 tests), both lints, the native build,
 the 112-case M0 golden matrix and the 230-case (460 golden rows) effect golden suite.
 `tools/parity/stdout_check.sh` additionally compares redirected non-parity stdout (prep
 canvas + full frames + cursor restore), stderr and parity `frames=N` for 164 representative
@@ -163,7 +168,7 @@ per ttfx's parity suites.
 ├── src/
 │   ├── core/                       Shared pure utilities (types, RNG, geometry, graphics, …)
 │   ├── engine/                     Input parser, engine/model, particles, spanning trees, parsers
-│   ├── effects/                    All 37 ttfx effects + original `blooddrip` + `pulse` example
+│   ├── effects/                    All 37 ttfx effects + original `blooddrip`/`pipes`/`aquarium` + `pulse` example
 │   ├── formats/                    `.ttfx` motion-cartridge codec and HTML exporter
 │   └── tests/                      Core, format, Wave 0 and engine tests
 ├── host/
@@ -186,9 +191,9 @@ per ttfx's parity suites.
 | --- | --- |
 | `src/core/` | Pure utilities: `types`, `pycompat`, `rng`, `geometry`, `easing`, `graphics`, `hexterm` |
 | `src/engine/` | `input` ANSI preprocessor; `model` state/visuals/scenes/motion/events; `engine` stepping/render/clock; `parsers` option helpers; `particles` and `spanning_tree` Wave 0 infrastructure |
-| `src/effects/` | `basic.blood` (`highlight`, `wipe`, `colorshift`, `randomsequence`), `motion.blood` (`expand`, `scattered`), `extra.blood` (`waves`, `middleout`, `pour`), `more.blood` (`sweep`, `decrypt`), 26 per-effect files, original `blooddrip.blood`, and `pulse.blood` (custom-effect example) |
+| `src/effects/` | `basic.blood` (`highlight`, `wipe`, `colorshift`, `randomsequence`), `motion.blood` (`expand`, `scattered`), `extra.blood` (`waves`, `middleout`, `pour`), `more.blood` (`sweep`, `decrypt`), 26 per-effect files, original `blooddrip.blood`/`pipes.blood`/`aquarium.blood`, and `pulse.blood` (custom-effect example) |
 | `src/formats/` | `recording.blood` (`.ttfx` codec) and `export.blood` (standalone HTML player exporter) |
-| `src/tests/` | Core, engine, format, particle/spanning-tree and Wave 0 tests (plus per-effect tests; 90 total) |
+| `src/tests/` | Core, engine, format, particle/spanning-tree and Wave 0 tests (plus per-effect tests; 92 total) |
 | `host/src/` | `main.blood` CLI/dispatch/run loop, `tty_runtime.blood` terminal runtime, `wave0_tests.blood`, and `parsers/<name>.blood` for the 26 per-effect option parsers |
 | `tools/parity/` | Inputs, 230 cases / 460 golden rows, M0 hashes, `check.sh`, `m0_check.sh`, `compare_ref.sh`, `stdout_check.sh` |
 | `tools/bench/` | Benchmark harness (`bench.py`), inputs and `results.json` |
@@ -206,7 +211,7 @@ where to add a new effect.
   services (for example `Stdio.Capture` or `Clock.Test`) keeps tests deterministic and
   effect-accounted by the compiler.
 - `Effect` is a static trait (`build`, `next_frame`, optional `dispatch_callback`), so no
-  trait objects or vtables are needed — matching Blood 0.0.19's "closed enum / generic /
+  trait objects or vtables are needed — matching Blood's "closed enum / generic /
   service" constraint.
 
 ## Custom effects
@@ -214,8 +219,9 @@ where to add a new effect.
 See [docs/CUSTOM_EFFECTS.md](docs/CUSTOM_EFFECTS.md). In short: define config + state
 structs in namespace `ttfx`, implement `Effect` (and optionally `dispatch_callback` via
 `impl Effect`), then add a subcommand parser and dispatch branch in `host/src/main.blood`.
-`pulse` is the minimal worked example; `blooddrip` is a fuller original effect, documented
-in [docs/BLOODDRIP.md](docs/BLOODDRIP.md).
+`pulse` is the minimal worked example; `blooddrip`, `pipes` and `aquarium` are fuller
+original effects, documented in [docs/BLOODDRIP.md](docs/BLOODDRIP.md) and
+[docs/SCREENSAVERS.md](docs/SCREENSAVERS.md).
 
 ## License
 

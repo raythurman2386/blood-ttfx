@@ -32,7 +32,7 @@ Historical scope (plan written 2026-12-23):
 **Plan-time snapshot (2026-12-23, before Wave 0):**
 
 - **Ported (11):** highlight, wipe, colorshift, randomsequence, expand, scattered, waves,
-  middleout, pour, sweep, decrypt (+ original `blooddrip` and custom `pulse`).
+  middleout, pour, sweep, decrypt (+ original `blooddrip`, `pipes`, `aquarium` and custom `pulse`).
 - **Remaining (26):** beams, binarypath, blackhole, bouncyballs, bubbles, burn, crumble,
   errorcorrect, fireworks, laseretch, matrix, orbittingvolley, overflow, print, rain, rings,
   slice, slide, smoke, spotlights, spray, swarm, synthgrid, thunderstorm, unstable, vhstape.
@@ -51,7 +51,7 @@ Historical scope (plan written 2026-12-23):
 
 **Final snapshot (v0.3.0, 2026-12-27):**
 
-- **Ported (37/37):** all 11 baseline effects + all 26 effects above (+ original `blooddrip` and custom `pulse`).
+- **Ported (37/37):** all 11 baseline effects + all 26 effects above (+ original `blooddrip`, `pipes`, `aquarium` and custom `pulse`).
   There are **no remaining ttfx effects**. Each new effect has a host parser in
   `host/src/parsers/<name>.blood`; `host/src/main.blood` HELP, unknown-effect message and
   `--random-effect` list include all 37.

@@ -1,0 +1,585 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// aquarium: a terminal homage to the classic Microsoft / SereneScreen marine
+/// aquarium screensaver. Fish sprites cross the tank with vertical bobbing,
+/// bubbles rise and wobble, kelp sways from the bottom, and a sparse blue water
+/// gradient sits behind the input text. Everything is deterministic from
+/// `--seed` and uses preallocated added characters plus cached visual ids.
+namespace ttfx
+
+pub struct AquariumConfig {
+    pub water_colors: Vec<Color>
+    pub fish_colors: Vec<Color>
+    pub plant_colors: Vec<Color>
+    pub fish_count: i64
+    pub fish_speed: f64
+    pub bubble_count: i64
+    pub bubble_speed: f64
+    pub plant_count: i64
+    pub duration_frames: i64
+}
+
+pub fn AquariumConfig.default() -> AquariumConfig {
+    let water: Vec<Color> = [
+        aquarium_hex_or("071a2e"), aquarium_hex_or("0b2a4a"),
+        aquarium_hex_or("0e3b63"), aquarium_hex_or("125380"),
+    ].to_vec()
+    let fish: Vec<Color> = [
+        aquarium_hex_or("ff8c42"), aquarium_hex_or("ffd166"),
+        aquarium_hex_or("22d3ee"), aquarium_hex_or("60a5fa"),
+        aquarium_hex_or("f472b6"), aquarium_hex_or("fb7185"),
+        aquarium_hex_or("4ade80"), aquarium_hex_or("cbd5e1"),
+    ].to_vec()
+    let plants: Vec<Color> = [
+        aquarium_hex_or("16a34a"), aquarium_hex_or("22c55e"),
+        aquarium_hex_or("0d9488"), aquarium_hex_or("14b8a6"),
+    ].to_vec()
+    AquariumConfig {
+        water_colors: water,
+        fish_colors: fish,
+        plant_colors: plants,
+        fish_count: 8i64,
+        fish_speed: 0.35,
+        bubble_count: 20i64,
+        bubble_speed: 0.28,
+        plant_count: 6i64,
+        duration_frames: 240i64,
+    }
+}
+
+priv fn aquarium_hex_or(hex: str) -> Color {
+    Color.from_hex(hex) ?? Color.from_rgb(0u8, 0u8, 0u8)
+}
+
+priv fn aquarium_error(msg: str) -> Option<EngineError> {
+    .Some(EngineError.Other(msg.clone()))
+}
+
+priv fn aquarium_params(colors: ColorPair) -> VisualParams {
+    let p: VisualParams = VisualParams.default()
+    p.colors = .Some(colors)
+    p
+}
+
+priv fn aquarium_fish_len(kind: i64) -> i64 {
+    if kind == 0i64 { 3i64 } else if kind == 1i64 { 5i64 } else { 7i64 }
+}
+
+priv fn aquarium_fish_symbol(kind: i64, right: bool, pos: i64) -> str {
+    let len: i64 = aquarium_fish_len(kind)
+    if pos < 0i64 || pos >= len { return " " }
+    if kind == 0i64 {
+        let r: Vec<str> = ["<", "o", ">"].to_vec()
+        let l: Vec<str> = [">", "o", "<"].to_vec()
+        let arr: Vec<str> = if right { r } else { l }
+        return arr[pos.to_u64()].clone()
+    }
+    if kind == 1i64 {
+        let r: Vec<str> = ["<", "(", "@", ")", ">"].to_vec()
+        let l: Vec<str> = [">", ")", "@", "(", "<"].to_vec()
+        let arr: Vec<str> = if right { r } else { l }
+        return arr[pos.to_u64()].clone()
+    }
+    let r: Vec<str> = ["<", "(", "(", "@", ")", ")", ">"].to_vec()
+    let l: Vec<str> = [">", ")", ")", "@", "(", "(", "<"].to_vec()
+    let arr: Vec<str> = if right { r } else { l }
+    arr[pos.to_u64()].clone()
+}
+
+priv fn aquarium_bubble_symbol(idx: i64) -> str {
+    if idx == 0i64 { "o" }
+    else if idx == 1i64 { "O" }
+    else if idx == 2i64 { "." }
+    else { "°" }
+}
+
+priv fn aquarium_plant_symbol(idx: i64) -> str {
+    if idx == 0i64 { "│" }
+    else if idx == 1i64 { "/" }
+    else { "\\" }
+}
+
+@derive(Copy)
+struct AquariumFish {
+    x_f: f64
+    base_row: i64
+    dir: i64
+    speed: f64
+    color_idx: u64
+    kind: i64
+    phase: f64
+    phase_step: f64
+    amplitude: f64
+    base_id: u32
+}
+
+@derive(Copy)
+struct AquariumBubble {
+    x_base: f64
+    y_f: f64
+    speed: f64
+    phase: f64
+    amplitude: f64
+    color_idx: u64
+    symbol_idx: i64
+    char_id: u32
+}
+
+@derive(Copy)
+struct AquariumPlant {
+    column: i64
+    height: i64
+    phase: f64
+    sway: f64
+    color_idx: u64
+    base_id: u32
+}
+
+pub struct Aquarium {
+    pub config: AquariumConfig
+    width: i64
+    height: i64
+    elapsed: i64
+    fish: Vec<AquariumFish>
+    bubbles: Vec<AquariumBubble>
+    plants: Vec<AquariumPlant>
+    fish_vis: Vec<u32>
+    bubble_vis: Vec<u32>
+    plant_vis: Vec<u32>
+    water_vis: Vec<u32>
+    input_ids: Vec<u32>
+}
+
+pub fn Aquarium.new(config: AquariumConfig) -> Aquarium {
+    Aquarium {
+        config: config.clone(),
+        width: 0i64,
+        height: 0i64,
+        elapsed: 0i64,
+        fish: [],
+        bubbles: [],
+        plants: [],
+        fish_vis: [],
+        bubble_vis: [],
+        plant_vis: [],
+        water_vis: [],
+        input_ids: [],
+    }
+}
+
+priv fn aquarium_validate(cfg: AquariumConfig) -> Option<EngineError> {
+    if cfg.water_colors.len() == 0u64 { return aquarium_error("water-colors must not be empty") }
+    if cfg.fish_colors.len() == 0u64 { return aquarium_error("fish-colors must not be empty") }
+    if cfg.plant_colors.len() == 0u64 { return aquarium_error("plant-colors must not be empty") }
+    if cfg.fish_count < 0i64 { return aquarium_error("fish-count must be non-negative") }
+    if cfg.bubble_count < 0i64 { return aquarium_error("bubble-count must be non-negative") }
+    if cfg.plant_count < 0i64 { return aquarium_error("plant-count must be non-negative") }
+    if cfg.fish_speed <= 0.0 { return aquarium_error("fish-speed must be positive") }
+    if cfg.bubble_speed <= 0.0 { return aquarium_error("bubble-speed must be positive") }
+    if cfg.duration_frames < 1i64 { return aquarium_error("duration must be at least 1") }
+    .None
+}
+
+priv fn aquarium_sample(ramp: Vec<Color>, fraction: f64) -> Color {
+    let n: u64 = ramp.len()
+    if n == 0u64 { return aquarium_hex_or("0e3b63") }
+    let clamped: f64 = std.f64.max(0.0, std.f64.min(1.0, fraction))
+    let idx0: u64 = (clamped * n.to_f64()).to_u64()
+    let idx: u64 = if idx0 >= n { n - 1u64 } else { idx0 }
+    ramp[idx]
+}
+
+priv fn aquarium_input_visual(mut ctx: EngineCtx, id: u32, symbol: str) -> u32 {
+    let idx: u64 = id.to_u64()
+    let no_color: bool = ctx.arena[idx].animation.no_color
+    let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+    let pre: bool = ctx.arena[idx].animation.existing_color_handling is ExistingColorHandling.Always
+        && ctx.arena[idx].uses_input_preexisting_colors
+    let p: VisualParams = VisualParams.default()
+    if pre {
+        let colors = ColorPair.new(
+            ctx.arena[idx].animation.input_fg_color,
+            ctx.arena[idx].animation.input_bg_color,
+        )
+        p.colors = .Some(colors)
+        if ctx.arena[idx].animation.input_bold { p.bold = true }
+    } else {
+        let seafoam: Color = aquarium_hex_or("e2f7ff")
+        p.colors = .Some(ColorPair.new(.Some(seafoam), .None))
+    }
+    ctx.visuals.intern(symbol, p, no_color, use_xterm)
+}
+
+priv fn aquarium_fish_vis_index(color_idx: u64, kind: i64, right: bool, pos: i64) -> u64 {
+    let dir_idx: u64 = if right { 0u64 } else { 1u64 }
+    ((color_idx * 3u64 + kind.to_u64()) * 2u64 + dir_idx) * 7u64 + pos.to_u64()
+}
+
+priv fn aquarium_bubble_vis_index(color_idx: u64, symbol_idx: i64) -> u64 {
+    color_idx * 4u64 + symbol_idx.to_u64()
+}
+
+priv fn aquarium_plant_vis_index(color_idx: u64, symbol_idx: i64) -> u64 {
+    color_idx * 3u64 + symbol_idx.to_u64()
+}
+
+priv fn Aquarium.update_fish(mut e: Aquarium, mut ctx: EngineCtx) {
+    let rng: Rng = ctx.rng
+    let fi: u64 = 0u64
+    while fi < e.fish.len() {
+        let f: AquariumFish = e.fish[fi]
+        let kind: i64 = f.kind
+        let len: i64 = aquarium_fish_len(kind)
+        let left_i: i64 = round_half_even(f.x_f)
+        let mut_x: f64 = f.x_f
+        let mut_row: i64 = f.base_row
+        if f.dir > 0i64 {
+            mut_x += f.speed
+            if left_i > e.width {
+                mut_x = (1i64 - len).to_f64()
+                mut_row = rng.randint(1i64, e.height)
+            }
+        } else {
+            mut_x -= f.speed
+            if left_i + len - 1i64 < 1i64 {
+                mut_x = e.width.to_f64()
+                mut_row = rng.randint(1i64, e.height)
+            }
+        }
+        let mut_phase: f64 = f.phase + f.phase_step
+        let bob: i64 = round_half_even(std.f64.sin(mut_phase) * f.amplitude)
+        let mut_frow: i64 = mut_row + bob
+        if mut_frow < 1i64 { mut_frow = 1i64 }
+        if mut_frow > e.height { mut_frow = e.height }
+        let new_left: i64 = round_half_even(mut_x)
+        let right: bool = f.dir > 0i64
+        let p: i64 = 0i64
+        while p < 7i64 {
+            let id: u32 = f.base_id + p.to_u32()
+            if p < len {
+                let col: i64 = new_left + p
+                if col >= 1i64 && col <= e.width {
+                    ctx.arena[id.to_u64()].motion.set_coordinate(Coord.new(col, mut_frow))
+                    let vi: u64 = aquarium_fish_vis_index(f.color_idx, kind, right, p)
+                    ctx.arena[id.to_u64()].animation.current_character_visual = e.fish_vis[vi]
+                    ctx.set_character_visibility(id, true)
+                } else {
+                    ctx.set_character_visibility(id, false)
+                }
+            } else {
+                ctx.set_character_visibility(id, false)
+            }
+            p += 1i64
+        }
+        e.fish[fi].x_f = mut_x
+        e.fish[fi].base_row = mut_row
+        e.fish[fi].phase = mut_phase
+        fi += 1u64
+    }
+    ctx.rng = rng
+}
+
+priv fn Aquarium.update_bubbles(mut e: Aquarium, mut ctx: EngineCtx) {
+    let rng: Rng = ctx.rng
+    let bi: u64 = 0u64
+    while bi < e.bubbles.len() {
+        let b: AquariumBubble = e.bubbles[bi]
+        let mut_y: f64 = b.y_f + b.speed
+        let mut_xbase: f64 = b.x_base
+        let mut_speed: f64 = b.speed
+        let mut_phase: f64 = b.phase + 0.16
+        let mut_color: u64 = b.color_idx
+        let mut_sym: i64 = b.symbol_idx
+        if mut_y > e.height.to_f64() + 0.5 {
+            mut_y = 1.0
+            mut_xbase = rng.uniform(1.0, e.width.to_f64())
+            mut_speed = e.config.bubble_speed * rng.uniform(0.7, 1.3)
+            mut_phase = rng.uniform(0.0, 6.2831853)
+            mut_color = rng.choice_index(3u64)
+            mut_sym = rng.randint(0i64, 3i64)
+        }
+        let row: i64 = round_half_even(mut_y)
+        let col: i64 = round_half_even(mut_xbase + std.f64.sin(mut_phase) * b.amplitude)
+        if row >= 1i64 && row <= e.height && col >= 1i64 && col <= e.width {
+            let id: u32 = b.char_id
+            ctx.arena[id.to_u64()].motion.set_coordinate(Coord.new(col, row))
+            let vi: u64 = aquarium_bubble_vis_index(mut_color, mut_sym)
+            ctx.arena[id.to_u64()].animation.current_character_visual = e.bubble_vis[vi]
+            ctx.set_character_visibility(id, true)
+        } else {
+            ctx.set_character_visibility(b.char_id, false)
+        }
+        e.bubbles[bi].y_f = mut_y
+        e.bubbles[bi].x_base = mut_xbase
+        e.bubbles[bi].speed = mut_speed
+        e.bubbles[bi].phase = mut_phase
+        e.bubbles[bi].color_idx = mut_color
+        e.bubbles[bi].symbol_idx = mut_sym
+        bi += 1u64
+    }
+    ctx.rng = rng
+}
+
+priv fn Aquarium.update_plants(mut e: Aquarium, mut ctx: EngineCtx) {
+    let t: f64 = e.elapsed.to_f64()
+    let pi: u64 = 0u64
+    while pi < e.plants.len() {
+        let pl: AquariumPlant = e.plants[pi]
+        let max_seg: i64 = 8i64
+        let seg: i64 = 0i64
+        while seg < max_seg {
+            let id: u32 = pl.base_id + seg.to_u32()
+            if seg < pl.height {
+                let row: i64 = ctx.canvas.bottom + seg
+                let denom: f64 = if pl.height > 1i64 { (pl.height - 1i64).to_f64() } else { 1.0 }
+                let amp: f64 = pl.sway * (seg.to_f64() / denom)
+                let wave: f64 = std.f64.sin(t * 0.11 + pl.phase + seg.to_f64() * 0.52)
+                let delta: i64 = round_half_even(wave * amp)
+                let mut_col: i64 = pl.column + delta
+                if mut_col < 1i64 { mut_col = 1i64 }
+                if mut_col > e.width { mut_col = e.width }
+                ctx.arena[id.to_u64()].motion.set_coordinate(Coord.new(mut_col, row))
+                let sym_idx: i64 = if delta > 0i64 { 1i64 } else if delta < 0i64 { 2i64 } else { 0i64 }
+                let vi: u64 = aquarium_plant_vis_index(pl.color_idx, sym_idx)
+                ctx.arena[id.to_u64()].animation.current_character_visual = e.plant_vis[vi]
+                ctx.set_character_visibility(id, true)
+            } else {
+                ctx.set_character_visibility(id, false)
+            }
+            seg += 1i64
+        }
+        pi += 1u64
+    }
+}
+
+impl Effect for Aquarium {
+    fn build(mut e: Aquarium, mut ctx: EngineCtx) -> Option<EngineError> {
+        let valid = aquarium_validate(e.config.clone())
+        if valid is .Some(_) { return valid }
+        let cfg: AquariumConfig = e.config.clone()
+        let width: i64 = ctx.canvas.right
+        let height: i64 = ctx.canvas.top
+        if width < 1i64 || height < 1i64 { return aquarium_error("canvas is empty") }
+        e.width = width
+        e.height = height
+        let no_color: bool = ctx.config.no_color
+        let use_xterm: bool = ctx.config.xterm_colors
+
+        // Fish sprite visual cache: color x kind x direction x slot.
+        let fci: u64 = 0u64
+        while fci < cfg.fish_colors.len() {
+            let color: Color = cfg.fish_colors[fci]
+            let p: VisualParams = aquarium_params(ColorPair.new(.Some(color), .None))
+            let kind: i64 = 0i64
+            while kind < 3i64 {
+                let dirn: i64 = 0i64
+                while dirn < 2i64 {
+                    let right: bool = dirn == 0i64
+                    let pos: i64 = 0i64
+                    while pos < 7i64 {
+                        let sym: str = aquarium_fish_symbol(kind, right, pos)
+                        let vis: u32 = ctx.visuals.intern(sym, p, no_color, use_xterm)
+                        e.fish_vis.push(vis)
+                        pos += 1i64
+                    }
+                    dirn += 1i64
+                }
+                kind += 1i64
+            }
+            fci += 1u64
+        }
+        let bubble_colors: Vec<Color> = [
+            aquarium_hex_or("b6f0ff"), aquarium_hex_or("7dd3fc"), aquarium_hex_or("e0f2fe"),
+        ].to_vec()
+        let bci: u64 = 0u64
+        while bci < bubble_colors.len() {
+            let p: VisualParams = aquarium_params(ColorPair.new(.Some(bubble_colors[bci]), .None))
+            let symi: i64 = 0i64
+            while symi < 4i64 {
+                let sym: str = aquarium_bubble_symbol(symi)
+                let vis: u32 = ctx.visuals.intern(sym, p, no_color, use_xterm)
+                e.bubble_vis.push(vis)
+                symi += 1i64
+            }
+            bci += 1u64
+        }
+        let pci: u64 = 0u64
+        while pci < cfg.plant_colors.len() {
+            let p: VisualParams = aquarium_params(ColorPair.new(.Some(cfg.plant_colors[pci]), .None))
+            let symi: i64 = 0i64
+            while symi < 3i64 {
+                let sym: str = aquarium_plant_symbol(symi)
+                let vis: u32 = ctx.visuals.intern(sym, p, no_color, use_xterm)
+                e.plant_vis.push(vis)
+                symi += 1i64
+            }
+            pci += 1u64
+        }
+        let wci: u64 = 0u64
+        while wci < cfg.water_colors.len() {
+            let p: VisualParams = aquarium_params(ColorPair.new(.Some(cfg.water_colors[wci]), .None))
+            let vis: u32 = ctx.visuals.intern("·", p, no_color, use_xterm)
+            e.water_vis.push(vis)
+            wci += 1u64
+        }
+
+        let characters: Vec<u32> = ctx.get_characters(
+            CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+        )
+        let ii: u64 = 0u64
+        while ii < characters.len() {
+            let id: u32 = characters[ii]
+            let idx: u64 = id.to_u64()
+            let sym: str = ctx.arena[idx].input_symbol.clone()
+            let vis: u32 = aquarium_input_visual(mut ctx, id, sym)
+            ctx.arena[idx].layer = 2i64
+            ctx.arena[idx].animation.current_character_visual = vis
+            ctx.set_character_visibility(id, true)
+            e.input_ids.push(id)
+            ii += 1u64
+        }
+
+        // Sparse static caustic dots, deep-to-light by row.
+        let wr: i64 = 1i64
+        while wr <= height {
+            let wc: i64 = 1i64
+            while wc <= width {
+                if (wr * 3i64 + wc * 5i64) % 17i64 == 0i64 {
+                    let id: u32 = ctx.add_character("·", Coord.new(wc, wr))
+                    ctx.arena[id.to_u64()].layer = -2i64
+                    let frac: f64 = (wr - 1i64).to_f64() / std.num.max(height - 1i64, 1i64).to_f64()
+                    let ci: u64 = (std.f64.max(0.0, std.f64.min(1.0, frac)) * cfg.water_colors.len().to_f64()).to_u64()
+                    let wi: u64 = if ci >= e.water_vis.len() { e.water_vis.len() - 1u64 } else { ci }
+                    ctx.arena[id.to_u64()].animation.current_character_visual = e.water_vis[wi]
+                    ctx.set_character_visibility(id, true)
+                }
+                wc += 1i64
+            }
+            wr += 1i64
+        }
+
+        let rng: Rng = ctx.rng
+        let fish_limit: i64 = cfg.fish_count
+        let fi: i64 = 0i64
+        while fi < fish_limit {
+            let kind: i64 = rng.randint(0i64, 2i64)
+            let color_idx: u64 = rng.choice_index(cfg.fish_colors.len())
+            let dir: i64 = if rng.randint(0i64, 1i64) == 0i64 { 1i64 } else { -1i64 }
+            let speed: f64 = cfg.fish_speed * rng.uniform(0.65, 1.35)
+            let x_f: f64 = rng.uniform(1.0, width.to_f64())
+            let base_row: i64 = rng.randint(1i64, height)
+            let phase: f64 = rng.uniform(0.0, 6.2831853)
+            let phase_step: f64 = rng.uniform(0.05, 0.13)
+            let amplitude: f64 = rng.uniform(0.5, 1.8)
+            let base_id: u32 = {
+                let p: i64 = 0i64
+                let first: u32 = 0u32
+                while p < 7i64 {
+                    let id: u32 = ctx.add_character(" ", Coord.new(1i64, 1i64))
+                    ctx.arena[id.to_u64()].layer = 1i64
+                    if p == 0i64 { first = id }
+                    p += 1i64
+                }
+                first
+            }
+            e.fish.push(AquariumFish {
+                x_f, base_row, dir, speed, color_idx, kind, phase, phase_step, amplitude, base_id,
+            })
+            fi += 1i64
+        }
+
+        let bi: i64 = 0i64
+        while bi < cfg.bubble_count {
+            let char_id: u32 = ctx.add_character(" ", Coord.new(1i64, 1i64))
+            ctx.arena[char_id.to_u64()].layer = 0i64
+            let bubble = AquariumBubble {
+                x_base: rng.uniform(1.0, width.to_f64()),
+                y_f: rng.uniform(1.0, height.to_f64()),
+                speed: cfg.bubble_speed * rng.uniform(0.7, 1.3),
+                phase: rng.uniform(0.0, 6.2831853),
+                amplitude: rng.uniform(0.5, 1.8),
+                color_idx: rng.choice_index(3u64),
+                symbol_idx: rng.randint(0i64, 3i64),
+                char_id,
+            }
+            e.bubbles.push(bubble)
+            bi += 1i64
+        }
+
+        let max_plant_height: i64 = std.num.min(8i64, height)
+        let plant_limit: i64 = cfg.plant_count
+        let pi: i64 = 0i64
+        while pi < plant_limit {
+            let base_id: u32 = {
+                let p: i64 = 0i64
+                let first: u32 = 0u32
+                while p < 8i64 {
+                    let id: u32 = ctx.add_character(" ", Coord.new(1i64, 1i64))
+                    ctx.arena[id.to_u64()].layer = 0i64
+                    if p == 0i64 { first = id }
+                    p += 1i64
+                }
+                first
+            }
+            let plant_h: i64 = if max_plant_height <= 2i64 {
+                max_plant_height
+            } else {
+                rng.randint(2i64, max_plant_height)
+            }
+            let plant = AquariumPlant {
+                column: rng.randint(1i64, width),
+                height: plant_h,
+                phase: rng.uniform(0.0, 6.2831853),
+                sway: rng.uniform(0.6, 1.8),
+                color_idx: rng.choice_index(cfg.plant_colors.len()),
+                base_id,
+            }
+            e.plants.push(plant)
+            pi += 1i64
+        }
+        ctx.rng = rng
+        .None
+    }
+
+    fn next_frame(mut e: Aquarium, mut ctx: EngineCtx) -> Option<str> {
+        if e.elapsed >= e.config.duration_frames { return .None }
+        e.elapsed += 1i64
+        Aquarium.update_fish(mut e, mut ctx)
+        Aquarium.update_bubbles(mut e, mut ctx)
+        Aquarium.update_plants(mut e, mut ctx)
+        .Some(ctx.frame())
+    }
+}
+
+test "aquarium renders fish bubbles kelp and text for its duration" {
+    let cfg = AquariumConfig.default()
+    assert cfg.fish_count == 8i64 && cfg.bubble_count == 20i64 && cfg.plant_count == 6i64
+    assert cfg.duration_frames == 240i64
+    let tcfg = TerminalConfig.default()
+    tcfg.ignore_terminal_dimensions = true
+    tcfg.canvas_width = 24i64
+    tcfg.canvas_height = 8i64
+    let ctx_opt = EngineCtx.parse("reef", tcfg, 80i64, 24i64, Rng.seeded(7u64))
+    let ctx = match ctx_opt { .Some(c) => c, .None => return }
+    let eff = Aquarium.new(cfg)
+    match eff.build(mut ctx) { .Some(_) => assert false, .None => {} }
+    let mut_frames: u64 = 0u64
+    let mut_saw_fish: bool = false
+    let mut_saw_plant: bool = false
+    let mut_saw_text: bool = false
+    loop {
+        match eff.next_frame(mut ctx) {
+            .Some(frame) => {
+                mut_frames += 1u64
+                if frame.contains("<") || frame.contains(">") || frame.contains("@") { mut_saw_fish = true }
+                if frame.contains("│") || frame.contains("/") || frame.contains("\\") { mut_saw_plant = true }
+                if frame.contains("r") && frame.contains("e") { mut_saw_text = true }
+            }
+            .None => break,
+        }
+    }
+    assert mut_frames == 240u64
+    assert mut_saw_fish
+    assert mut_saw_plant
+    assert mut_saw_text
+}

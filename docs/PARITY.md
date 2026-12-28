@@ -25,12 +25,12 @@ Blood implementation.
      `tools/parity/stdout_check.sh` checks it separately.
 
 3. **Blood unit tests** — `blood test .`
-   - **90 tests pass** (`blood test .` reports `passed=90 failed=0`): utilities, input
-     parser, parsers, engine smoke, custom effects (`pulse` and original `blooddrip`),
-     particles, spanning trees, Wave 0 infrastructure (clock, `NoopEffect`, duplicate
-     events, geometry), per-effect tests, recording format, HTML export and the host clock
-     bridge. The original `blooddrip` effect has no ttfx reference oracle and is covered by
-     unit and smoke tests rather than the 37-effect reference parity matrix.
+   - **92 tests pass** (`blood test .` reports `passed=92 failed=0`): utilities, input
+     parser, parsers, engine smoke, custom/original effects (`pulse`, `blooddrip`, `pipes`,
+     `aquarium`), particles, spanning trees, Wave 0 infrastructure (clock, `NoopEffect`,
+     duplicate events, geometry), per-effect tests, recording format, HTML export and the
+     host clock bridge. The original effects have no ttfx reference oracle and are covered
+     by unit and smoke tests rather than the 37-effect reference parity matrix.
 
 4. **Non-parity output** — `tools/parity/stdout_check.sh [BLOOD_BIN] [TTFX_BIN] [CASE_FILTER]`
    - Compares redirected non-parity stdout (prep canvas + full frames + cursor restore),
@@ -49,7 +49,7 @@ Blood implementation.
 ## Reproduction
 
 ```sh
-# Requires Blood 0.0.19 and Clang on PATH (set BLOOD_CC if needed)
+# Requires Blood 0.0.25 and Clang on PATH (set BLOOD_CC if needed)
 blood pkg fetch
 blood build ttfx_cli.main -o target/ttfx-blood
 blood test .

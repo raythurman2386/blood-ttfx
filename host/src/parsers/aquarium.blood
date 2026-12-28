@@ -1,0 +1,182 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// CLI option parser for `ttfx aquarium` (original screensaver homage effect).
+namespace ttfx_cli
+
+priv fn aquarium_take_list(args: Vec<str>, start: u64) -> (Vec<str>, u64) {
+    let out: Vec<str> = []
+    let i: u64 = start
+    while i < args.len() {
+        let tok: str = args[i].clone()
+        if tok.len() > 1u64 && tok.byte(0u64) == 45u8 { break }
+        out.push(tok)
+        i += 1u64
+    }
+    (out, i)
+}
+
+priv fn aquarium_need_value(args: Vec<str>, i: u64) -> Option<(str, u64)> {
+    if i >= args.len() { return .None }
+    .Some((args[i].clone(), i + 1u64))
+}
+
+priv fn aquarium_parse_colors(vals: Vec<str>) -> Option<Vec<ttfx.Color>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<ttfx.Color> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_color_arg(vals[i].clone()) {
+            .Some(c) => out.push(c),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+priv fn aquarium_append_colors(mut dest: Vec<ttfx.Color>, src: Vec<ttfx.Color>) {
+    let i: u64 = 0u64
+    while i < src.len() {
+        dest.push(src[i])
+        i += 1u64
+    }
+}
+
+pub fn parse_aquarium_args(args: Vec<str>) -> Option<ttfx.AquariumConfig> {
+    let cfg: ttfx.AquariumConfig = ttfx.AquariumConfig.default()
+    let seen_water: bool = false
+    let seen_fish_colors: bool = false
+    let seen_plant_colors: bool = false
+    let seen_fish_count: bool = false
+    let seen_fish_speed: bool = false
+    let seen_bubble_count: bool = false
+    let seen_bubble_speed: bool = false
+    let seen_plant_count: bool = false
+    let seen_duration: bool = false
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a == "--water-colors" {
+            let (vals, ni) = aquarium_take_list(args, i + 1u64)
+            match aquarium_parse_colors(vals) {
+                .Some(cs) => {
+                    if seen_water {
+                        aquarium_append_colors(mut cfg.water_colors, cs)
+                    } else {
+                        cfg.water_colors = cs
+                        seen_water = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--fish-colors" {
+            let (vals, ni) = aquarium_take_list(args, i + 1u64)
+            match aquarium_parse_colors(vals) {
+                .Some(cs) => {
+                    if seen_fish_colors {
+                        aquarium_append_colors(mut cfg.fish_colors, cs)
+                    } else {
+                        cfg.fish_colors = cs
+                        seen_fish_colors = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--plant-colors" {
+            let (vals, ni) = aquarium_take_list(args, i + 1u64)
+            match aquarium_parse_colors(vals) {
+                .Some(cs) => {
+                    if seen_plant_colors {
+                        aquarium_append_colors(mut cfg.plant_colors, cs)
+                    } else {
+                        cfg.plant_colors = cs
+                        seen_plant_colors = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--fish-count" {
+            if seen_fish_count { return .None }
+            match aquarium_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_non_negative_int(v) {
+                        .Some(n) => cfg.fish_count = n,
+                        .None => return .None,
+                    }
+                    seen_fish_count = true
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--fish-speed" {
+            if seen_fish_speed { return .None }
+            match aquarium_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_positive_float(v) {
+                        .Some(f) => cfg.fish_speed = f,
+                        .None => return .None,
+                    }
+                    seen_fish_speed = true
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--bubble-count" {
+            if seen_bubble_count { return .None }
+            match aquarium_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_non_negative_int(v) {
+                        .Some(n) => cfg.bubble_count = n,
+                        .None => return .None,
+                    }
+                    seen_bubble_count = true
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--bubble-speed" {
+            if seen_bubble_speed { return .None }
+            match aquarium_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_positive_float(v) {
+                        .Some(f) => cfg.bubble_speed = f,
+                        .None => return .None,
+                    }
+                    seen_bubble_speed = true
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--plant-count" {
+            if seen_plant_count { return .None }
+            match aquarium_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_non_negative_int(v) {
+                        .Some(n) => cfg.plant_count = n,
+                        .None => return .None,
+                    }
+                    seen_plant_count = true
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--duration" {
+            if seen_duration { return .None }
+            match aquarium_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_positive_int(v) {
+                        .Some(n) => cfg.duration_frames = n,
+                        .None => return .None,
+                    }
+                    seen_duration = true
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else { return .None }
+    }
+    .Some(cfg)
+}

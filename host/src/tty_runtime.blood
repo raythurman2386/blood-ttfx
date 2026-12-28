@@ -264,7 +264,7 @@ pub fn terminal_size() -> (i64, i64) needs { std.sys.Env, std.sys.Tty } {
 }
 
 /// Tracks the last observed terminal size to detect resizes without a SIGWINCH handler.
-/// SIGWINCH is not one of `std.sys.Signal`'s watchable signals in Blood 0.0.19, so callers
+/// SIGWINCH is not one of `std.sys.Signal`'s watchable signals in Blood 0.0.25, so callers
 /// poll this once per frame (a single cheap `TIOCGWINSZ` ioctl / env lookup).
 pub struct SizeWatch {
     priv cols: i64,
