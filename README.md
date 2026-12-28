@@ -9,6 +9,30 @@ parser, canvas/layout, animation/motion/event engine, easing/geometry/graphics/R
 and the effects. A thin native host (`host/`, `caps: [.Fs, .Net, .Process, .Stdio, .Env,
 .Clock, .Tty, .Random, .Scheduler]`) owns argv, stdin/files, stdout and terminal size.
 
+## Built with Blood
+
+blood-ttfx is a pure [Blood](https://blood-lang.org) project, written to see how far a real, motion-heavy
+terminal app can go on Blood alone.
+
+- **All Blood.** The 37 effects, the animation engine, the `.ttfx` cartridge codec and the HTML
+  exporter all live in a core package with `caps: []`: no FFI, no runtime dependencies.
+- **Effects keep I/O honest.** Only the thin `host/` package touches the terminal, files, clock or
+  network, and the compiler tracks every one of those capabilities. Tests swap in services like
+  `Stdio.Capture` and `Clock.Test`, so runs stay deterministic.
+- **Checked with Blood's own tools.** `blood check`, `blood test` (89 tests) and `blood lint` run
+  alongside the byte-exact parity suites against ttfx.
+- **Even the promo film is Blood.** The Ravenwood title film was authored in Blood and rendered
+  with Bloodshot.
+
+More of my Blood work:
+
+- [rook](https://github.com/raythurman2386/rook): a Starship-compatible cross-shell prompt
+- [blood-landnav](https://github.com/raythurman2386/blood-landnav): geospatial field kit for my land nav maps
+- [bloodsheds](https://github.com/raythurman2386/bloodsheds): port of pysheds for raster hydrology, with a zero-import WASM build
+- [blood-vault](https://github.com/raythurman2386/blood-vault): read-only toolkit and MCP server for Muninn/Obsidian vaults
+- [blood-wikilink](https://github.com/raythurman2386/blood-wikilink) and [blood-frontmatter](https://github.com/raythurman2386/blood-frontmatter): Markdown building blocks for vault tools
+- [dropet](https://github.com/raythurman2386/dropet): a tiny blood-drop desktop pet
+
 ## Status
 
 Working foundation ported from ttfx's legacy engine (`TTFX_FX=0` reference):
