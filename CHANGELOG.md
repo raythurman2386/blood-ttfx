@@ -57,8 +57,8 @@
 - Added README note clarifying the project is a personal benchmark-curiosity port, not an
   official ttfx release or production-readiness claim.
 - Media kit: `docs/screenshots/` (10 reproducible 1080p/1600×1000 stills, contact sheet,
-  HTML-player browser capture, `capture.sh`) and `docs/media/` (18 s 1080p60 Bloodshot promo
-  film `ravenwood-ttfx.mp4`, three posters, film source link and QA record).
+  HTML-player browser capture, `capture.sh`) and `docs/media/` (30 s 1080p60 Bloodshot promo
+  film `ravenwood-ttfx.mp4` (v2 full-bleed rebuild replacing the initial 18 s cut), three posters, film source link and QA record).
 - Fixed raw-mode output so screensaver/play emit CRLF rows (full-height logos no longer render
   double-spaced/torn under raw mode); hoisted one outer signal watcher across the screensaver
   loop to close the SIGTERM/SIGINT race between passes.

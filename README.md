@@ -101,9 +101,10 @@ them byte-for-byte from the native binary's frame output.
 
 ## Promo film
 
-[Watch **Ravenwood × ttfx**](docs/media/ravenwood-ttfx.mp4) — an 18-second 1080p60 title film
+[Watch **Ravenwood × ttfx**](docs/media/ravenwood-ttfx.mp4) — a 30-second 1080p60 title film
 authored in Blood and rendered with Bloodshot, with synthesized soundtrack, kinetic type and
-terminal-motion scenes for decrypt, waves, colorshift, `.ttfx` cartridges, record/play/screensaver/export.
+full-bleed terminal-motion scenes for decrypt, waves, colorshift, `.ttfx` cartridges,
+record/play/screensaver/export.
 
 [![Ravenwood × ttfx opening poster](docs/media/poster-opening.png)](docs/media/ravenwood-ttfx.mp4)
 

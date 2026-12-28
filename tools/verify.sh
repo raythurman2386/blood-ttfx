@@ -2,10 +2,21 @@
 # Full local verification for blood-ttfx.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export PATH=/tmp/opencode/blood-toolchain:/tmp/opencode/clang-root/bin:$PATH
-export LD_LIBRARY_PATH=/tmp/opencode/clang-root/usr/lib64
-export BLOOD_CC=/tmp/opencode/clang-root/bin/clang
-export HOME=/tmp/opencode/blood-home
+# Optional legacy local bundle paths (if present); otherwise use the caller's Blood/Clang on PATH.
+if [ -d /tmp/opencode/blood-toolchain ]; then
+  export PATH=/tmp/opencode/blood-toolchain:/tmp/opencode/clang-root/bin:$PATH
+fi
+if [ -d /tmp/opencode/clang-root ]; then
+  export LD_LIBRARY_PATH=/tmp/opencode/clang-root/usr/lib64
+  export BLOOD_CC=/tmp/opencode/clang-root/bin/clang
+fi
+if [ -d /tmp/opencode/blood-home ]; then
+  export HOME=/tmp/opencode/blood-home
+fi
+if ! command -v blood >/dev/null 2>&1; then
+  echo "verify: blood compiler not found on PATH (install Blood 0.0.19 and clang)" >&2
+  exit 2
+fi
 export TMPDIR="$(pwd)/target/tmp"
 mkdir -p "$TMPDIR"
 export COLUMNS=80 LINES=24
