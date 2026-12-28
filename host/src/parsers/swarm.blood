@@ -25,7 +25,7 @@ priv fn swarm_parse_colors(vals: Vec<str>) -> Option<Vec<ttfx.Color>> {
     let out: Vec<ttfx.Color> = []
     let i: u64 = 0u64
     while i < vals.len() {
-        match ttfx.parse_color_arg(vals[i].clone()) {
+        match ttfx.parse_color_arg(vals[i]) {
             .Some(c) => out.push(c),
             .None => return .None,
         }
@@ -39,7 +39,7 @@ priv fn swarm_parse_steps(vals: Vec<str>) -> Option<Vec<i64>> {
     let out: Vec<i64> = []
     let i: u64 = 0u64
     while i < vals.len() {
-        match ttfx.parse_positive_int(vals[i].clone()) {
+        match ttfx.parse_positive_int(vals[i]) {
             .Some(v) => out.push(v),
             .None => return .None,
         }
@@ -60,7 +60,7 @@ pub fn parse_swarm_args(args: Vec<str>) -> Option<ttfx.SwarmConfig> {
     let seen_final_gradient_direction: bool = false
     let i: u64 = 0u64
     while i < args.len() {
-        let a: str = args[i].clone()
+        let a: view str = args[i]
         if a == "--base-color" {
             let (vals, ni) = swarm_take_list(args, i + 1u64)
             match swarm_parse_colors(vals) {

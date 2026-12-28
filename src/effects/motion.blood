@@ -22,188 +22,217 @@ priv fn visual_ramp_cache_new() -> VisualRampCache {
     VisualRampCache { index: Map.new<VisualRampKey, u32>(), ids: [] }
 }
 
-priv fn gradient_frame_templates(count: u64, duration: i64) -> (Vec<u64>, Vec<u64>) {
-    let ids: Vec<u64> = Vec.with_capacity<u64>(count)
-    let index_map: Vec<u64> = Vec.with_capacity<u64>(count * duration.to_u64())
+priv fn motion_gradient_pairs(fg_colors: [Color], bg_colors: [Color]) -> Vec<ColorPair> {
+    let fg_has: bool = fg_colors.len() > 0u64
+    let bg_has: bool = bg_colors.len() > 0u64
+    let pairs: Vec<ColorPair> = []
+    if fg_has && !bg_has {
+        let i: u64 = 0u64
+        while i < fg_colors.len() {
+            pairs.push(ColorPair.new(.Some(fg_colors[i]), .None))
+            i += 1u64
+        }
+        return pairs
+    }
+    if bg_has && !fg_has {
+        let i: u64 = 0u64
+        while i < bg_colors.len() {
+            pairs.push(ColorPair.new(.None, .Some(bg_colors[i])))
+            i += 1u64
+        }
+        return pairs
+    }
+    if !fg_has && !bg_has { return pairs }
+    let fg_len: u64 = fg_colors.len()
+    let bg_len: u64 = bg_colors.len()
+    let fg_larger: bool = fg_len >= bg_len
+    let larger_len: u64 = if fg_larger { fg_len } else { bg_len }
+    let smaller_len: u64 = if fg_larger { bg_len } else { fg_len }
+    let st0 = CyclicState {
+        overflow_count: larger_len % smaller_len, overflow_used: false,
+        smaller_index: 0u64, current_repeat_factor: 0u64,
+    }
     let i: u64 = 0u64
-    while i < count {
-        ids.push(i)
-        let k: i64 = 0i64
-        while k < duration {
-            index_map.push(i)
-            k += 1i64
+    while i < larger_len {
+        let sidx: u64 = st0.next_pair(larger_len, smaller_len)
+        if fg_larger {
+            pairs.push(ColorPair.new(.Some(fg_colors[i]), .Some(bg_colors[sidx])))
+        } else {
+            pairs.push(ColorPair.new(.Some(fg_colors[sidx]), .Some(bg_colors[i])))
         }
         i += 1u64
     }
-    (ids, index_map)
+    pairs
 }
 
-/// Direct equivalent of Motion.new_path + new_waypoint + both path events +
-/// activate_path for the single straight-line path used by expand/scattered.
-priv fn add_direct_line_path(
-    mut ctx: EngineCtx, id: u32, start_coord: Coord, target_coord: Coord,
-    speed: f64, ease: Easing,
-) -> bool {
-    if speed <= 0.0 { return false }
+priv fn motion_pre_info(ctx: EngineCtx, id: u32, uses_pre: bool) -> (Option<ColorPair>, bool) {
     let idx: u64 = id.to_u64()
-    let pidx: u64 = ctx.arena[idx].motion.paths.len()
-    let chosen_id: u64 = pidx
-    let path_id: str = if pidx == 0u64 { "0" } else { "${chosen_id}" }
-    if pidx != 0u64 {
-        loop {
-            if ctx.arena[idx].motion.path_index(path_id.clone()) is .None { break }
-            chosen_id += 1u64
-            path_id = "${chosen_id}"
-        }
-    }
-    let distance: f64 = find_length_of_line(start_coord, target_coord, true)
-    let origin_segment: Segment = Segment.new(PATH_ORIGIN, 0u32, distance)
-    let origin_wp: Waypoint = Waypoint { waypoint_id: "origin", coord: start_coord, bezier_control: [] }
-    let target_wp: Waypoint = Waypoint { waypoint_id: "0", coord: target_coord, bezier_control: [] }
-    let path: Path = Path {
-        path_id: path_id.clone(), waypoint_ids_dense: false, speed: speed, ease: .Some(ease), layer: .None,
-        hold_time: 0i64, loop_: false,
-        segments: [origin_segment].to_vec(), waypoints: [target_wp].to_vec(),
-        total_distance: distance, current_step: 0i64,
-        max_steps: round_half_even(distance / speed), hold_time_remaining: 0i64,
-        last_distance_reached: 0.0,
-        origin_segment: .Some(origin_segment), origin_waypoint: .Some(origin_wp),
-    }
-    ctx.arena[idx].motion.current_coord = start_coord
-    ctx.arena[idx].motion.active_path = .Some(path_id.clone())
-    ctx.arena[idx].motion.active_path_slot = .Some(pidx)
-    ctx.arena[idx].motion.paths.push(path)
-    if ctx.arena[idx].event_handler.registered_events.len() == 0u64 {
-        let ev_path_id: str = path_id.clone()
-        ctx.arena[idx].event_handler.registered_events = [
-            RegisteredEvent {
-                event: Event.PathActivated,
-                caller: CallerKey.Path(ev_path_id.clone()),
-                actions: [EventAction.SetLayer(1i64)].to_vec(),
-            },
-            RegisteredEvent {
-                event: Event.PathComplete,
-                caller: CallerKey.Path(ev_path_id),
-                actions: [EventAction.SetLayer(0i64)].to_vec(),
-            },
-        ].to_vec()
-        ctx.arena[idx].event_handler.subscribed |= 12u8
+    if ctx.arena[idx].animation.existing_color_handling is ExistingColorHandling.Always && uses_pre {
+        (
+            .Some(ColorPair.new(
+                ctx.arena[idx].animation.input_fg_color,
+                ctx.arena[idx].animation.input_bg_color,
+            )),
+            ctx.arena[idx].animation.input_bold,
+        )
     } else {
-        if !ctx.arena[idx].event_handler.push(
-            Event.PathActivated, CallerKey.Path(path_id.clone()), EventAction.SetLayer(1i64),
-        ) { return false }
-        if !ctx.arena[idx].event_handler.push(
-            Event.PathComplete, CallerKey.Path(path_id.clone()), EventAction.SetLayer(0i64),
-        ) { return false }
+        (.None, false)
     }
-    ctx.arena[idx].layer = 1i64
-    true
 }
 
-/// Fresh sync=Distance scene creation without the auto-id probe for the common
-/// first-scene case; falls back to EngineCtx.new_scene otherwise.
-priv fn new_distance_scene_fast(mut ctx: EngineCtx, id: u32, uses_pre: bool) -> str {
-    let idx: u64 = id.to_u64()
-    if ctx.arena[idx].animation.scenes.len() != 0u64 {
-        return ctx.new_scene(id, false, .Some(SyncMetric.Distance), .None, "", uses_pre)
+priv fn motion_intern_pairs(
+    mut ctx: EngineCtx, symbol: str, pairs: [ColorPair], pre_colors: Option<ColorPair>,
+    pre_bold: bool, no_color: bool, use_xterm: bool,
+) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity<u32>(pairs.len())
+    let i: u64 = 0u64
+    while i < pairs.len() {
+        let p: VisualParams = params_with_colors(pairs[i])
+        if pre_colors is .Some(pre) { p.colors = .Some(pre) }
+        if pre_bold { p.bold = true }
+        out.push(ctx.visuals.intern(symbol.clone(), p, no_color, use_xterm))
+        i += 1u64
     }
-    let is_always: bool = ctx.arena[idx].animation.existing_color_handling is ExistingColorHandling.Always
-    let pre_colors: Option<ColorPair> = if is_always && uses_pre {
-        .Some(ColorPair.new(
-            ctx.arena[idx].animation.input_fg_color, ctx.arena[idx].animation.input_bg_color,
-        ))
-    } else {
-        .None
-    }
-    let pre_bold: bool = is_always && uses_pre && ctx.arena[idx].animation.input_bold
-    let scn: Scene = Scene {
-        scene_id: "0", is_looping: false, sync: .Some(SyncMetric.Distance), ease: .None,
-        no_color: ctx.arena[idx].animation.no_color,
-        use_xterm_colors: ctx.arena[idx].animation.use_xterm_colors,
-        all_frames: [], frames: [], frame_head: 0u64, played_frames: [], frame_index_map: [],
-        easing_total_steps: 0i64, easing_current_step: 0i64,
-        preexisting_colors: pre_colors, preexisting_bold: pre_bold,
-    }
-    ctx.arena[idx].animation.scenes.push(scn)
-    "0"
+    out
 }
 
-/// Scene.apply_gradient_to_symbols for one symbol and one foreground spectrum:
-/// same frame order/params/visual-pool sequence as the generic path.
-priv fn set_single_symbol_gradient_fast(
-    mut ctx: EngineCtx, id: u32, slot: u64, symbol: str, duration: i64, fg_colors: [Color],
-    gradient_id: u32, ids_tpl: [u64], map_tpl: [u64], mut cache: VisualRampCache,
-) -> bool {
+/// Scene.apply_gradient visuals for one symbol, cached by (symbol, gradient)
+/// exactly like the previous fast path (pre-override collapses to one visual).
+priv fn single_symbol_gradient_ids(
+    mut ctx: EngineCtx, id: u32, symbol: str, fg_colors: [Color], gradient_id: u32,
+    mut cache: VisualRampCache,
+) -> Vec<u32> {
     let count: u64 = fg_colors.len()
-    if count == 0u64 || duration < 1i64 { return false }
+    let out: Vec<u32> = Vec.with_capacity<u32>(count)
+    if count == 0u64 { return out }
     let idx: u64 = id.to_u64()
-    let sc_idx: u64 = slot
-    let pre_colors: Option<ColorPair> = ctx.arena[idx].animation.scenes[sc_idx].preexisting_colors
-    let pre_bold: bool = ctx.arena[idx].animation.scenes[sc_idx].preexisting_bold
-    let no_color: bool = ctx.arena[idx].animation.scenes[sc_idx].no_color
-    let use_xterm: bool = ctx.arena[idx].animation.scenes[sc_idx].use_xterm_colors
-    let all_frames: Vec<Frame> = Vec.with_capacity<Frame>(count)
-    if pre_colors is .Some(pre) {
+    let no_color: bool = ctx.arena[idx].animation.no_color
+    let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+    // Pre-existing override mirrors Scene.add_frame on a freshly created scene.
+    let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+    let is_always: bool = ctx.arena[idx].animation.existing_color_handling is ExistingColorHandling.Always
+    if is_always && uses_pre {
+        let pre: ColorPair = ColorPair.new(
+            ctx.arena[idx].animation.input_fg_color,
+            ctx.arena[idx].animation.input_bg_color,
+        )
+        let pre_bold: bool = ctx.arena[idx].animation.input_bold
         let first_p: VisualParams = params_with_colors(ColorPair.new(.Some(fg_colors[0]), .None))
         first_p.colors = .Some(pre)
         if pre_bold { first_p.bold = true }
         let visual: u32 = ctx.visuals.intern(symbol, first_p, no_color, use_xterm)
         let i: u64 = 0u64
-        while i < count {
-            all_frames.push(Frame { visual, duration, ticks_elapsed: 0i64 })
-            i += 1u64
-        }
-    } else {
-        let mode: u8 = (if no_color { 1u8 } else { 0u8 }) | (if use_xterm { 2u8 } else { 0u8 })
-            | (if pre_bold { 4u8 } else { 0u8 })
-        let key: VisualRampKey = VisualRampKey { symbol: symbol.clone(), gradient_id, mode }
-        let start_opt: Option<u32> = cache.index.lookup(key.clone())
-        let start: u64 = match start_opt {
-            .Some(v) => v.to_u64(),
-            .None => {
-                let start_new: u64 = cache.ids.len()
-                let i: u64 = 0u64
-                while i < count {
-                    let p: VisualParams = params_with_colors(ColorPair.new(.Some(fg_colors[i]), .None))
-                    if pre_bold { p.bold = true }
-                    let vis: u32 = ctx.visuals.intern(symbol, p, no_color, use_xterm)
-                    cache.ids.push(vis)
-                    i += 1u64
-                }
-                cache.index.insert(key, start_new.to_u32())
-                start_new
+        while i < count { out.push(visual); i += 1u64 }
+        return out
+    }
+    let mode: u8 = (if no_color { 1u8 } else { 0u8 }) | (if use_xterm { 2u8 } else { 0u8 })
+    let key: VisualRampKey = VisualRampKey { symbol: symbol.clone(), gradient_id, mode }
+    let start: u64 = match cache.index.lookup(key.clone()) {
+        .Some(v) => v.to_u64(),
+        .None => {
+            let start_new: u64 = cache.ids.len()
+            let i: u64 = 0u64
+            while i < count {
+                let p: VisualParams = params_with_colors(ColorPair.new(.Some(fg_colors[i]), .None))
+                cache.ids.push(ctx.visuals.intern(symbol.clone(), p, no_color, use_xterm))
+                i += 1u64
             }
-        }
-        let i: u64 = 0u64
-        while i < count {
-            all_frames.push(Frame {
-                visual: cache.ids[start + i], duration, ticks_elapsed: 0i64,
-            })
-            i += 1u64
+            cache.index.insert(key, start_new.to_u32())
+            start_new
         }
     }
-    let frames_vec: Vec<u64> = ids_tpl.to_vec()
-    let map_vec: Vec<u64> = map_tpl.to_vec()
-    ctx.arena[idx].animation.scenes[sc_idx].all_frames = all_frames
-    ctx.arena[idx].animation.scenes[sc_idx].frames = frames_vec
-    ctx.arena[idx].animation.scenes[sc_idx].frame_index_map = map_vec
-    ctx.arena[idx].animation.scenes[sc_idx].easing_total_steps += map_tpl.len().to_i64()
-    true
+    let i: u64 = 0u64
+    while i < count {
+        out.push(cache.ids[start + i])
+        i += 1u64
+    }
+    out
 }
 
-/// Animation.scene_activate for a freshly created first scene.
-priv fn activate_scene_fast(mut ctx: EngineCtx, id: u32, slot: u64, scene_id: str) {
-    let idx: u64 = id.to_u64()
-    let sc_idx: u64 = slot
-    if ctx.arena[idx].animation.scenes[sc_idx].frame_count() == 0u64 { return }
-    let head_idx: u64 = ctx.arena[idx].animation.scenes[sc_idx].frames[
-        ctx.arena[idx].animation.scenes[sc_idx].frame_head
-    ]
-    let vis: u32 = ctx.arena[idx].animation.scenes[sc_idx].all_frames[head_idx].visual
-    ctx.arena[idx].animation.active_scene = .Some(scene_id.clone())
-    ctx.arena[idx].animation.active_scene_slot = .Some(sc_idx)
-    ctx.arena[idx].animation.active_scene_current_step = 0i64
-    ctx.arena[idx].animation.current_character_visual = vis
+priv struct MotionLane {
+    start_coords: Vec<Coord>
+    target_coords: Vec<Coord>
+    distances: Vec<f64>
+    max_steps: Vec<i64>
+    cur_steps: Vec<i64>
+    last_reached: Vec<f64>
+    frame_ids: Vec<u32>
+    frame_counts: Vec<u8>
+    active_ids: Vec<u32>
+}
+
+priv fn motion_lane_new() -> MotionLane {
+    MotionLane {
+        start_coords: [], target_coords: [], distances: [], max_steps: [], cur_steps: [],
+        last_reached: [], frame_ids: [], frame_counts: [], active_ids: [],
+    }
+}
+
+/// One tick of the single straight-line motion path plus its Distance-synced
+/// gradient scene, replicating Path.step_at + EngineCtx.update for one segment.
+priv fn motion_lane_advance(mut lane: MotionLane, mut ctx: EngineCtx, ease: Easing) {
+    let write: u64 = 0u64
+    let i: u64 = 0u64
+    while i < lane.active_ids.len() {
+        let id: u32 = lane.active_ids[i]
+        let idx: u64 = id.to_u64()
+        let old_coord: Coord = ctx.arena[idx].motion.current_coord
+        let target: Coord = lane.target_coords[idx]
+        let distance: f64 = lane.distances[idx]
+        let max_steps: i64 = lane.max_steps[idx]
+        let cur_steps: i64 = lane.cur_steps[idx]
+        let new_coord: Coord = target
+        let mut_completed: bool = false
+        let mut_raw_dtl: f64 = 0.0
+        if max_steps <= 0i64 || distance == 0.0 || cur_steps >= max_steps {
+            new_coord = target
+            mut_completed = true
+        } else {
+            let new_step: i64 = cur_steps + 1i64
+            lane.cur_steps[idx] = new_step
+            let ratio: f64 = new_step.to_f64() / max_steps.to_f64()
+            let distance_factor: f64 = ease.ease(ratio)
+            let raw_dtl: f64 = distance_factor * distance
+            lane.last_reached[idx] = raw_dtl
+            mut_raw_dtl = raw_dtl
+            let mut_dtl: f64 = raw_dtl
+            if mut_dtl > distance {
+                mut_dtl -= distance
+                mut_dtl += distance
+            }
+            let t: f64 = mut_dtl / distance
+            new_coord = find_coord_on_line(lane.start_coords[idx], target, t)
+            mut_completed = new_step >= max_steps
+        }
+        ctx.arena[idx].motion.previous_coord = old_coord
+        ctx.arena[idx].motion.current_coord = new_coord
+        let fc: u64 = lane.frame_counts[idx].to_u64()
+        let base: u64 = idx * 11u64
+        if mut_completed {
+            ctx.arena[idx].layer = 0i64
+            ctx.arena[idx].animation.current_character_visual =
+                lane.frame_ids[base + fc - 1u64]
+            ctx.arena[idx].animation.active_scene = .None
+            ctx.arena[idx].animation.active_scene_slot = .None
+        } else {
+            let total_f: f64 = if distance > 1.0 { distance } else { 1.0 }
+            let remaining_in: f64 = distance - mut_raw_dtl
+            let remaining: f64 = if remaining_in > 1.0 { remaining_in } else { 1.0 }
+            let reached_in: f64 = total_f - remaining
+            let reached: f64 = if reached_in > 1.0 { reached_in } else { 1.0 }
+            let progress: f64 = reached / total_f
+            let final_idx: i64 = fc.to_i64() - 1i64
+            let frame_index: i64 = round_half_even(final_idx.to_f64() * progress)
+            let clamped: i64 = if frame_index > final_idx { final_idx }
+                else if frame_index < 0i64 { 0i64 } else { frame_index }
+            ctx.arena[idx].animation.current_character_visual =
+                lane.frame_ids[base + clamped.to_u64()]
+            lane.active_ids[write] = id
+            write += 1u64
+        }
+        i += 1u64
+    }
+    lane.active_ids.truncate(write)
 }
 
 // ------------------------------------------------------------------ expand
@@ -228,10 +257,11 @@ pub fn ExpandConfig.default() -> ExpandConfig {
 
 pub struct Expand {
     pub config: ExpandConfig
+    lane: MotionLane
 }
 
 pub fn Expand.new(config: ExpandConfig) -> Expand {
-    Expand { config: config.clone() }
+    Expand { config: config.clone(), lane: motion_lane_new() }
 }
 
 impl Effect for Expand {
@@ -254,6 +284,15 @@ impl Effect for Expand {
         let characters: Vec<u32> = ctx.get_characters(
             CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
         )
+        let arena_n: u64 = ctx.arena.len()
+        e.lane.start_coords = Vec.filled<Coord>(arena_n, Coord.new(0i64, 0i64))
+        e.lane.target_coords = Vec.filled<Coord>(arena_n, Coord.new(0i64, 0i64))
+        e.lane.distances = Vec.filled<f64>(arena_n, 0.0)
+        e.lane.max_steps = Vec.filled<i64>(arena_n, 0i64)
+        e.lane.cur_steps = Vec.filled<i64>(arena_n, 0i64)
+        e.lane.last_reached = Vec.filled<f64>(arena_n, 0.0)
+        e.lane.frame_ids = Vec.filled<u32>(arena_n * 11u64, 0u32)
+        e.lane.frame_counts = Vec.filled<u8>(arena_n, 0u8)
         let first_gradient_color: Color = final_gradient.spectrum[0]
         let gradient_cache_index: Map<Color, u32> = Map.new<Color, u32>()
         let gradient_cache: Vec<Vec<Color>> = []
@@ -261,34 +300,36 @@ impl Effect for Expand {
         let last_gfg: Color = first_gradient_color
         let have_last_gfg: bool = false
         let ramp_cache: VisualRampCache = visual_ramp_cache_new()
-        let tpl: (Vec<u64>, Vec<u64>) = gradient_frame_templates(11u64, 5i64)
-        let ids_tpl: Vec<u64> = tpl.0
-        let map_tpl: Vec<u64> = tpl.1
         let i: u64 = 0u64
         while i < characters.len() {
             let id: u32 = characters[i]
-            let input_fg: Option<Color> = ctx.arena[id.to_u64()].animation.input_fg_color
-            let input_bg: Option<Color> = ctx.arena[id.to_u64()].animation.input_bg_color
-            let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
-            let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
-            let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
-            let center: Coord = ctx.canvas.center
-            if !add_direct_line_path(mut ctx, id, center, input_coord, cfg.movement_speed, cfg.expand_easing) {
-                return error_other("could not create motion path")
-            }
-            let vis_idx: u64 = id.to_u64()
-            if !ctx.arena[vis_idx].is_visible {
-                ctx.arena[vis_idx].is_visible = true
-                ctx.visible_positions[vis_idx] = ctx.visible_ids.len()
+            let idx: u64 = id.to_u64()
+            let input_fg: Option<Color> = ctx.arena[idx].animation.input_fg_color
+            let input_bg: Option<Color> = ctx.arena[idx].animation.input_bg_color
+            let input_coord: Coord = ctx.arena[idx].input_coord
+            let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+            let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+            let no_color: bool = ctx.arena[idx].animation.no_color
+            let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+            let pre_info: (Option<ColorPair>, bool) = motion_pre_info(ctx, id, uses_pre)
+            let pre_colors: Option<ColorPair> = pre_info.0
+            let pre_bold: bool = pre_info.1
+            if cfg.movement_speed <= 0.0 { return error_other("could not create motion path") }
+            let start_coord: Coord = ctx.canvas.center
+            let distance: f64 = find_length_of_line(start_coord, input_coord, true)
+            e.lane.start_coords[idx] = start_coord
+            e.lane.target_coords[idx] = input_coord
+            e.lane.distances[idx] = distance
+            e.lane.max_steps[idx] = round_half_even(distance / cfg.movement_speed)
+            ctx.arena[idx].motion.current_coord = start_coord
+            ctx.arena[idx].layer = 1i64
+            if !ctx.arena[idx].is_visible {
+                ctx.arena[idx].is_visible = true
+                ctx.visible_positions[idx] = ctx.visible_ids.len()
                 ctx.visible_ids.push(id)
             }
-            let active_len: u64 = ctx.active_characters.len()
-            if active_len == 0u64 || ctx.active_characters[active_len - 1u64] < id {
-                ctx.active_characters.push(id)
-            } else {
-                ctx.active_insert(id)
-            }
-            let gradient_scn: str = new_distance_scene_fast(mut ctx, id, uses_pre)
+            let base: u64 = idx * 11u64
+            let mut_frame_count: u64 = 0u64
             if dynamic {
                 let fg_colors: Vec<Color> = match input_fg {
                     .Some(c) => match Gradient.with_steps([first_gradient_color, c], 10i64, false) {
@@ -305,13 +346,21 @@ impl Effect for Expand {
                     .None => [],
                 }
                 if fg_colors.len() > 0u64 || bg_colors.len() > 0u64 {
-                    let ok: bool = ctx.apply_gradient(id, 
-                        gradient_scn.clone(), [input_symbol.clone()], 1i64, fg_colors, bg_colors,
+                    let pairs: Vec<ColorPair> = motion_gradient_pairs(fg_colors.view_of(), bg_colors.view_of())
+                    let ids: Vec<u32> = motion_intern_pairs(
+                        mut ctx, input_symbol, pairs.view_of(), pre_colors, pre_bold,
+                        no_color, use_xterm,
                     )
-                    if !ok { return error_other("apply_gradient failed") }
+                    let k: u64 = 0u64
+                    while k < ids.len() { e.lane.frame_ids[base + k] = ids[k]; k += 1u64 }
+                    mut_frame_count = ids.len()
                 } else {
-                    let params: VisualParams = color_pair_params(ColorPair.default())
-                    let _ = ctx.add_frame(id, gradient_scn.clone(), input_symbol.clone(), 1i64, params)
+                    let p: VisualParams = color_pair_params(ColorPair.default())
+                    if pre_colors is .Some(pre) { p.colors = .Some(pre) }
+                    if pre_bold { p.bold = true }
+                    let vis: u32 = ctx.visuals.intern(input_symbol, p, no_color, use_xterm)
+                    e.lane.frame_ids[base] = vis
+                    mut_frame_count = 1u64
                 }
             } else {
                 let final_colors: ColorPair = match mapping.get(input_coord) {
@@ -332,33 +381,39 @@ impl Effect for Expand {
                                 .Some(g) => g,
                                 .None => return error_other("invalid gradient"),
                             }
-                            let idx: u32 = gradient_cache.len().to_u32()
+                            let idx2: u32 = gradient_cache.len().to_u32()
                             gradient_cache.push(gradient.spectrum)
-                            gradient_cache_index.insert(final_fg, idx)
-                            idx
+                            gradient_cache_index.insert(final_fg, idx2)
+                            idx2
                         }
                     }
                 }
                 last_gidx = gidx
                 last_gfg = final_fg
                 have_last_gfg = true
-                let scn_slot: u64 = ctx.arena[id.to_u64()].animation.scenes.len() - 1u64
-                if !set_single_symbol_gradient_fast(
-                    mut ctx, id, scn_slot, input_symbol, 5i64,
-                    gradient_cache[gidx.to_u64()], gidx,
-                    ids_tpl, map_tpl, mut ramp_cache,
-                ) { return error_other("apply_gradient failed") }
+                let ids: Vec<u32> = single_symbol_gradient_ids(
+                    mut ctx, id, input_symbol, gradient_cache[gidx.to_u64()].view_of(),
+                    gidx, mut ramp_cache,
+                )
+                let k: u64 = 0u64
+                while k < ids.len() { e.lane.frame_ids[base + k] = ids[k]; k += 1u64 }
+                mut_frame_count = ids.len()
             }
-            let scn_slot_end: u64 = ctx.arena[id.to_u64()].animation.scenes.len() - 1u64
-            activate_scene_fast(mut ctx, id, scn_slot_end, gradient_scn)
+            e.lane.frame_counts[idx] = mut_frame_count.to_u8()
+            ctx.arena[idx].animation.current_character_visual = e.lane.frame_ids[base]
+            ctx.arena[idx].animation.active_scene = .Some("0")
+            ctx.arena[idx].animation.active_scene_slot = .Some(0u64)
+            ctx.arena[idx].animation.active_scene_current_step = 0i64
+            e.lane.active_ids.push(id)
             i += 1u64
         }
         .None
     }
 
     fn next_frame(mut e: Expand, mut ctx: EngineCtx) -> Option<str> {
-        if ctx.active_characters.len() > 0u64 {
-            EngineCtx.update<Expand>(mut ctx, mut e)
+        if e.lane.active_ids.len() > 0u64 {
+            let ease: Easing = e.config.expand_easing
+            motion_lane_advance(mut e.lane, mut ctx, ease)
             return .Some(ctx.frame())
         }
         .None
@@ -395,10 +450,14 @@ pub struct Scattered {
     pub config: ScatteredConfig
     pending_chars: Vec<u32>
     initial_hold_frames: i64
+    lane: MotionLane
 }
 
 pub fn Scattered.new(config: ScatteredConfig) -> Scattered {
-    Scattered { config: config.clone(), pending_chars: [], initial_hold_frames: 0i64 }
+    Scattered {
+        config: config.clone(), pending_chars: [], initial_hold_frames: 0i64,
+        lane: motion_lane_new(),
+    }
 }
 
 impl Effect for Scattered {
@@ -425,22 +484,32 @@ impl Effect for Scattered {
         let last_gfg: Color = first_color
         let have_last_gfg: bool = false
         let ramp_cache: VisualRampCache = visual_ramp_cache_new()
-        let tpl: (Vec<u64>, Vec<u64>) = gradient_frame_templates(
-            11u64, cfg.final_gradient_frames,
-        )
-        let ids_tpl: Vec<u64> = tpl.0
-        let map_tpl: Vec<u64> = tpl.1
         let characters: Vec<u32> = ctx.get_characters(
             CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
         )
+        let arena_n: u64 = ctx.arena.len()
+        e.lane.start_coords = Vec.filled<Coord>(arena_n, Coord.new(0i64, 0i64))
+        e.lane.target_coords = Vec.filled<Coord>(arena_n, Coord.new(0i64, 0i64))
+        e.lane.distances = Vec.filled<f64>(arena_n, 0.0)
+        e.lane.max_steps = Vec.filled<i64>(arena_n, 0i64)
+        e.lane.cur_steps = Vec.filled<i64>(arena_n, 0i64)
+        e.lane.last_reached = Vec.filled<f64>(arena_n, 0.0)
+        e.lane.frame_ids = Vec.filled<u32>(arena_n * 11u64, 0u32)
+        e.lane.frame_counts = Vec.filled<u8>(arena_n, 0u8)
         let i: u64 = 0u64
         while i < characters.len() {
             let id: u32 = characters[i]
-            let input_fg: Option<Color> = ctx.arena[id.to_u64()].animation.input_fg_color
-            let input_bg: Option<Color> = ctx.arena[id.to_u64()].animation.input_bg_color
-            let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
-            let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
-            let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+            let idx: u64 = id.to_u64()
+            let input_fg: Option<Color> = ctx.arena[idx].animation.input_fg_color
+            let input_bg: Option<Color> = ctx.arena[idx].animation.input_bg_color
+            let input_coord: Coord = ctx.arena[idx].input_coord
+            let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+            let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+            let no_color: bool = ctx.arena[idx].animation.no_color
+            let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+            let pre_info: (Option<ColorPair>, bool) = motion_pre_info(ctx, id, uses_pre)
+            let pre_colors: Option<ColorPair> = pre_info.0
+            let pre_bold: bool = pre_info.1
             let final_colors: ColorPair = if dynamic {
                 ColorPair.new(input_fg, input_bg)
             } else {
@@ -457,19 +526,28 @@ impl Effect for Scattered {
                 ctx.rng = rng
                 sc
             }
-            if !add_direct_line_path(mut ctx, id, start_coord, input_coord, cfg.movement_speed, cfg.movement_easing) {
-                return error_other("could not create motion path")
-            }
-            let vis_idx: u64 = id.to_u64()
-            if !ctx.arena[vis_idx].is_visible {
-                ctx.arena[vis_idx].is_visible = true
-                ctx.visible_positions[vis_idx] = ctx.visible_ids.len()
+            if cfg.movement_speed <= 0.0 { return error_other("could not create motion path") }
+            let distance: f64 = find_length_of_line(start_coord, input_coord, true)
+            e.lane.start_coords[idx] = start_coord
+            e.lane.target_coords[idx] = input_coord
+            e.lane.distances[idx] = distance
+            e.lane.max_steps[idx] = round_half_even(distance / cfg.movement_speed)
+            ctx.arena[idx].motion.current_coord = start_coord
+            ctx.arena[idx].layer = 1i64
+            if !ctx.arena[idx].is_visible {
+                ctx.arena[idx].is_visible = true
+                ctx.visible_positions[idx] = ctx.visible_ids.len()
                 ctx.visible_ids.push(id)
             }
-            let gradient_scn: str = new_distance_scene_fast(mut ctx, id, uses_pre)
+            let base: u64 = idx * 11u64
+            let mut_frame_count: u64 = 0u64
             if dynamic {
-                let params: VisualParams = color_pair_params(final_colors)
-                let _ = ctx.add_frame(id, gradient_scn.clone(), input_symbol.clone(), cfg.final_gradient_frames, params)
+                let p: VisualParams = color_pair_params(final_colors)
+                if pre_colors is .Some(pre) { p.colors = .Some(pre) }
+                if pre_bold { p.bold = true }
+                let vis: u32 = ctx.visuals.intern(input_symbol, p, no_color, use_xterm)
+                e.lane.frame_ids[base] = vis
+                mut_frame_count = 1u64
             } else {
                 let final_fg: Color = match final_colors.fg_color {
                     .Some(c) => c,
@@ -485,31 +563,30 @@ impl Effect for Scattered {
                                 .Some(g) => g,
                                 .None => return error_other("invalid char gradient"),
                             }
-                            let idx: u32 = gradient_cache.len().to_u32()
+                            let idx2: u32 = gradient_cache.len().to_u32()
                             gradient_cache.push(char_gradient.spectrum)
-                            gradient_cache_index.insert(final_fg, idx)
-                            idx
+                            gradient_cache_index.insert(final_fg, idx2)
+                            idx2
                         }
                     }
                 }
                 last_gidx = gidx
                 last_gfg = final_fg
                 have_last_gfg = true
-                let scn_slot: u64 = ctx.arena[id.to_u64()].animation.scenes.len() - 1u64
-                if !set_single_symbol_gradient_fast(
-                    mut ctx, id, scn_slot, input_symbol, cfg.final_gradient_frames,
-                    gradient_cache[gidx.to_u64()], gidx,
-                    ids_tpl, map_tpl, mut ramp_cache,
-                ) { return error_other("apply_gradient failed") }
+                let ids: Vec<u32> = single_symbol_gradient_ids(
+                    mut ctx, id, input_symbol, gradient_cache[gidx.to_u64()].view_of(),
+                    gidx, mut ramp_cache,
+                )
+                let k: u64 = 0u64
+                while k < ids.len() { e.lane.frame_ids[base + k] = ids[k]; k += 1u64 }
+                mut_frame_count = ids.len()
             }
-            let scn_slot_end: u64 = ctx.arena[id.to_u64()].animation.scenes.len() - 1u64
-            activate_scene_fast(mut ctx, id, scn_slot_end, gradient_scn)
-            let active_len: u64 = ctx.active_characters.len()
-            if active_len == 0u64 || ctx.active_characters[active_len - 1u64] < id {
-                ctx.active_characters.push(id)
-            } else {
-                ctx.active_insert(id)
-            }
+            e.lane.frame_counts[idx] = mut_frame_count.to_u8()
+            ctx.arena[idx].animation.current_character_visual = e.lane.frame_ids[base]
+            ctx.arena[idx].animation.active_scene = .Some("0")
+            ctx.arena[idx].animation.active_scene_slot = .Some(0u64)
+            ctx.arena[idx].animation.active_scene_current_step = 0i64
+            e.lane.active_ids.push(id)
             i += 1u64
         }
         e.initial_hold_frames = 25i64
@@ -517,12 +594,13 @@ impl Effect for Scattered {
     }
 
     fn next_frame(mut e: Scattered, mut ctx: EngineCtx) -> Option<str> {
-        if e.pending_chars.len() > 0u64 || ctx.active_characters.len() > 0u64 {
+        if e.pending_chars.len() > 0u64 || e.lane.active_ids.len() > 0u64 {
             if e.initial_hold_frames != 0i64 {
                 e.initial_hold_frames -= 1i64
                 return .Some(ctx.frame())
             }
-            EngineCtx.update<Scattered>(mut ctx, mut e)
+            let ease: Easing = e.config.movement_easing
+            motion_lane_advance(mut e.lane, mut ctx, ease)
             return .Some(ctx.frame())
         }
         .None

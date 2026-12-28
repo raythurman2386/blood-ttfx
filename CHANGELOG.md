@@ -19,6 +19,21 @@
     rising wobbling bubbles, swaying kelp, caustic water dots and duration/palette controls.
   - Docs (`docs/BLOODDRIP.md`, `docs/SCREENSAVERS.md`), help/random-effect wiring and
     unit/smoke coverage (92 tests).
+- Second optimization pass (Blood 0.0.25, byte-exact parity unchanged):
+  - Host: streamed parity/non-TTY output through bounded reusable buffers, reusable TTY
+    CRLF buffers and persistent key poller, reduced CLI/parser token clones; big highlight
+    parity RSS dropped from ~34 MiB to ~22 MiB and paragraph/play paths got substantially faster.
+  - Shared engine: gradient visual-sequence cache, lazy eased `frame_index_map`, grid-order
+    character queries, square/sqrt easing/geometry, direct xterm RGB tables and single-buffer
+    ANSI formatting.
+  - Effects: `binarypath` Fenwick selection and compact shared path stepping; dense local
+    stepping for `sweep`/`expand`/`scattered`; cached templates/direct setup for `beams`,
+    `crumble`, `spray`, `rain`, `errorcorrect`; `spotlights` cached visuals/HSL and frame skips;
+    optimized `blooddrip`/`pipes`/`aquarium` with byte-identical baseline snapshots.
+  - Benchmark after pass: all 37 effects at or faster than legacy on all inputs; Blood/legacy
+    geomeans **0.52×** basic, **0.57×** paragraph, **0.39×** big; Blood/fx **0.66×**, **1.20×**,
+    **2.14×**; startup 0.47 ms vs 0.97 ms; 92 tests, 112 M0, 460 effect parity, 164 stdout
+    checks and 137 smoke checks pass.
 - Broad performance pass across all 37 benchmarked effects while preserving byte-exact
   parity (460/460 effect rows vs both ttfx engines, 112/112 M0, 164/164 stdout/stderr/frame
   checks, 92/92 tests, clean lints):

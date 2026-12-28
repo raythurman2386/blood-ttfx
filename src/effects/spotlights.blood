@@ -66,6 +66,122 @@ pub struct Spotlights {
     circle_range: i64
     /// Cached spotlight current coords for the frame.
     spot_coords: Vec<Coord>
+    prev_spot_coords: Vec<Coord>
+    prev_range: i64
+    have_prev_illum: bool
+    bright_vis: Vec<u32>
+    dark_vis: Vec<u32>
+    bright_fg_hsl: Vec<SpotHSL>
+    bright_bg_hsl: Vec<SpotHSL>
+}
+
+@derive(Copy)
+priv struct SpotHSL {
+    hue: f64
+    saturation: f64
+    initial_lightness: f64
+}
+
+priv fn spotlights_calc_hsl(color: Color) -> SpotHSL {
+    let (r, g, b) = color.rgb_ints()
+    let normalized_red: f64 = r.to_f64() / 255.0
+    let normalized_green: f64 = g.to_f64() / 255.0
+    let normalized_blue: f64 = b.to_f64() / 255.0
+    let max_val: f64 = std.f64.max(std.f64.max(normalized_red, normalized_green), normalized_blue)
+    let min_val: f64 = std.f64.min(std.f64.min(normalized_red, normalized_green), normalized_blue)
+    let initial_lightness: f64 = (max_val + min_val) / 2.0
+    let hue_value: f64 = if max_val == min_val {
+        0.0
+    } else {
+        let diff: f64 = max_val - min_val
+        let raw_hue: f64 = if max_val == normalized_red {
+            let adjust: f64 = if normalized_green < normalized_blue { 6.0 } else { 0.0 }
+            (normalized_green - normalized_blue) / diff + adjust
+        } else if max_val == normalized_green {
+            (normalized_blue - normalized_red) / diff + 2.0
+        } else {
+            (normalized_red - normalized_green) / diff + 4.0
+        }
+        raw_hue / 6.0
+    }
+    let saturation: f64 = if max_val == min_val {
+        0.0
+    } else {
+        let diff: f64 = max_val - min_val
+        if initial_lightness > 0.5 {
+            diff / (2.0 - max_val - min_val)
+        } else {
+            diff / (max_val + min_val)
+        }
+    }
+    SpotHSL { hue: hue_value, saturation: saturation, initial_lightness: initial_lightness }
+}
+
+priv fn spotlights_hue_to_rgb(lightness_scaled: f64, color_intensity: f64, hue_value: f64) -> f64 {
+    let hue: f64 = hue_value
+    if hue < 0.0 { hue += 1.0 }
+    if hue > 1.0 { hue -= 1.0 }
+    if hue < 1.0 / 6.0 {
+        return lightness_scaled + (color_intensity - lightness_scaled) * 6.0 * hue
+    }
+    if hue < 1.0 / 2.0 { return color_intensity }
+    if hue < 2.0 / 3.0 {
+        return lightness_scaled + (color_intensity - lightness_scaled) * (2.0 / 3.0 - hue) * 6.0
+    }
+    lightness_scaled
+}
+
+priv fn spotlights_hsl_to_color(hsl: SpotHSL, brightness: f64) -> Color {
+    let lightness_threshold: f64 = 0.5
+    let saturation: f64 = hsl.saturation
+    let hue_value: f64 = hsl.hue
+    let finite_lightness: f64 = hsl.initial_lightness * brightness
+    if finite_lightness.is_nan() {
+        finite_lightness = 1.0
+    } else if finite_lightness > 1.0 {
+        finite_lightness = 1.0
+    }
+    if finite_lightness < 0.0 {
+        finite_lightness = 0.0
+    }
+    let red: f64 = if saturation == 0.0 {
+        finite_lightness
+    } else {
+        let color_intensity: f64 = if finite_lightness < lightness_threshold {
+            finite_lightness * (1.0 + saturation)
+        } else {
+            finite_lightness + saturation - finite_lightness * saturation
+        }
+        let lightness_scaled: f64 = 2.0 * finite_lightness - color_intensity
+        spotlights_hue_to_rgb(lightness_scaled, color_intensity, hue_value + 1.0 / 3.0)
+    }
+    let green: f64 = if saturation == 0.0 {
+        finite_lightness
+    } else {
+        let color_intensity: f64 = if finite_lightness < lightness_threshold {
+            finite_lightness * (1.0 + saturation)
+        } else {
+            finite_lightness + saturation - finite_lightness * saturation
+        }
+        let lightness_scaled: f64 = 2.0 * finite_lightness - color_intensity
+        spotlights_hue_to_rgb(lightness_scaled, color_intensity, hue_value)
+    }
+    let blue: f64 = if saturation == 0.0 {
+        finite_lightness
+    } else {
+        let color_intensity: f64 = if finite_lightness < lightness_threshold {
+            finite_lightness * (1.0 + saturation)
+        } else {
+            finite_lightness + saturation - finite_lightness * saturation
+        }
+        let lightness_scaled: f64 = 2.0 * finite_lightness - color_intensity
+        spotlights_hue_to_rgb(lightness_scaled, color_intensity, hue_value - 1.0 / 3.0)
+    }
+    Color.from_rgb(
+        round_half_even(red * 255.0).to_u8(),
+        round_half_even(green * 255.0).to_u8(),
+        round_half_even(blue * 255.0).to_u8(),
+    )
 }
 
 pub fn Spotlights.new(config: SpotlightsConfig) -> Spotlights {
@@ -89,39 +205,60 @@ pub fn Spotlights.new(config: SpotlightsConfig) -> Spotlights {
         circle_half_heights: [],
         circle_range: 0i64,
         spot_coords: [],
+        prev_spot_coords: [],
+        prev_range: 0i64,
+        have_prev_illum: false,
+        bright_vis: [],
+        dark_vis: [],
+        bright_fg_hsl: [],
+        bright_bg_hsl: [],
     }
-}
-
-priv fn spotlights_adjust_color_pair_brightness(colors: ColorPair, brightness_factor: f64) -> ColorPair {
-    let fg: Option<Color> = match colors.fg_color {
-        .Some(c) => .Some(adjust_color_brightness(c, brightness_factor)),
-        .None => .None,
-    }
-    let bg: Option<Color> = match colors.bg_color {
-        .Some(c) => .Some(adjust_color_brightness(c, brightness_factor)),
-        .None => .None,
-    }
-    ColorPair.new(fg, bg)
 }
 
 /// Apply an appearance only when the char's current visual does not already
-/// carry `colors`. `Animation.set_appearance` is a pure intern of the symbol,
-/// params and colors, so skipping a duplicate is state-identical.
-priv fn spotlights_apply_appearance(mut ctx: EngineCtx, id: u32, colors: ColorPair) {
-    let vis_id: u32 = ctx.arena[id.to_u64()].animation.current_character_visual
-    let vi: u64 = vis_id.to_u64()
-    let same: bool = if vi < ctx.visuals.visuals.len() {
-        match ctx.visuals.visuals[vi].params.colors {
-            .Some(c) => c == colors,
-            .None => false,
-        }
-    } else {
-        false
+/// carry `colors`. Bright/dark endpoint visuals are cached per character (the
+/// same VisualPool key always interns to the same id); Always+preexisting
+/// collapses every appearance to the stored preexisting visual.
+priv fn spotlights_apply_appearance(mut e: Spotlights, mut ctx: EngineCtx, id: u32, colors: ColorPair) {
+    let idx: u64 = id.to_u64()
+    let cur_vis: u32 = ctx.arena[idx].animation.current_character_visual
+    let handling: ExistingColorHandling = ctx.arena[idx].animation.existing_color_handling
+    let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+    if handling is ExistingColorHandling.Always && uses_pre {
+        let vis: u32 = e.dark_vis[idx]
+        if cur_vis != vis { ctx.arena[idx].animation.current_character_visual = vis }
+        return
     }
-    if same { return }
-    let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
-    let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
-    ctx.set_appearance(id, input_symbol, uses_pre, .None, .Some(colors))
+    let is_bright: bool = colors == e.character_bright[idx]
+    if is_bright {
+        let vis: u32 = e.bright_vis[idx]
+        if vis != 0xFFFF_FFFFu32 {
+            if cur_vis != vis { ctx.arena[idx].animation.current_character_visual = vis }
+            return
+        }
+    }
+    let is_dark: bool = colors == e.character_dark[idx]
+    if is_dark {
+        let vis: u32 = e.dark_vis[idx]
+        if cur_vis != vis { ctx.arena[idx].animation.current_character_visual = vis }
+        return
+    }
+    // Arbitrary dimmed/overridden color: reuse the existing same-color check.
+    let vi: u64 = cur_vis.to_u64()
+    if vi < ctx.visuals.visuals.len() {
+        match ctx.visuals.visuals[vi].params.colors {
+            .Some(c) => if c == colors { return },
+            .None => {},
+        }
+    }
+    let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+    let no_color: bool = ctx.arena[idx].animation.no_color
+    let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+    let p: VisualParams = VisualParams.default()
+    p.colors = .Some(colors)
+    let vis: u32 = ctx.visuals.intern(input_symbol, p, no_color, use_xterm)
+    ctx.arena[idx].animation.current_character_visual = vis
+    if is_bright { e.bright_vis[idx] = vis }
 }
 
 priv fn spotlights_has_input_colors(ctx: EngineCtx, id: u32) -> bool {
@@ -277,6 +414,28 @@ priv fn spotlights_illuminate_chars(mut e: Spotlights, mut ctx: EngineCtx, range
         e.spot_coords.push(ctx.arena[sid.to_u64()].motion.current_coord)
         si += 1u64
     }
+    let mut_unchanged: bool = e.have_prev_illum
+        && e.prev_range == range_
+        && e.prev_spot_coords.len() == e.spot_coords.len()
+    if mut_unchanged {
+        let ci_cmp: u64 = 0u64
+        while ci_cmp < e.spot_coords.len() {
+            if e.spot_coords[ci_cmp] != e.prev_spot_coords[ci_cmp] {
+                mut_unchanged = false
+                break
+            }
+            ci_cmp += 1u64
+        }
+    }
+    if mut_unchanged { return }
+    e.prev_spot_coords.clear()
+    let pi_copy: u64 = 0u64
+    while pi_copy < e.spot_coords.len() {
+        e.prev_spot_coords.push(e.spot_coords[pi_copy])
+        pi_copy += 1u64
+    }
+    e.prev_range = range_
+    e.have_prev_illum = true
 
     // The ellipse column offsets depend only on range_; reuse across frames.
     if e.circle_range != range_ {
@@ -348,7 +507,7 @@ priv fn spotlights_illuminate_chars(mut e: Spotlights, mut ctx: EngineCtx, range
                 .None => e.character_dark[id.to_u64()],
                 .Some(overridden) => overridden,
             }
-            spotlights_apply_appearance(mut ctx, id, colors)
+            spotlights_apply_appearance(mut e, mut ctx, id, colors)
         }
         oi += 1u64
     }
@@ -387,13 +546,21 @@ priv fn spotlights_illuminate_chars(mut e: Spotlights, mut ctx: EngineCtx, range
         } else {
             let distance: f64 = std.f64.hypot(near_dx, 2.0 * near_dy)
             if distance > core_threshold {
-                let brightness_factor: f64 = std.f64.max(
-                    1.0 - (distance - core_threshold) / falloff_span,
-                    0.2,
-                )
-                adjusted_color = spotlights_adjust_color_pair_brightness(
-                    e.character_bright[id.to_u64()], brightness_factor,
-                )
+                let raw_factor: f64 = 1.0 - (distance - core_threshold) / falloff_span
+                if raw_factor <= 0.2 {
+                    adjusted_color = e.character_dark[id.to_u64()]
+                } else {
+                    let bp: ColorPair = e.character_bright[id.to_u64()]
+                    let adj_fg: Option<Color> = match bp.fg_color {
+                        .Some(_) => .Some(spotlights_hsl_to_color(e.bright_fg_hsl[id.to_u64()], raw_factor)),
+                        .None => .None,
+                    }
+                    let adj_bg: Option<Color> = match bp.bg_color {
+                        .Some(_) => .Some(spotlights_hsl_to_color(e.bright_bg_hsl[id.to_u64()], raw_factor)),
+                        .None => .None,
+                    }
+                    adjusted_color = ColorPair.new(adj_fg, adj_bg)
+                }
             } else {
                 adjusted_color = e.character_bright[id.to_u64()]
             }
@@ -405,7 +572,7 @@ priv fn spotlights_illuminate_chars(mut e: Spotlights, mut ctx: EngineCtx, range
             .None => adjusted_color,
             .Some(overridden) => overridden,
         }
-        spotlights_apply_appearance(mut ctx, id, colors)
+        spotlights_apply_appearance(mut e, mut ctx, id, colors)
         li += 1u64
     }
 
@@ -441,6 +608,11 @@ impl Effect for Spotlights {
         )
         e.character_bright = Vec.filled<ColorPair>(ctx.arena.len(), ColorPair.default())
         e.character_dark = Vec.filled<ColorPair>(ctx.arena.len(), ColorPair.default())
+        e.bright_vis = Vec.filled<u32>(ctx.arena.len(), 0xFFFF_FFFFu32)
+        e.dark_vis = Vec.filled<u32>(ctx.arena.len(), 0xFFFF_FFFFu32)
+        let hsl_zero: SpotHSL = SpotHSL { hue: 0.0, saturation: 0.0, initial_lightness: 0.0 }
+        e.bright_fg_hsl = Vec.filled<SpotHSL>(ctx.arena.len(), hsl_zero)
+        e.bright_bg_hsl = Vec.filled<SpotHSL>(ctx.arena.len(), hsl_zero)
         e.grid_width = ctx.canvas.right
         e.grid_height = ctx.canvas.top
         let grid_w_u: u64 = ctx.canvas.right.to_u64()
@@ -492,11 +664,20 @@ impl Effect for Spotlights {
             ctx.set_character_visibility(id, true)
             e.character_bright[id.to_u64()] = bright_pair
             e.character_dark[id.to_u64()] = dark_pair
+            match bright_pair.fg_color {
+                .Some(c) => e.bright_fg_hsl[id.to_u64()] = spotlights_calc_hsl(c),
+                .None => {},
+            }
+            match bright_pair.bg_color {
+                .Some(c) => e.bright_bg_hsl[id.to_u64()] = spotlights_calc_hsl(c),
+                .None => {},
+            }
             let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
             let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
             ctx.set_appearance(
                 id, input_symbol.clone(), uses_pre, .Some(input_symbol), .Some(dark_pair),
             )
+            e.dark_vis[id.to_u64()] = ctx.arena[id.to_u64()].animation.current_character_visual
             i += 1u64
         }
         let smallest_dimension: i64 = std.num.min(ctx.canvas.right, ctx.canvas.top)

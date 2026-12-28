@@ -7,9 +7,8 @@ priv fn pipes_take_list(args: Vec<str>, start: u64) -> (Vec<str>, u64) {
     let out: Vec<str> = []
     let i: u64 = start
     while i < args.len() {
-        let tok: str = args[i].clone()
-        if tok.len() > 1u64 && tok.byte(0u64) == 45u8 { break }
-        out.push(tok)
+        if args[i].len() > 1u64 && args[i].byte(0u64) == 45u8 { break }
+        out.push(args[i].clone())
         i += 1u64
     }
     (out, i)
@@ -25,7 +24,7 @@ priv fn pipes_parse_colors(vals: Vec<str>) -> Option<Vec<ttfx.Color>> {
     let out: Vec<ttfx.Color> = []
     let i: u64 = 0u64
     while i < vals.len() {
-        match ttfx.parse_color_arg(vals[i].clone()) {
+        match ttfx.parse_color_arg(vals[i]) {
             .Some(c) => out.push(c),
             .None => return .None,
         }
@@ -62,7 +61,7 @@ pub fn parse_pipes_args(args: Vec<str>) -> Option<ttfx.PipesConfig> {
     let seen_teapot: bool = false
     let i: u64 = 0u64
     while i < args.len() {
-        let a: str = args[i].clone()
+        let a: view str = args[i]
         if a == "--pipe-colors" {
             let (vals, ni) = pipes_take_list(args, i + 1u64)
             match pipes_parse_colors(vals) {

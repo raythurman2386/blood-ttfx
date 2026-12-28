@@ -69,6 +69,153 @@ priv fn crumble_params(colors: ColorPair) -> VisualParams {
     p
 }
 
+priv struct CrumbleGradSet {
+    weak_fg: Color
+    dust_fg: Color
+    weaken: Vec<Color>
+    flash: Vec<Color>
+    strengthen: Vec<Color>
+}
+
+/// Color-pair frame sequence produced by `Scene.apply_gradient` for one symbol.
+priv fn crumble_gradient_pairs(fg_colors: [Color], bg_colors: [Color]) -> Vec<ColorPair> {
+    let fg_has: bool = fg_colors.len() > 0u64
+    let bg_has: bool = bg_colors.len() > 0u64
+    let pairs: Vec<ColorPair> = []
+    if fg_has && !bg_has {
+        let i: u64 = 0u64
+        while i < fg_colors.len() {
+            pairs.push(ColorPair.new(.Some(fg_colors[i]), .None))
+            i += 1u64
+        }
+        return pairs
+    }
+    if bg_has && !fg_has {
+        let i: u64 = 0u64
+        while i < bg_colors.len() {
+            pairs.push(ColorPair.new(.None, .Some(bg_colors[i])))
+            i += 1u64
+        }
+        return pairs
+    }
+    if !fg_has && !bg_has { return pairs }
+    let fg_len: u64 = fg_colors.len()
+    let bg_len: u64 = bg_colors.len()
+    let fg_larger: bool = fg_len >= bg_len
+    let larger_len: u64 = if fg_larger { fg_len } else { bg_len }
+    let smaller_len: u64 = if fg_larger { bg_len } else { fg_len }
+    let st0 = CyclicState {
+        overflow_count: larger_len % smaller_len, overflow_used: false,
+        smaller_index: 0u64, current_repeat_factor: 0u64,
+    }
+    let i: u64 = 0u64
+    while i < larger_len {
+        let sidx: u64 = st0.next_pair(larger_len, smaller_len)
+        if fg_larger {
+            pairs.push(ColorPair.new(.Some(fg_colors[i]), .Some(bg_colors[sidx])))
+        } else {
+            pairs.push(ColorPair.new(.Some(fg_colors[sidx]), .Some(bg_colors[i])))
+        }
+        i += 1u64
+    }
+    pairs
+}
+
+/// Direct single-symbol scene frame construction at a known slot, matching
+/// Scene.add_frame / Scene.apply_gradient on a one-symbol scene.
+priv fn crumble_apply_pairs(
+    mut ctx: EngineCtx, id: u32, slot: u64, symbol: str, duration: i64, pairs: [ColorPair],
+) {
+    let idx: u64 = id.to_u64()
+    let pre_colors: Option<ColorPair> = ctx.arena[idx].animation.scenes[slot].preexisting_colors
+    let pre_bold: bool = ctx.arena[idx].animation.scenes[slot].preexisting_bold
+    let no_color: bool = ctx.arena[idx].animation.scenes[slot].no_color
+    let use_xterm: bool = ctx.arena[idx].animation.scenes[slot].use_xterm_colors
+    let count: u64 = pairs.len()
+    let all_frames: Vec<Frame> = Vec.with_capacity<Frame>(count)
+    let frames: Vec<u64> = Vec.with_capacity<u64>(count)
+    let map: Vec<u64> = Vec.with_capacity<u64>(count * duration.to_u64())
+    let i: u64 = 0u64
+    while i < count {
+        let p: VisualParams = params_with_colors(pairs[i])
+        if pre_colors is .Some(pre) { p.colors = .Some(pre) }
+        if pre_bold { p.bold = true }
+        let visual: u32 = ctx.visuals.intern(symbol, p, no_color, use_xterm)
+        all_frames.push(Frame { visual: visual, duration: duration, ticks_elapsed: 0i64 })
+        frames.push(i)
+        let k: i64 = 0i64
+        while k < duration {
+            map.push(i)
+            k += 1i64
+        }
+        i += 1u64
+    }
+    ctx.arena[idx].animation.scenes[slot].all_frames = all_frames
+    ctx.arena[idx].animation.scenes[slot].frames = frames
+    ctx.arena[idx].animation.scenes[slot].frame_index_map = map
+    ctx.arena[idx].animation.scenes[slot].easing_total_steps = count.to_i64() * duration
+}
+
+priv struct CrumbleCharTpl {
+    initial: Scene
+    weaken: Scene
+    flash: Scene
+    strengthen: Scene
+    dust_vis: Vec<u32>
+}
+
+priv fn crumble_scene_from_pairs(
+    scene_id: str, symbol: str, duration: i64, pairs: [ColorPair], sync: Option<SyncMetric>,
+    pre_colors: Option<ColorPair>, pre_bold: bool, no_color: bool, use_xterm: bool,
+    mut ctx: EngineCtx,
+) -> Scene {
+    let count: u64 = pairs.len()
+    let all_frames: Vec<Frame> = Vec.with_capacity<Frame>(count)
+    let frames: Vec<u64> = Vec.with_capacity<u64>(count)
+    let map: Vec<u64> = Vec.with_capacity<u64>(count * duration.to_u64())
+    let i: u64 = 0u64
+    while i < count {
+        let p: VisualParams = params_with_colors(pairs[i])
+        if pre_colors is .Some(pre) { p.colors = .Some(pre) }
+        if pre_bold { p.bold = true }
+        let visual: u32 = ctx.visuals.intern(symbol.clone(), p, no_color, use_xterm)
+        all_frames.push(Frame { visual: visual, duration: duration, ticks_elapsed: 0i64 })
+        frames.push(i)
+        let k: i64 = 0i64
+        while k < duration {
+            map.push(i)
+            k += 1i64
+        }
+        i += 1u64
+    }
+    Scene {
+        scene_id: scene_id.clone(), is_looping: false, sync: sync, ease: .None,
+        no_color: no_color, use_xterm_colors: use_xterm,
+        all_frames: all_frames, frames: frames, frame_head: 0u64, played_frames: [],
+        frame_index_map: map, easing_total_steps: count.to_i64() * duration,
+        easing_current_step: 0i64,
+        preexisting_colors: pre_colors, preexisting_bold: pre_bold,
+    }
+}
+
+priv fn crumble_push_path(
+    mut ctx: EngineCtx, id: u32, path_id: str, speed: f64, ease: Option<Easing>,
+    waypoint_coord: Coord, controls: Vec<Coord>,
+) {
+    let idx: u64 = id.to_u64()
+    let wp = Waypoint {
+        waypoint_id: "0", coord: waypoint_coord, bezier_control: controls.clone(),
+    }
+    let path: Path = Path {
+        path_id: path_id.clone(), waypoint_ids_dense: true, speed: speed, ease: ease, layer: .None,
+        hold_time: 0i64, loop_: false, segments: [], waypoints: [wp],
+        total_distance: 0.0, current_step: 0i64, max_steps: 0i64,
+        hold_time_remaining: 0i64, last_distance_reached: 0.0,
+        origin_segment: .None, origin_waypoint: .None,
+    }
+    ctx.arena[idx].motion.paths.push(path)
+}
+
 /// Reference `Gradient::with_steps(&[from, to], steps, false)` for a present pair.
 priv fn crumble_pair_gradient(from: Option<Color>, to: Option<Color>, steps: i64) -> Option<Option<Gradient>> {
     match from {
@@ -113,27 +260,206 @@ impl Effect for Crumble {
         let canvas_top: i64 = ctx.canvas.top
         let canvas_center_column: i64 = ctx.canvas.center_column
         let canvas_center_row: i64 = ctx.canvas.center_row
+        let grad_index: Map<Color, u64> = Map.new<Color, u64>()
+        let grad_cache: Vec<CrumbleGradSet> = []
+        let tpl_index: Map<(Color, str, u8), u64> = Map.new<(Color, str, u8), u64>()
+        let tpls: Vec<CrumbleCharTpl> = []
+        let dust_symbols: Vec<str> = ["*", ".", ","].to_vec()
+        let no_bg: Vec<Color> = []
         let ci: u64 = 0u64
         while ci < characters.len() {
             let id: u32 = characters[ci]
-            let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
-            let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
-            let input_fg: Option<Color> = ctx.arena[id.to_u64()].animation.input_fg_color
-            let input_bg: Option<Color> = ctx.arena[id.to_u64()].animation.input_bg_color
-            let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+            let idx: u64 = id.to_u64()
+            let input_coord: Coord = ctx.arena[idx].input_coord
+            let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+            let input_fg: Option<Color> = ctx.arena[idx].animation.input_fg_color
+            let input_bg: Option<Color> = ctx.arena[idx].animation.input_bg_color
+            let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
             let final_color: Color = match final_gradient_mapping.get(input_coord) {
                 .Some(c) => c,
                 .None => return crumble_error_other("missing gradient coordinate"),
+            }
+            let no_color: bool = ctx.arena[idx].animation.no_color
+            let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+            let has_pre_override: bool =
+                ctx.arena[idx].animation.existing_color_handling is ExistingColorHandling.Always
+                && uses_pre
+            let pre_colors: Option<ColorPair> = if has_pre_override {
+                .Some(ColorPair.new(
+                    ctx.arena[idx].animation.input_fg_color,
+                    ctx.arena[idx].animation.input_bg_color,
+                ))
+            } else {
+                .None
+            }
+            let pre_bold: bool = has_pre_override && ctx.arena[idx].animation.input_bold
+            if !dynamic && !has_pre_override {
+                let flags: u8 = (if no_color { 1u8 } else { 0u8 })
+                    | (if use_xterm { 2u8 } else { 0u8 })
+                let tkey = (final_color, input_symbol.clone(), flags)
+                let tpl_idx: u64 = match tpl_index.lookup(tkey.clone()) {
+                    .Some(v) => v,
+                    .None => {
+                        let gidx: u64 = match grad_index.lookup(final_color) {
+                            .Some(v) => v,
+                            .None => {
+                                let wfg: Color = adjust_color_brightness(final_color, 0.65)
+                                let dfg: Color = adjust_color_brightness(final_color, 0.55)
+                                let weaken_g: Gradient = match Gradient.with_steps([wfg, dfg], 9i64, false) {
+                                    .Some(g) => g,
+                                    .None => return crumble_error_other("invalid weaken fg gradient"),
+                                }
+                                let flash_g: Gradient = match Gradient.with_steps([final_color, white], 6i64, false) {
+                                    .Some(g) => g,
+                                    .None => return crumble_error_other("invalid strengthen flash fg gradient"),
+                                }
+                                let strong_g: Gradient = match Gradient.with_steps([white, final_color], 9i64, false) {
+                                    .Some(g) => g,
+                                    .None => return crumble_error_other("invalid strengthen fg gradient"),
+                                }
+                                let ni: u64 = grad_cache.len()
+                                grad_cache.push(CrumbleGradSet {
+                                    weak_fg: wfg, dust_fg: dfg,
+                                    weaken: weaken_g.spectrum, flash: flash_g.spectrum,
+                                    strengthen: strong_g.spectrum,
+                                })
+                                grad_index.insert(final_color, ni)
+                                ni
+                            }
+                        };
+                        let weak_pair: Vec<ColorPair> =
+                            [ColorPair.new(.Some(grad_cache[gidx].weak_fg), .None)].to_vec()
+                        let weaken_pairs: Vec<ColorPair> = crumble_gradient_pairs(
+                            grad_cache[gidx].weaken.view_of(), no_bg.view_of(),
+                        )
+                        let flash_pairs: Vec<ColorPair> = crumble_gradient_pairs(
+                            grad_cache[gidx].flash.view_of(), no_bg.view_of(),
+                        )
+                        let strong_pairs: Vec<ColorPair> = crumble_gradient_pairs(
+                            grad_cache[gidx].strengthen.view_of(), no_bg.view_of(),
+                        )
+                        let initial_s: Scene = crumble_scene_from_pairs(
+                            "0", input_symbol.clone(), 1i64, weak_pair.view_of(), .None,
+                            .None, false, no_color, use_xterm, mut ctx,
+                        )
+                        let weaken_s: Scene = crumble_scene_from_pairs(
+                            "weaken", input_symbol.clone(), 4i64, weaken_pairs.view_of(), .None,
+                            .None, false, no_color, use_xterm, mut ctx,
+                        )
+                        let flash_s: Scene = crumble_scene_from_pairs(
+                            "2", input_symbol.clone(), 4i64, flash_pairs.view_of(), .None,
+                            .None, false, no_color, use_xterm, mut ctx,
+                        )
+                        let strengthen_s: Scene = crumble_scene_from_pairs(
+                            "3", input_symbol.clone(), 4i64, strong_pairs.view_of(), .None,
+                            .None, false, no_color, use_xterm, mut ctx,
+                        )
+                        let dust_vis: Vec<u32> = Vec.with_capacity<u32>(3u64)
+                        let dust_p: VisualParams = params_with_colors(
+                            ColorPair.new(.Some(grad_cache[gidx].dust_fg), .None),
+                        )
+                        let ds: u64 = 0u64
+                        while ds < 3u64 {
+                            dust_vis.push(ctx.visuals.intern(
+                                dust_symbols[ds].clone(), dust_p, no_color, use_xterm,
+                            ))
+                            ds += 1u64
+                        }
+                        let ni: u64 = tpls.len()
+                        tpls.push(CrumbleCharTpl {
+                            initial: initial_s, weaken: weaken_s, flash: flash_s,
+                            strengthen: strengthen_s, dust_vis: dust_vis,
+                        })
+                        tpl_index.insert(tkey, ni)
+                        ni
+                    }
+                };
+                ctx.set_character_visibility(id, true)
+                let s0: Scene = tpls[tpl_idx].initial.clone()
+                ctx.arena[idx].animation.scenes.push(s0)
+                let s1: Scene = tpls[tpl_idx].weaken.clone()
+                ctx.arena[idx].animation.scenes.push(s1)
+                let s2: Scene = tpls[tpl_idx].flash.clone()
+                ctx.arena[idx].animation.scenes.push(s2)
+                let s3: Scene = tpls[tpl_idx].strengthen.clone()
+                ctx.arena[idx].animation.scenes.push(s3)
+                ctx.arena[idx].animation.active_scene = .Some("0")
+                ctx.arena[idx].animation.active_scene_slot = .Some(0u64)
+                ctx.arena[idx].animation.active_scene_current_step = 0i64
+                ctx.arena[idx].animation.current_character_visual =
+                    ctx.arena[idx].animation.scenes[0u64].all_frames[0u64].visual
+                crumble_push_path(
+                    mut ctx, id, "0", 0.65, .Some(Easing.OutBounce),
+                    Coord.new(input_coord.column, canvas_bottom), [],
+                )
+                crumble_push_path(
+                    mut ctx, id, "top", 1.0, .Some(Easing.OutQuint),
+                    Coord.new(input_coord.column, canvas_top),
+                    [Coord.new(canvas_center_column, canvas_center_row)].to_vec(),
+                )
+                crumble_push_path(mut ctx, id, "input", 1.0, .None, input_coord, [])
+                let dust_frames: Vec<Frame> = Vec.with_capacity<Frame>(5u64)
+                let dust_ids: Vec<u64> = Vec.with_capacity<u64>(5u64)
+                let dust_map: Vec<u64> = Vec.with_capacity<u64>(5u64)
+                let di: i64 = 0i64
+                while di < 5i64 {
+                    let rng_dust: Rng = ctx.rng
+                    let dust_index: u64 = rng_dust.choice_index(dust_symbols.len())
+                    ctx.rng = rng_dust
+                    let vis: u32 = tpls[tpl_idx].dust_vis[dust_index]
+                    let fi: u64 = dust_frames.len()
+                    dust_frames.push(Frame { visual: vis, duration: 1i64, ticks_elapsed: 0i64 })
+                    dust_ids.push(fi)
+                    dust_map.push(fi)
+                    di += 1i64
+                }
+                let dust_s: Scene = Scene {
+                    scene_id: "4", is_looping: false, sync: .Some(SyncMetric.Distance), ease: .None,
+                    no_color: no_color, use_xterm_colors: use_xterm,
+                    all_frames: dust_frames, frames: dust_ids, frame_head: 0u64, played_frames: [],
+                    frame_index_map: dust_map, easing_total_steps: 5i64, easing_current_step: 0i64,
+                    preexisting_colors: .None, preexisting_bold: false,
+                }
+                ctx.arena[idx].animation.scenes.push(dust_s)
+                ctx.arena[idx].event_handler.registered_events = [
+                    RegisteredEvent {
+                        event: Event.SceneComplete,
+                        caller: CallerKey.Scene("weaken"),
+                        actions: [
+                            EventAction.ActivatePath("0"),
+                            EventAction.SetLayer(1i64),
+                            EventAction.ActivateScene("4"),
+                        ].to_vec(),
+                    },
+                    RegisteredEvent {
+                        event: Event.PathComplete,
+                        caller: CallerKey.Path("input"),
+                        actions: [EventAction.ActivateScene("2")].to_vec(),
+                    },
+                    RegisteredEvent {
+                        event: Event.SceneComplete,
+                        caller: CallerKey.Scene("2"),
+                        actions: [EventAction.ActivateScene("3")].to_vec(),
+                    },
+                ].to_vec()
+                ctx.arena[idx].event_handler.subscribed =
+                    event_bit(Event.SceneComplete) | event_bit(Event.PathComplete)
+                e.pending_chars.push(id)
+                ci += 1u64
+                continue
             }
 
             let weak_fg: Option<Color> = .None
             let weak_bg: Option<Color> = .None
             let dust_fg: Option<Color> = .None
             let dust_bg: Option<Color> = .None
-            let strengthen_flash_fg_gradient: Option<Gradient> = .None
-            let strengthen_flash_bg_gradient: Option<Gradient> = .None
-            let strengthen_fg_gradient: Option<Gradient> = .None
-            let strengthen_bg_gradient: Option<Gradient> = .None
+            let weaken_fg_colors: Vec<Color> = []
+            let weaken_bg_colors: Vec<Color> = []
+            let flash_fg_colors: Vec<Color> = []
+            let flash_bg_colors: Vec<Color> = []
+            let strengthen_fg_colors: Vec<Color> = []
+            let strengthen_bg_colors: Vec<Color> = []
+            let plain_strengthen: bool = dynamic && input_fg is .None && input_bg is .None
             if dynamic {
                 let has_existing_colors: bool = input_fg is .Some(_) || input_bg is .Some(_)
                 weak_fg = match input_fg {
@@ -160,7 +486,7 @@ impl Effect for Crumble {
                     .Some(bg) => .Some(adjust_color_brightness(bg, 0.55)),
                     .None => .None,
                 }
-                strengthen_flash_fg_gradient = match input_fg {
+                let strengthen_flash_fg_gradient: Option<Gradient> = match input_fg {
                     .Some(fg) => match Gradient.with_steps([fg, white], 6i64, false) {
                         .Some(g) => .Some(g),
                         .None => return crumble_error_other("invalid strengthen flash fg gradient"),
@@ -174,220 +500,202 @@ impl Effect for Crumble {
                         .None
                     },
                 }
-                strengthen_flash_bg_gradient = match input_bg {
+                let strengthen_flash_bg_gradient: Option<Gradient> = match input_bg {
                     .Some(bg) => match Gradient.with_steps([bg, white], 6i64, false) {
                         .Some(g) => .Some(g),
                         .None => return crumble_error_other("invalid strengthen flash bg gradient"),
                     },
                     .None => .None,
                 }
-                strengthen_fg_gradient = match input_fg {
+                let strengthen_fg_gradient: Option<Gradient> = match input_fg {
                     .Some(fg) => match Gradient.with_steps([white, fg], 9i64, false) {
                         .Some(g) => .Some(g),
                         .None => return crumble_error_other("invalid strengthen fg gradient"),
                     },
                     .None => .None,
                 }
-                strengthen_bg_gradient = match input_bg {
+                let strengthen_bg_gradient: Option<Gradient> = match input_bg {
                     .Some(bg) => match Gradient.with_steps([white, bg], 9i64, false) {
                         .Some(g) => .Some(g),
                         .None => return crumble_error_other("invalid strengthen bg gradient"),
                     },
                     .None => .None,
                 }
+                let weaken_fg_gradient: Option<Gradient> = match crumble_pair_gradient(weak_fg, dust_fg, 9i64) {
+                    .Some(g) => g,
+                    .None => return crumble_error_other("invalid weaken fg gradient"),
+                }
+                let weaken_bg_gradient: Option<Gradient> = match crumble_pair_gradient(weak_bg, dust_bg, 9i64) {
+                    .Some(g) => g,
+                    .None => return crumble_error_other("invalid weaken bg gradient"),
+                }
+                weaken_fg_colors = match weaken_fg_gradient { .Some(g) => g.spectrum, .None => [] }
+                weaken_bg_colors = match weaken_bg_gradient { .Some(g) => g.spectrum, .None => [] }
+                flash_fg_colors = match strengthen_flash_fg_gradient { .Some(g) => g.spectrum, .None => [] }
+                flash_bg_colors = match strengthen_flash_bg_gradient { .Some(g) => g.spectrum, .None => [] }
+                strengthen_fg_colors = match strengthen_fg_gradient { .Some(g) => g.spectrum, .None => [] }
+                strengthen_bg_colors = match strengthen_bg_gradient { .Some(g) => g.spectrum, .None => [] }
             } else {
-                weak_fg = .Some(adjust_color_brightness(final_color, 0.65))
-                weak_bg = .None
-                dust_fg = .Some(adjust_color_brightness(final_color, 0.55))
-                dust_bg = .None
-                strengthen_flash_fg_gradient = match Gradient.with_steps([final_color, white], 6i64, false) {
-                    .Some(g) => .Some(g),
-                    .None => return crumble_error_other("invalid strengthen flash fg gradient"),
+                let gidx_opt: Option<u64> = grad_index.lookup(final_color)
+                let gidx: u64 = match gidx_opt {
+                    .Some(v) => v,
+                    .None => {
+                        let wfg: Color = adjust_color_brightness(final_color, 0.65)
+                        let dfg: Color = adjust_color_brightness(final_color, 0.55)
+                        let weaken_g: Gradient = match Gradient.with_steps([wfg, dfg], 9i64, false) {
+                            .Some(g) => g,
+                            .None => return crumble_error_other("invalid weaken fg gradient"),
+                        }
+                        let flash_g: Gradient = match Gradient.with_steps([final_color, white], 6i64, false) {
+                            .Some(g) => g,
+                            .None => return crumble_error_other("invalid strengthen flash fg gradient"),
+                        }
+                        let strong_g: Gradient = match Gradient.with_steps([white, final_color], 9i64, false) {
+                            .Some(g) => g,
+                            .None => return crumble_error_other("invalid strengthen fg gradient"),
+                        }
+                        let new_idx: u64 = grad_cache.len()
+                        grad_cache.push(CrumbleGradSet {
+                            weak_fg: wfg, dust_fg: dfg,
+                            weaken: weaken_g.spectrum, flash: flash_g.spectrum,
+                            strengthen: strong_g.spectrum,
+                        })
+                        grad_index.insert(final_color, new_idx)
+                        new_idx
+                    }
                 }
-                strengthen_flash_bg_gradient = .None
-                strengthen_fg_gradient = match Gradient.with_steps([white, final_color], 9i64, false) {
-                    .Some(g) => .Some(g),
-                    .None => return crumble_error_other("invalid strengthen fg gradient"),
-                }
-                strengthen_bg_gradient = .None
-            }
-            let weaken_fg_gradient: Option<Gradient> = match crumble_pair_gradient(weak_fg, dust_fg, 9i64) {
-                .Some(g) => g,
-                .None => return crumble_error_other("invalid weaken fg gradient"),
-            }
-            let weaken_bg_gradient: Option<Gradient> = match crumble_pair_gradient(weak_bg, dust_bg, 9i64) {
-                .Some(g) => g,
-                .None => return crumble_error_other("invalid weaken bg gradient"),
+                weak_fg = .Some(grad_cache[gidx].weak_fg)
+                dust_fg = .Some(grad_cache[gidx].dust_fg)
+                weaken_fg_colors = grad_cache[gidx].weaken.clone()
+                flash_fg_colors = grad_cache[gidx].flash.clone()
+                strengthen_fg_colors = grad_cache[gidx].strengthen.clone()
             }
 
-            ctx.set_character_visibility(id, true)
-            // Initial scene.
-            let initial_scn: str = ctx.new_scene(id, false, .None, .None, "", uses_pre)
-            let initial_params: VisualParams = crumble_params(ColorPair.new(weak_fg, weak_bg))
-            if !ctx.add_frame(id, initial_scn.clone(), input_symbol.clone(), 1i64, initial_params) {
-                return crumble_error_other("initial add_frame failed")
-            }
-            EngineCtx.activate_scene<Crumble>(mut ctx, mut e, id, initial_scn)
-
-            // Falling stage path.
-            let fall_path: str = match ctx.arena[id.to_u64()].motion.new_path(
-                0.65, .Some(Easing.OutBounce), .None, 0i64, false, "",
-            ) {
-                .Some(p) => p,
-                .None => return crumble_error_other("could not create fall path"),
-            }
-            let fall_pidx: u64 = match ctx.arena[id.to_u64()].motion.path_index(fall_path.clone()) {
-                .Some(v) => v,
-                .None => return crumble_error_other("fall path disappeared"),
-            }
-            let fall_wp: Option<Waypoint> = ctx.arena[id.to_u64()].motion.paths[fall_pidx].new_waypoint(
-                Coord.new(input_coord.column, canvas_bottom), [], "",
-            )
-            if fall_wp is .None { return crumble_error_other("could not create fall waypoint") }
-
-            // Weaken scene and its gradient.
-            let weaken_scn: str = ctx.new_scene(id, false, .None, .None, "weaken", uses_pre)
-            let weaken_fg_colors: Vec<Color> = match weaken_fg_gradient {
-                .Some(g) => g.spectrum,
-                .None => [],
-            }
-            let weaken_bg_colors: Vec<Color> = match weaken_bg_gradient {
-                .Some(g) => g.spectrum,
-                .None => [],
-            }
-            let weaken_symbols: Vec<str> = [input_symbol.clone()].to_vec()
-            if !ctx.apply_gradient(
-                id, weaken_scn.clone(), weaken_symbols, 4i64, weaken_fg_colors, weaken_bg_colors,
-            ) {
+            let initial_pairs: Vec<ColorPair> = [ColorPair.new(weak_fg, weak_bg)].to_vec()
+            let weaken_pairs: Vec<ColorPair> =
+                crumble_gradient_pairs(weaken_fg_colors.view_of(), weaken_bg_colors.view_of())
+            if weaken_pairs.len() == 0u64 {
                 return crumble_error_other("weaken apply_gradient failed")
             }
-
-            // Vacuuming / top path.
-            let top_path: str = match ctx.arena[id.to_u64()].motion.new_path(
-                1.0, .Some(Easing.OutQuint), .None, 0i64, false, "top",
-            ) {
-                .Some(p) => p,
-                .None => return crumble_error_other("could not create top path"),
-            }
-            let top_pidx: u64 = match ctx.arena[id.to_u64()].motion.path_index(top_path) {
-                .Some(v) => v,
-                .None => return crumble_error_other("top path disappeared"),
-            }
-            let top_controls: Vec<Coord> = [
-                Coord.new(canvas_center_column, canvas_center_row),
-            ].to_vec()
-            let top_wp: Option<Waypoint> = ctx.arena[id.to_u64()].motion.paths[top_pidx].new_waypoint(
-                Coord.new(input_coord.column, canvas_top), top_controls, "",
-            )
-            if top_wp is .None { return crumble_error_other("could not create top waypoint") }
-
-            // Reset / input path.
-            let input_path: str = match ctx.arena[id.to_u64()].motion.new_path(
-                1.0, .None, .None, 0i64, false, "input",
-            ) {
-                .Some(p) => p,
-                .None => return crumble_error_other("could not create input path"),
-            }
-            let input_pidx: u64 = match ctx.arena[id.to_u64()].motion.path_index(input_path.clone()) {
-                .Some(v) => v,
-                .None => return crumble_error_other("input path disappeared"),
-            }
-            let input_wp: Option<Waypoint> = ctx.arena[id.to_u64()].motion.paths[input_pidx].new_waypoint(
-                input_coord, [], "",
-            )
-            if input_wp is .None { return crumble_error_other("could not create input waypoint") }
-
-            // Strengthen flash scene.
-            let strengthen_flash_scn: str = ctx.new_scene(id, false, .None, .None, "", uses_pre)
-            let flash_fg_colors: Vec<Color> = match strengthen_flash_fg_gradient {
-                .Some(g) => g.spectrum,
-                .None => [],
-            }
-            let flash_bg_colors: Vec<Color> = match strengthen_flash_bg_gradient {
-                .Some(g) => g.spectrum,
-                .None => [],
-            }
-            let flash_symbols: Vec<str> = [input_symbol.clone()].to_vec()
-            if !ctx.apply_gradient(
-                id, strengthen_flash_scn.clone(), flash_symbols, 4i64, flash_fg_colors, flash_bg_colors,
-            ) {
+            let flash_pairs: Vec<ColorPair> =
+                crumble_gradient_pairs(flash_fg_colors.view_of(), flash_bg_colors.view_of())
+            if flash_pairs.len() == 0u64 {
                 return crumble_error_other("strengthen flash apply_gradient failed")
             }
-
-            // Strengthen scene (dynamic neutral fallback uses one plain frame).
-            let strengthen_scn: str = ctx.new_scene(id, false, .None, .None, "", uses_pre)
-            if dynamic && input_fg is .None && input_bg is .None {
-                let plain_params: VisualParams = crumble_params(ColorPair.default())
-                if !ctx.add_frame(id, strengthen_scn.clone(), input_symbol.clone(), 4i64, plain_params) {
-                    return crumble_error_other("strengthen add_frame failed")
-                }
+            let strong_pairs: Vec<ColorPair> = if plain_strengthen {
+                [ColorPair.default()].to_vec()
             } else {
-                let strengthen_fg_colors: Vec<Color> = match strengthen_fg_gradient {
-                    .Some(g) => g.spectrum,
-                    .None => [],
-                }
-                let strengthen_bg_colors: Vec<Color> = match strengthen_bg_gradient {
-                    .Some(g) => g.spectrum,
-                    .None => [],
-                }
-                let strengthen_symbols: Vec<str> = [input_symbol.clone()].to_vec()
-                if !ctx.apply_gradient(
-                    id, strengthen_scn.clone(), strengthen_symbols, 4i64,
-                    strengthen_fg_colors, strengthen_bg_colors,
-                ) {
-                    return crumble_error_other("strengthen apply_gradient failed")
-                }
+                crumble_gradient_pairs(strengthen_fg_colors.view_of(), strengthen_bg_colors.view_of())
             }
+            if strong_pairs.len() == 0u64 {
+                return crumble_error_other("strengthen apply_gradient failed")
+            }
+            let dust_pair: ColorPair = ColorPair.new(dust_fg, dust_bg)
 
-            // Dust scene synced to the fall path, five random dust frames.
-            let dust_scn: str = ctx.new_scene(
-                id, false, .Some(SyncMetric.Distance), .None, "", uses_pre,
+            ctx.set_character_visibility(id, true)
+            ctx.arena[idx].animation.scenes.push(Scene {
+                scene_id: "0", is_looping: false, sync: .None, ease: .None,
+                no_color: no_color, use_xterm_colors: use_xterm,
+                all_frames: [], frames: [], frame_head: 0u64, played_frames: [],
+                frame_index_map: [], easing_total_steps: 0i64, easing_current_step: 0i64,
+                preexisting_colors: pre_colors, preexisting_bold: pre_bold,
+            })
+            crumble_apply_pairs(mut ctx, id, 0u64, input_symbol.clone(), 1i64, initial_pairs.view_of())
+            ctx.arena[idx].animation.active_scene = .Some("0")
+            ctx.arena[idx].animation.active_scene_slot = .Some(0u64)
+            ctx.arena[idx].animation.active_scene_current_step = 0i64
+            ctx.arena[idx].animation.current_character_visual =
+                ctx.arena[idx].animation.scenes[0u64].all_frames[0u64].visual
+
+            crumble_push_path(
+                mut ctx, id, "0", 0.65, .Some(Easing.OutBounce),
+                Coord.new(input_coord.column, canvas_bottom), [],
             )
-            let dust_symbols: Vec<str> = ["*", ".", ","].to_vec()
-            let dust_params: VisualParams = crumble_params(ColorPair.new(dust_fg, dust_bg))
+            ctx.arena[idx].animation.scenes.push(Scene {
+                scene_id: "weaken", is_looping: false, sync: .None, ease: .None,
+                no_color: no_color, use_xterm_colors: use_xterm,
+                all_frames: [], frames: [], frame_head: 0u64, played_frames: [],
+                frame_index_map: [], easing_total_steps: 0i64, easing_current_step: 0i64,
+                preexisting_colors: pre_colors, preexisting_bold: pre_bold,
+            })
+            crumble_apply_pairs(mut ctx, id, 1u64, input_symbol.clone(), 4i64, weaken_pairs.view_of())
+            crumble_push_path(
+                mut ctx, id, "top", 1.0, .Some(Easing.OutQuint),
+                Coord.new(input_coord.column, canvas_top),
+                [Coord.new(canvas_center_column, canvas_center_row)].to_vec(),
+            )
+            crumble_push_path(mut ctx, id, "input", 1.0, .None, input_coord, [])
+            ctx.arena[idx].animation.scenes.push(Scene {
+                scene_id: "2", is_looping: false, sync: .None, ease: .None,
+                no_color: no_color, use_xterm_colors: use_xterm,
+                all_frames: [], frames: [], frame_head: 0u64, played_frames: [],
+                frame_index_map: [], easing_total_steps: 0i64, easing_current_step: 0i64,
+                preexisting_colors: pre_colors, preexisting_bold: pre_bold,
+            })
+            crumble_apply_pairs(mut ctx, id, 2u64, input_symbol.clone(), 4i64, flash_pairs.view_of())
+            ctx.arena[idx].animation.scenes.push(Scene {
+                scene_id: "3", is_looping: false, sync: .None, ease: .None,
+                no_color: no_color, use_xterm_colors: use_xterm,
+                all_frames: [], frames: [], frame_head: 0u64, played_frames: [],
+                frame_index_map: [], easing_total_steps: 0i64, easing_current_step: 0i64,
+                preexisting_colors: pre_colors, preexisting_bold: pre_bold,
+            })
+            crumble_apply_pairs(mut ctx, id, 3u64, input_symbol.clone(), 4i64, strong_pairs.view_of())
+
+            ctx.arena[idx].animation.scenes.push(Scene {
+                scene_id: "4", is_looping: false, sync: .Some(SyncMetric.Distance), ease: .None,
+                no_color: no_color, use_xterm_colors: use_xterm,
+                all_frames: [], frames: [], frame_head: 0u64, played_frames: [],
+                frame_index_map: [], easing_total_steps: 0i64, easing_current_step: 0i64,
+                preexisting_colors: pre_colors, preexisting_bold: pre_bold,
+            })
+            let dust_frames: Vec<Frame> = Vec.with_capacity<Frame>(5u64)
+            let dust_ids: Vec<u64> = Vec.with_capacity<u64>(5u64)
+            let dust_map: Vec<u64> = Vec.with_capacity<u64>(5u64)
             let di: i64 = 0i64
             while di < 5i64 {
                 let rng_dust: Rng = ctx.rng
                 let dust_index: u64 = rng_dust.choice_index(dust_symbols.len())
                 ctx.rng = rng_dust
                 let symbol: str = dust_symbols[dust_index].clone()
-                if !ctx.add_frame(id, dust_scn.clone(), symbol, 1i64, dust_params) {
-                    return crumble_error_other("dust add_frame failed")
-                }
+                let p: VisualParams = params_with_colors(dust_pair)
+                if pre_colors is .Some(pre) { p.colors = .Some(pre) }
+                if pre_bold { p.bold = true }
+                let visual: u32 = ctx.visuals.intern(symbol, p, no_color, use_xterm)
+                let fi: u64 = dust_frames.len()
+                dust_frames.push(Frame { visual: visual, duration: 1i64, ticks_elapsed: 0i64 })
+                dust_ids.push(fi)
+                dust_map.push(fi)
                 di += 1i64
             }
+            ctx.arena[idx].animation.scenes[4u64].all_frames = dust_frames
+            ctx.arena[idx].animation.scenes[4u64].frames = dust_ids
+            ctx.arena[idx].animation.scenes[4u64].frame_index_map = dust_map
+            ctx.arena[idx].animation.scenes[4u64].easing_total_steps = 5i64
 
-            // Event graph.
-            if !ctx.register_event(
-                id, Event.SceneComplete, CallerKey.Scene("weaken"),
-                EventAction.ActivatePath(fall_path),
-            ) {
-                return crumble_error_other("register_event failed")
-            }
-            if !ctx.register_event(
-                id, Event.SceneComplete, CallerKey.Scene("weaken"),
-                EventAction.SetLayer(1i64),
-            ) {
-                return crumble_error_other("register_event failed")
-            }
-            if !ctx.register_event(
-                id, Event.SceneComplete, CallerKey.Scene("weaken"),
-                EventAction.ActivateScene(dust_scn),
-            ) {
-                return crumble_error_other("register_event failed")
-            }
-            if !ctx.register_event(
-                id, Event.PathComplete, CallerKey.Path("input"),
-                EventAction.ActivateScene(strengthen_flash_scn.clone()),
-            ) {
-                return crumble_error_other("register_event failed")
-            }
-            if !ctx.register_event(
-                id, Event.SceneComplete, CallerKey.Scene(strengthen_flash_scn),
-                EventAction.ActivateScene(strengthen_scn),
-            ) {
-                return crumble_error_other("register_event failed")
-            }
+            ctx.arena[idx].event_handler.registered_events = [
+                RegisteredEvent {
+                    event: Event.SceneComplete,
+                    caller: CallerKey.Scene("weaken"),
+                    actions: [
+                        EventAction.ActivatePath("0"),
+                        EventAction.SetLayer(1i64),
+                        EventAction.ActivateScene("4"),
+                    ].to_vec(),
+                },
+                RegisteredEvent {
+                    event: Event.PathComplete,
+                    caller: CallerKey.Path("input"),
+                    actions: [EventAction.ActivateScene("2")].to_vec(),
+                },
+                RegisteredEvent {
+                    event: Event.SceneComplete,
+                    caller: CallerKey.Scene("2"),
+                    actions: [EventAction.ActivateScene("3")].to_vec(),
+                },
+            ].to_vec()
+            ctx.arena[idx].event_handler.subscribed =
+                event_bit(Event.SceneComplete) | event_bit(Event.PathComplete)
             e.pending_chars.push(id)
             ci += 1u64
         }

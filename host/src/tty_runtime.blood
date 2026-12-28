@@ -93,6 +93,11 @@ priv fn tty_timeout_ns(timeout_ms: i64) -> u64 {
 /// fd 0 readable (or hangup); returns `.None` on EOF, error, or a zero-byte read.
 priv fn tty_read_stdin_byte() -> Option<u8> needs { std.sys.Stdio } {
     let one: std.bytes.Bytes = std.bytes.Bytes.with_capacity(1u64)
+    tty_read_stdin_byte_into(mut one)
+}
+
+priv fn tty_read_stdin_byte_into(mut one: std.bytes.Bytes) -> Option<u8> needs { std.sys.Stdio } {
+    one.clear()
     let n: u64 = try {
         std.sys.Stdio.read_in_max(mut one, 1u64)?
     } catch {
@@ -147,8 +152,10 @@ pub fn read_key(timeout_ms: i64) -> Option<u8> needs { std.sys.Poll, std.sys.Std
 /// bytes discarded. Useful before entering an alternate screen to drop type-ahead input.
 pub fn drain_input() -> u64 needs { std.sys.Poll, std.sys.Stdio } {
     let count: u64 = 0u64
+    let keys: KeySource = key_source_open()
+    defer { key_source_close(mut keys) }
     loop {
-        match read_key(0i64) {
+        match key_source_read(mut keys, 0i64) {
             .Some(_) => {
                 count += 1u64
                 // Bound the drain so a misbehaving stream cannot spin forever.
@@ -165,6 +172,8 @@ pub fn drain_input() -> u64 needs { std.sys.Poll, std.sys.Stdio } {
 pub struct KeyReader {
     priv poller: std.sys.Poller,
     priv active: bool,
+    priv events: Vec<std.sys.PollEvent>,
+    priv one: std.bytes.Bytes,
 }
 
 /// Opens a poller and registers stdin (fd 0) for readability. Returns `.None` if the host
@@ -190,21 +199,26 @@ pub fn key_reader_open() -> Option<KeyReader> needs { std.sys.Poll } {
         let _ = try { std.sys.Poll.close(mut p)?; true } catch { std.sys.IoError { .. } => false }
         return .None
     }
-    .Some(KeyReader { poller: p, active: true })
+    .Some(KeyReader {
+        poller: p,
+        active: true,
+        events: Vec.with_capacity<std.sys.PollEvent>(1u64),
+        one: std.bytes.Bytes.with_capacity(1u64),
+    })
 }
 
 /// Waits up to `timeout_ms` milliseconds for one stdin byte using this reader's poller.
 /// Same semantics as [[read_key]]: zero or negative timeouts never block.
 pub fn key_reader_read(mut reader: KeyReader, timeout_ms: i64) -> Option<u8> needs { std.sys.Poll, std.sys.Stdio } {
     if !reader.active { return .None }
-    let out: Vec<std.sys.PollEvent> = Vec.with_capacity(1u64)
+    reader.events.clear()
     let ready: u64 = try {
-        std.sys.Poll.wait(mut reader.poller, mut out, .Some(tty_timeout_ns(timeout_ms)))?
+        std.sys.Poll.wait(mut reader.poller, mut reader.events, .Some(tty_timeout_ns(timeout_ms)))?
     } catch {
         std.sys.IoError { .. } => return .None
     }
     if ready == 0u64 { return .None }
-    tty_read_stdin_byte()
+    tty_read_stdin_byte_into(mut reader.one)
 }
 
 /// Closes the reader's poller. Idempotent: further calls do nothing and later reads return
@@ -213,6 +227,42 @@ pub fn key_reader_close(mut reader: KeyReader) needs { std.sys.Poll } {
     if !reader.active { return () }
     reader.active = false
     let _ = try { std.sys.Poll.close(mut reader.poller)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// An optional persistent key reader. Opening never fails; when the host cannot create a
+/// poller, reads simply return `.None`, matching [[read_key]]'s failure behavior.
+pub struct KeySource {
+    priv reader: Option<KeyReader>,
+}
+
+pub fn key_source_open() -> KeySource needs { std.sys.Poll } {
+    KeySource { reader: key_reader_open() }
+}
+
+pub fn key_source_read(mut source: KeySource, timeout_ms: i64) -> Option<u8> needs { std.sys.Poll, std.sys.Stdio } {
+    match move source.reader {
+        .Some(reader) => {
+            let out: Option<u8> = key_reader_read(mut reader, timeout_ms)
+            source.reader = .Some(reader)
+            out
+        }
+        .None => {
+            source.reader = .None
+            Option.None
+        }
+    }
+}
+
+pub fn key_source_close(mut source: KeySource) needs { std.sys.Poll } {
+    match move source.reader {
+        .Some(reader) => {
+            key_reader_close(mut reader)
+            source.reader = .None
+        }
+        .None => {
+            source.reader = .None
+        }
+    }
 }
 
 priv fn tty_env_i64(name: str) -> Option<i64> needs { std.sys.Env } {
@@ -236,6 +286,13 @@ priv fn tty_env_i64(name: str) -> Option<i64> needs { std.sys.Env } {
 pub fn terminal_size() -> (i64, i64) needs { std.sys.Env, std.sys.Tty } {
     let cols_env: Option<i64> = tty_env_i64("COLUMNS")
     let lines_env: Option<i64> = tty_env_i64("LINES")
+    match cols_env {
+        .Some(c) => match lines_env {
+            .Some(l) => return (c, l),
+            .None => {},
+        },
+        .None => {},
+    }
     let fd: std.os.Fd = std.os.from_raw(1i32)
     let ws: Option<std.sys.Winsize> = try {
         .Some(std.sys.Tty.winsize(fd)?)

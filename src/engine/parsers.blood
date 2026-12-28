@@ -92,6 +92,9 @@ pub fn parse_character_sort(s: str) -> Option<CharacterSort> {
 
 /// argutils.Symbol: exactly one Unicode scalar.
 pub fn parse_symbol(s: str) -> Option<str> {
+    if s.len() == 1u64 {
+        return .Some(s.clone())
+    }
     if s.char_count() == 1u64 {
         .Some(s.clone())
     } else {
@@ -102,20 +105,16 @@ pub fn parse_symbol(s: str) -> Option<str> {
 /// argutils.PositiveIntRange: "1-10" (split on the first '-').
 pub fn parse_positive_int_range(s: str) -> Option<(i64, i64)> {
     let at: u64 = std.text.find(s, "-") ?? return .None
-    let a_text: str = s[0u64..at].clone()
-    let b_text: str = s[at + 1u64..s.len()].clone()
-    let a: i64 = parse_i64_opt(a_text) ?? return .None
-    let b: i64 = parse_i64_opt(b_text) ?? return .None
+    let a: i64 = parse_i64_opt(s[0u64..at]) ?? return .None
+    let b: i64 = parse_i64_opt(s[at + 1u64..s.len()]) ?? return .None
     if a > 0i64 && a <= b { .Some((a, b)) } else { .None }
 }
 
 /// argutils.PositiveFloatRange: "0.25-0.5" (split on the first '-').
 pub fn parse_positive_float_range(s: str) -> Option<(f64, f64)> {
     let at: u64 = std.text.find(s, "-") ?? return .None
-    let a_text: str = s[0u64..at].clone()
-    let b_text: str = s[at + 1u64..s.len()].clone()
-    let a: f64 = parse_f64_opt(a_text) ?? return .None
-    let b: f64 = parse_f64_opt(b_text) ?? return .None
+    let a: f64 = parse_f64_opt(s[0u64..at]) ?? return .None
+    let b: f64 = parse_f64_opt(s[at + 1u64..s.len()]) ?? return .None
     if a > 0.0 && a <= b { .Some((a, b)) } else { .None }
 }
 

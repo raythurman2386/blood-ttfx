@@ -747,23 +747,53 @@ impl Effect for ErrorCorrect {
             let id: u32 = characters[ci]
             let idx: u64 = id.to_u64()
             let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
-            let spawn_slot: u64 = errorcorrect_new_scene(
-                mut ctx, id, false, .None, .None, "", uses_pre,
-            )
+            let no_color: bool = ctx.arena[idx].animation.no_color
+            let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+            let has_pre: bool =
+                ctx.arena[idx].animation.existing_color_handling is ExistingColorHandling.Always
+                && uses_pre
+            let pre_opt: Option<ColorPair> = if has_pre {
+                .Some(ColorPair.new(
+                    ctx.arena[idx].animation.input_fg_color,
+                    ctx.arena[idx].animation.input_bg_color,
+                ))
+            } else {
+                .None
+            }
+            let pre_bold: bool = has_pre && ctx.arena[idx].animation.input_bold
+            let spawn_slot: u64 = ctx.arena[idx].animation.scenes.len()
+            let spawn_id: str = if spawn_slot == 0u64 { "0" } else { "${spawn_slot}" }
+            let all_frames: Vec<Frame> = []
+            let frames_vec: Vec<u64> = []
+            let map_vec: Vec<u64> = []
             if idx >= swapped_flags.len() || swapped_flags[idx] == 0u8 {
                 let spawn_colors: ColorPair = match e.character_final_color_map[idx] {
                     .Some(cp) => cp,
                     .None => return error_other("missing final color"),
                 }
                 let input_symbol: str = ctx.arena[idx].input_symbol.clone()
-                errorcorrect_reserve_scene(mut ctx, id, spawn_slot, 1u64, 1u64)
-                let params: VisualParams = color_pair_params(spawn_colors)
-                if !errorcorrect_add_frame_eff(
-                    mut ctx, id, spawn_slot, input_symbol, 1i64, params,
-                ) {
-                    return error_other("add_frame failed")
-                }
-                errorcorrect_activate_slot(mut ctx, id, spawn_slot)
+                let p: VisualParams = color_pair_params(spawn_colors)
+                if pre_opt is .Some(pre) { p.colors = .Some(pre) }
+                if pre_bold { p.bold = true }
+                let vis: u32 = ctx.visuals.intern(input_symbol, p, no_color, use_xterm)
+                all_frames.push(Frame { visual: vis, duration: 1i64, ticks_elapsed: 0i64 })
+                frames_vec.push(0u64)
+                map_vec.push(0u64)
+            }
+            ctx.arena[idx].animation.scenes.push(Scene {
+                scene_id: spawn_id.clone(), is_looping: false, sync: .None, ease: .None,
+                no_color: no_color, use_xterm_colors: use_xterm,
+                all_frames: all_frames, frames: frames_vec, frame_head: 0u64, played_frames: [],
+                frame_index_map: map_vec, easing_total_steps: if frames_vec.len() > 0u64 { 1i64 } else { 0i64 },
+                easing_current_step: 0i64,
+                preexisting_colors: pre_opt, preexisting_bold: pre_bold,
+            })
+            if idx >= swapped_flags.len() || swapped_flags[idx] == 0u8 {
+                ctx.arena[idx].animation.active_scene = .Some(spawn_id)
+                ctx.arena[idx].animation.active_scene_slot = .Some(spawn_slot)
+                ctx.arena[idx].animation.active_scene_current_step = 0i64
+                ctx.arena[idx].animation.current_character_visual =
+                    ctx.arena[idx].animation.scenes[spawn_slot].all_frames[0u64].visual
             }
             ctx.set_character_visibility(id, true)
             ci += 1u64

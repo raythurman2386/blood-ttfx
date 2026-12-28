@@ -39,6 +39,13 @@ struct BinaryPathRepresentation {
     pending_index: u64
     input_coord: Coord
     is_active: bool
+    /// Compact straight-line path shared by the eight bit characters.
+    path_coords: Vec<Coord>
+    seg_dists: Vec<f64>
+    total_distance: f64
+    max_steps: i64
+    lead_step: i64
+    bit_done: Vec<u8>
 }
 
 pub struct BinaryPath {
@@ -46,10 +53,13 @@ pub struct BinaryPath {
     pending_binary_representations: Vec<BinaryPathRepresentation>
     last_frame_provided: bool
     active_binary_reps: Vec<BinaryPathRepresentation>
+    finishing_reps: Vec<BinaryPathRepresentation>
     complete: bool
     phase: BinaryPathPhase
     final_wipe_chars: Vec<Vec<u32>>
     max_active_binary_groups: i64
+    pending_count: u64
+    pending_fenwick: Vec<i64>
 }
 
 pub fn BinaryPath.new(config: BinaryPathConfig) -> BinaryPath {
@@ -58,10 +68,13 @@ pub fn BinaryPath.new(config: BinaryPathConfig) -> BinaryPath {
         pending_binary_representations: [],
         last_frame_provided: false,
         active_binary_reps: [],
+        finishing_reps: [],
         complete: false,
         phase: BinaryPathPhase.Travel,
         final_wipe_chars: [],
         max_active_binary_groups: 0i64,
+        pending_count: 0u64,
+        pending_fenwick: [],
     }
 }
 
@@ -181,6 +194,245 @@ priv fn binarypath_gradient_slot(
             .Some(cache.len() - 1u64)
         }
         .None => .None,
+    }
+}
+
+priv fn binarypath_fenwick_init(n: u64) -> Vec<i64> {
+    let bit: Vec<i64> = Vec.with_capacity<i64>(n + 1u64)
+    bit.push(0i64)
+    let i: u64 = 1u64
+    while i <= n {
+        let ii: i64 = i.to_i64()
+        bit.push(ii & (0i64 - ii))
+        i += 1u64
+    }
+    bit
+}
+
+priv fn binarypath_fenwick_take(mut bit: Vec<i64>, n: u64, rank: i64) -> u64 {
+    let step: u64 = 1u64
+    while step * 2u64 <= n { step = step * 2u64 }
+    let slot: u64 = 0u64
+    let s: u64 = step
+    let kk: i64 = rank
+    while s > 0u64 {
+        let t: u64 = slot + s
+        if t <= n && bit[t] < kk {
+            slot = t
+            kk -= bit[t]
+        }
+        s >>= 1u64
+    }
+    let jv_init: u64 = slot + 1u64
+    let jv: u64 = jv_init
+    while jv <= n {
+        bit[jv] -= 1i64
+        let jvi: i64 = jv.to_i64()
+        let low: u64 = (jvi & (0i64 - jvi)).to_u64()
+        jv += low
+    }
+    slot
+}
+
+/// Coordinate at a 1-based step of the compact straight-line branch path
+/// (`Path.step_at` with `ease: None`). Returns the path end when inactive.
+priv fn binarypath_coord_at_step(
+    coords: [Coord], seg_dists: [f64], total_distance: f64, max_steps: i64, step: i64,
+) -> Coord {
+    let coords_len: u64 = coords.len()
+    let last_coord: Coord = if coords_len > 0u64 { coords[coords_len - 1u64] } else { Coord.new(0i64, 0i64) }
+    if max_steps <= 0i64 || total_distance == 0.0 || step >= max_steps {
+        return last_coord
+    }
+    let ratio: f64 = step.to_f64() / max_steps.to_f64()
+    let mut_d: f64 = ratio * total_distance
+    let segs_len: u64 = coords_len
+    let active_idx: u64 = segs_len - 1u64
+    let found: bool = false
+    let si: u64 = 0u64
+    while si < segs_len {
+        let seg_d: f64 = if si < seg_dists.len() { seg_dists[si] } else { 0.0 }
+        if mut_d <= seg_d {
+            active_idx = si
+            found = true
+            break
+        }
+        mut_d -= seg_d
+        si += 1u64
+    }
+    let mut_dtl: f64 = mut_d
+    if !found {
+        let last_d: f64 = if active_idx < seg_dists.len() { seg_dists[active_idx] } else { 0.0 }
+        mut_dtl = mut_d + last_d
+    }
+    let seg_d: f64 = if active_idx < seg_dists.len() { seg_dists[active_idx] } else { 0.0 }
+    let t: f64 = if seg_d == 0.0 {
+        0.0
+    } else {
+        let r: f64 = mut_dtl / seg_d
+        if r < 1.0 { r } else { 1.0 }
+    }
+    let start_c: Coord = if active_idx == 0u64 {
+        if coords_len > 0u64 { coords[0] } else { last_coord }
+    } else {
+        coords[active_idx - 1u64]
+    }
+    let end_c: Coord = if active_idx < coords_len { coords[active_idx] } else { last_coord }
+    find_coord_on_line(start_c, end_c, t)
+}
+
+/// Advance the compact branch motion for one representation. Bits of a
+/// representation share one path and start on consecutive frames, so their
+/// step coordinates form a one-step shift chain: only the lead bit needs a new
+/// path evaluation per frame and every later bit reuses the previous bit's
+/// coordinate from the prior frame.
+priv fn binarypath_step_rep_at(
+    mut e: BinaryPath, mut ctx: EngineCtx, rep_idx: u64, finishing: bool,
+) {
+    let inserted: u64 = if finishing {
+        e.finishing_reps[rep_idx].pending_index
+    } else {
+        e.active_binary_reps[rep_idx].pending_index
+    }
+    if inserted == 0u64 { return }
+    let lead_step: i64 = if finishing {
+        e.finishing_reps[rep_idx].lead_step + 1i64
+    } else {
+        e.active_binary_reps[rep_idx].lead_step + 1i64
+    }
+    if finishing {
+        e.finishing_reps[rep_idx].lead_step = lead_step
+    } else {
+        e.active_binary_reps[rep_idx].lead_step = lead_step
+    }
+    let max_steps: i64 = if finishing {
+        e.finishing_reps[rep_idx].max_steps
+    } else {
+        e.active_binary_reps[rep_idx].max_steps
+    }
+    let total_distance: f64 = if finishing {
+        e.finishing_reps[rep_idx].total_distance
+    } else {
+        e.active_binary_reps[rep_idx].total_distance
+    }
+    let immediate_done: bool = !(max_steps > 0i64 && total_distance != 0.0)
+    // Propagate each higher bit from the previous bit's previous-frame coord.
+    let j: i64 = inserted.to_i64() - 1i64;
+    while j >= 1i64 {
+        let ju: u64 = j.to_u64()
+        let done_j: u8 = if finishing {
+            e.finishing_reps[rep_idx].bit_done[ju]
+        } else {
+            e.active_binary_reps[rep_idx].bit_done[ju]
+        }
+        if done_j == 0u8 {
+            let prev_u: u64 = ju - 1u64
+            let id_j: u32 = if finishing {
+                e.finishing_reps[rep_idx].binary_characters[ju]
+            } else {
+                e.active_binary_reps[rep_idx].binary_characters[ju]
+            }
+            let id_prev: u32 = if finishing {
+                e.finishing_reps[rep_idx].binary_characters[prev_u]
+            } else {
+                e.active_binary_reps[rep_idx].binary_characters[prev_u]
+            }
+            let idx: u64 = id_j.to_u64()
+            let old_coord: Coord = ctx.arena[idx].motion.current_coord
+            let new_coord: Coord = ctx.arena[id_prev.to_u64()].motion.current_coord
+            ctx.arena[idx].motion.previous_coord = old_coord
+            ctx.arena[idx].motion.current_coord = new_coord
+            let new_step: i64 = lead_step - j
+            if immediate_done || new_step >= max_steps {
+                if finishing {
+                    e.finishing_reps[rep_idx].bit_done[ju] = 1u8
+                } else {
+                    e.active_binary_reps[rep_idx].bit_done[ju] = 1u8
+                }
+                ctx.arena[idx].motion.completed_path = .Some("0")
+                ctx.arena[idx].motion.active_path = .None
+                ctx.arena[idx].motion.active_path_slot = .None
+            }
+        }
+        j -= 1i64;
+    }
+    let done0: u8 = if finishing {
+        e.finishing_reps[rep_idx].bit_done[0u64]
+    } else {
+        e.active_binary_reps[rep_idx].bit_done[0u64]
+    }
+    if done0 == 0u8 {
+        let id_0: u32 = if finishing {
+            e.finishing_reps[rep_idx].binary_characters[0u64]
+        } else {
+            e.active_binary_reps[rep_idx].binary_characters[0u64]
+        }
+        let idx0: u64 = id_0.to_u64()
+        let old_coord: Coord = ctx.arena[idx0].motion.current_coord
+        let new_coord: Coord = if finishing {
+            binarypath_coord_at_step(
+                e.finishing_reps[rep_idx].path_coords.view_of(),
+                e.finishing_reps[rep_idx].seg_dists.view_of(),
+                e.finishing_reps[rep_idx].total_distance,
+                e.finishing_reps[rep_idx].max_steps,
+                lead_step,
+            )
+        } else {
+            binarypath_coord_at_step(
+                e.active_binary_reps[rep_idx].path_coords.view_of(),
+                e.active_binary_reps[rep_idx].seg_dists.view_of(),
+                e.active_binary_reps[rep_idx].total_distance,
+                e.active_binary_reps[rep_idx].max_steps,
+                lead_step,
+            )
+        }
+        ctx.arena[idx0].motion.previous_coord = old_coord
+        ctx.arena[idx0].motion.current_coord = new_coord
+        if immediate_done || lead_step >= max_steps {
+            if finishing {
+                e.finishing_reps[rep_idx].bit_done[0u64] = 1u8
+            } else {
+                e.active_binary_reps[rep_idx].bit_done[0u64] = 1u8
+            }
+            ctx.arena[idx0].motion.completed_path = .Some("0")
+            ctx.arena[idx0].motion.active_path = .None
+            ctx.arena[idx0].motion.active_path_slot = .None
+        }
+    }
+}
+
+/// Advance every active bit character by one step, matching `Path.step_at` +
+/// `EngineCtx.motion_move` exactly while sharing the compact path geometry
+/// instead of keeping eight full `Path` objects per representation.
+priv fn binarypath_step_motion(mut e: BinaryPath, mut ctx: EngineCtx) {
+    let ri: u64 = 0u64
+    while ri < e.active_binary_reps.len() {
+        binarypath_step_rep_at(mut e, mut ctx, ri, false)
+        ri += 1u64
+    }
+    let fi: u64 = 0u64
+    let write: u64 = 0u64
+    while fi < e.finishing_reps.len() {
+        binarypath_step_rep_at(mut e, mut ctx, fi, true)
+        let mut_any_left: bool = false
+        let ud: u64 = 0u64
+        while ud < e.finishing_reps[fi].bit_done.len() {
+            if e.finishing_reps[fi].bit_done[ud] == 0u8 {
+                mut_any_left = true
+                break
+            }
+            ud += 1u64
+        }
+        if mut_any_left {
+            if write != fi {
+                e.finishing_reps.swap(write, fi)
+            }
+            write += 1u64
+        }
+        fi += 1u64
+    }
+    if write < e.finishing_reps.len() {
+        e.finishing_reps.truncate(write)
     }
 }
 
@@ -308,20 +560,26 @@ impl Effect for BinaryPath {
                 bin_chars.push(added)
                 bi += 1u64
             }
+            let bit_len: u64 = bin_chars.len()
             e.pending_binary_representations.push(BinaryPathRepresentation {
                 character: id,
                 binary_characters: bin_chars,
                 pending_index: 0u64,
                 input_coord: input_coord,
                 is_active: false,
+                path_coords: [],
+                seg_dists: [],
+                total_distance: 0.0,
+                max_steps: 0i64,
+                lead_step: 0i64,
+                bit_done: Vec.filled<u8>(bit_len, 0u8),
             })
             ri += 1u64
         }
 
-        // Branch paths, layers, binary colors and one-frame color scenes.
+        // Branch geometry, layers, binary colors and one-frame color scenes.
         let movement_speed: f64 = cfg.movement_speed
         let path_id: str = "0"
-        let waypoint_ids: Vec<str> = []
         let bin_visuals: Vec<Option<u32>> = Vec.filled<Option<u32>>(e.config.binary_colors.len() * 2u64, .None)
         let rep_i: u64 = 0u64
         while rep_i < e.pending_binary_representations.len() {
@@ -331,14 +589,8 @@ impl Effect for BinaryPath {
                 return error_other("could not create path")
             }
             let path_coords: Vec<Coord> = binarypath_path_coords(mut ctx, input_coord)
-            // Waypoint id strings "0".."n-1" are shared across paths; extend once.
-            while waypoint_ids.len() < path_coords.len() {
-                let wid: u64 = waypoint_ids.len()
-                waypoint_ids.push("${wid}")
-            }
-            let base_segments: Vec<Segment> = Vec.with_capacity<Segment>(path_coords.len())
-            let origin_segment: Segment = Segment.new(PATH_ORIGIN, 0u32, 0.0)
-            base_segments.push(origin_segment)
+            let seg_dists: Vec<f64> = Vec.with_capacity<f64>(path_coords.len())
+            seg_dists.push(0.0)
             let total_distance: f64 = 0.0
             let pi: u64 = 1u64
             while pi < path_coords.len() {
@@ -346,54 +598,27 @@ impl Effect for BinaryPath {
                 let prev_coord: Coord = path_coords[pi - 1u64]
                 let dist: f64 = find_length_of_line(prev_coord, coord, true)
                 total_distance += dist
-                let end: u32 = pi.to_u32()
-                base_segments.push(Segment.new(end - 1u32, end, dist))
+                seg_dists.push(dist)
                 pi += 1u64
             }
             let max_steps: i64 = round_half_even(total_distance / movement_speed)
+            let start_coord: Coord = path_coords[0]
             let bi: u64 = 0u64
             while bi < bin_chars.len() {
                 let bin_effectchar: u32 = bin_chars[bi]
-                let path_waypoints: Vec<Waypoint> = Vec.with_capacity<Waypoint>(path_coords.len())
-                let pwi: u64 = 0u64
-                while pwi < path_coords.len() {
-                    path_waypoints.push(Waypoint {
-                        waypoint_id: waypoint_ids[pwi].clone(),
-                        coord: path_coords[pwi],
-                        bezier_control: [],
-                    })
-                    pwi += 1u64
-                }
-                let path: Path = Path {
-                    path_id: path_id.clone(),
-                    waypoint_ids_dense: false,
-                    speed: movement_speed,
-                    ease: .None,
-                    layer: .None,
-                    hold_time: 0i64,
-                    loop_: false,
-                    segments: base_segments.clone(),
-                    waypoints: path_waypoints,
-                    total_distance: total_distance,
-                    current_step: 0i64,
-                    max_steps: max_steps,
-                    hold_time_remaining: 0i64,
-                    last_distance_reached: 0.0,
-                    origin_segment: .Some(origin_segment),
-                    origin_waypoint: .Some(Waypoint.new("origin", path_coords[0], [])),
-                }
+                let bidx: u64 = bin_effectchar.to_u64()
                 // Equivalent to Motion.new_path + waypoints + activate_path on a
-                // fresh added character (no waypoint/path events are observed).
-                ctx.arena[bin_effectchar.to_u64()].motion.paths.push(path)
-                ctx.arena[bin_effectchar.to_u64()].motion.current_coord = path_coords[0]
-                ctx.arena[bin_effectchar.to_u64()].motion.active_path = .Some(path_id.clone())
-                ctx.arena[bin_effectchar.to_u64()].motion.active_path_slot = .Some(0u64)
-                ctx.arena[bin_effectchar.to_u64()].layer = 1i64
+                // fresh added character (no waypoint/path events are observed);
+                // motion is stepped compactly by binarypath_step_motion.
+                ctx.arena[bidx].motion.current_coord = start_coord
+                ctx.arena[bidx].motion.active_path = .Some(path_id.clone())
+                ctx.arena[bidx].motion.active_path_slot = .None
+                ctx.arena[bidx].layer = 1i64
                 let rng: Rng = ctx.rng
                 let color_index: u64 = rng.choice_index(e.config.binary_colors.len())
                 ctx.rng = rng
                 let color: Color = e.config.binary_colors[color_index]
-                let bvis_id: u32 = ctx.arena[bin_effectchar.to_u64()].animation.current_character_visual
+                let bvis_id: u32 = ctx.arena[bidx].animation.current_character_visual
                 let is_one: bool = ctx.visuals.visuals[bvis_id.to_u64()].symbol.byte(0u64) == 49u8
                 let cache_slot: u64 = color_index * 2u64 + (if is_one { 1u64 } else { 0u64 })
                 let visual: u32 = match bin_visuals[cache_slot] {
@@ -404,8 +629,8 @@ impl Effect for BinaryPath {
                         params.colors = .Some(ColorPair.new(.Some(color), .None))
                         let v: u32 = ctx.visuals.intern(
                             sym, params,
-                            ctx.arena[bin_effectchar.to_u64()].animation.no_color,
-                            ctx.arena[bin_effectchar.to_u64()].animation.use_xterm_colors,
+                            ctx.arena[bidx].animation.no_color,
+                            ctx.arena[bidx].animation.use_xterm_colors,
                         )
                         bin_visuals[cache_slot] = .Some(v)
                         v
@@ -413,9 +638,13 @@ impl Effect for BinaryPath {
                 }
                 // The single-frame color scene immediately settles to its only
                 // visual; set that visual directly (no observable scene events).
-                ctx.arena[bin_effectchar.to_u64()].animation.current_character_visual = visual
+                ctx.arena[bidx].animation.current_character_visual = visual
                 bi += 1u64
             }
+            e.pending_binary_representations[rep_i].path_coords = path_coords
+            e.pending_binary_representations[rep_i].seg_dists = seg_dists
+            e.pending_binary_representations[rep_i].total_distance = total_distance
+            e.pending_binary_representations[rep_i].max_steps = max_steps
             rep_i += 1u64
         }
 
@@ -586,6 +815,8 @@ impl Effect for BinaryPath {
             e.config.active_binary_groups * e.pending_binary_representations.len().to_f64()
         ).to_i64()
         e.max_active_binary_groups = if computed < 1i64 { 1i64 } else { computed }
+        e.pending_count = e.pending_binary_representations.len()
+        e.pending_fenwick = binarypath_fenwick_init(e.pending_count)
         .None
     }
 
@@ -593,19 +824,25 @@ impl Effect for BinaryPath {
         if !e.complete || ctx.active_characters.len() > 0u64 {
             if e.phase is BinaryPathPhase.Travel {
                 while e.active_binary_reps.len().to_i64() < e.max_active_binary_groups
-                    && e.pending_binary_representations.len() > 0u64
+                    && e.pending_count > 0u64
                 {
                     let rng: Rng = ctx.rng
-                    let index_i: i64 = rng.randrange(0i64, e.pending_binary_representations.len().to_i64())
+                    let index_i: i64 = rng.randrange(0i64, e.pending_count.to_i64())
                     ctx.rng = rng
-                    let index: u64 = index_i.to_u64()
-                    match e.pending_binary_representations.try_remove(index) {
-                        .Some(next_binary_rep) => {
-                            next_binary_rep.is_active = true
-                            e.active_binary_reps.push(next_binary_rep)
-                        }
-                        .None => {},
-                    }
+                    let total: u64 = e.pending_binary_representations.len()
+                    let slot: u64 = binarypath_fenwick_take(
+                        mut e.pending_fenwick, total, index_i + 1i64,
+                    )
+                    e.pending_count -= 1u64
+                    let sl: u64 = slot
+                    let next_binary_rep: BinaryPathRepresentation = e.pending_binary_representations[sl].clone()
+                    // Release the source copy's owned buffers promptly.
+                    e.pending_binary_representations[sl].binary_characters = []
+                    e.pending_binary_representations[sl].path_coords = []
+                    e.pending_binary_representations[sl].seg_dists = []
+                    e.pending_binary_representations[sl].bit_done = []
+                    next_binary_rep.is_active = true
+                    e.active_binary_reps.push(next_binary_rep)
                 }
 
                 if e.active_binary_reps.len() > 0u64 {
@@ -650,8 +887,21 @@ impl Effect for BinaryPath {
                             }
                         }
                         if !e.active_binary_reps[i].is_active {
+                            let mut_unfinished: bool = false
+                            let ud: u64 = 0u64
+                            while ud < e.active_binary_reps[i].bit_done.len() {
+                                if e.active_binary_reps[i].bit_done[ud] == 0u8 {
+                                    mut_unfinished = true
+                                    break
+                                }
+                                ud += 1u64
+                            }
                             match e.active_binary_reps.try_remove(i) {
-                                .Some(_) => {},
+                                .Some(removed) => {
+                                    if mut_unfinished {
+                                        e.finishing_reps.push(removed)
+                                    }
+                                }
                                 .None => { i += 1u64 },
                             }
                         } else {
@@ -694,6 +944,7 @@ impl Effect for BinaryPath {
                 }
             }
 
+            binarypath_step_motion(mut e, mut ctx)
             EngineCtx.update<BinaryPath>(mut ctx, mut e)
             return .Some(ctx.frame())
         }

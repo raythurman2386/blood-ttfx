@@ -46,7 +46,7 @@ priv fn orbittingvolley_parse_colors(vals: Vec<str>) -> Option<Vec<ttfx.Color>> 
     let out: Vec<ttfx.Color> = []
     let i: u64 = 0u64
     while i < vals.len() {
-        match ttfx.parse_color_arg(vals[i].clone()) {
+        match ttfx.parse_color_arg(vals[i]) {
             .Some(c) => out.push(c),
             .None => return .None,
         }
@@ -60,7 +60,7 @@ priv fn orbittingvolley_parse_steps(vals: Vec<str>) -> Option<Vec<i64>> {
     let out: Vec<i64> = []
     let i: u64 = 0u64
     while i < vals.len() {
-        match ttfx.parse_positive_int(vals[i].clone()) {
+        match ttfx.parse_positive_int(vals[i]) {
             .Some(v) => out.push(v),
             .None => return .None,
         }

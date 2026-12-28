@@ -92,73 +92,161 @@ impl Effect for Spray {
             SprayPosition.Ne => Coord.new(ctx.canvas.right - 1i64, ctx.canvas.top),
         }
 
+        let grad_keys: Map<(Color, Color), u64> = Map.new<(Color, Color), u64>()
+        let grad_spectra: Vec<Vec<Color>> = []
+        let ramp_keys: Map<(str, u64), u64> = Map.new<(str, u64), u64>()
+        let ramp_ids: Vec<Vec<u32>> = []
         let i: u64 = 0u64
         while i < characters.len() {
             let id: u32 = characters[i]
-            let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
-            let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
-            let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+            let idx: u64 = id.to_u64()
+            let input_coord: Coord = ctx.arena[idx].input_coord
+            let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+            let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+            let no_color: bool = ctx.arena[idx].animation.no_color
+            let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
             let rng: Rng = ctx.rng
             let speed: f64 = rng.uniform(cfg.movement_speed_range.0, cfg.movement_speed_range.1)
             ctx.rng = rng
-            ctx.arena[id.to_u64()].motion.set_coordinate(spray_origin)
-            let path_opt: Option<str> = ctx.arena[id.to_u64()].motion.new_path(
-                speed, .Some(cfg.movement_easing), .None, 0i64, false, "",
-            )
-            let path_id: str = match path_opt {
-                .Some(p) => p,
-                .None => return error_other("could not create path"),
+            if speed <= 0.0 { return error_other("could not create path") }
+            let distance: f64 = find_length_of_line(spray_origin, input_coord, true)
+            let origin_segment: Segment = Segment.new(PATH_ORIGIN, 0u32, distance)
+            let origin_wp: Waypoint = Waypoint { waypoint_id: "origin", coord: spray_origin, bezier_control: [] }
+            let target_wp: Waypoint = Waypoint { waypoint_id: "0", coord: input_coord, bezier_control: [] }
+            let path: Path = Path {
+                path_id: "0", waypoint_ids_dense: true, speed: speed, ease: .Some(cfg.movement_easing),
+                layer: .None, hold_time: 0i64, loop_: false,
+                segments: [origin_segment].to_vec(), waypoints: [target_wp].to_vec(),
+                total_distance: distance, current_step: 0i64,
+                max_steps: round_half_even(distance / speed), hold_time_remaining: 0i64,
+                last_distance_reached: 0.0,
+                origin_segment: .Some(origin_segment), origin_waypoint: .Some(origin_wp),
             }
-            let pidx: u64 = match ctx.arena[id.to_u64()].motion.path_index(path_id.clone()) {
-                .Some(v) => v,
-                .None => return error_other("path disappeared"),
-            }
-            let wp: Option<Waypoint> = ctx.arena[id.to_u64()].motion.paths[pidx].new_waypoint(input_coord, [], "")
-            if wp is .None { return error_other("could not create waypoint") }
-            if !ctx.register_event(
-                id, Event.PathActivated, CallerKey.Path(path_id.clone()), EventAction.SetLayer(1i64),
-            ) {
-                return error_other("register_event failed")
-            }
-            if !ctx.register_event(
-                id, Event.PathComplete, CallerKey.Path(path_id.clone()), EventAction.SetLayer(0i64),
-            ) {
-                return error_other("register_event failed")
-            }
+            ctx.arena[idx].motion.current_coord = spray_origin
+            ctx.arena[idx].motion.active_path = .Some("0")
+            ctx.arena[idx].motion.active_path_slot = .Some(0u64)
+            ctx.arena[idx].motion.paths.push(path)
+            ctx.arena[idx].event_handler.registered_events = [
+                RegisteredEvent {
+                    event: Event.PathActivated,
+                    caller: CallerKey.Path("0"),
+                    actions: [EventAction.SetLayer(1i64)].to_vec(),
+                },
+                RegisteredEvent {
+                    event: Event.PathComplete,
+                    caller: CallerKey.Path("0"),
+                    actions: [EventAction.SetLayer(0i64)].to_vec(),
+                },
+            ].to_vec()
+            ctx.arena[idx].event_handler.subscribed =
+                event_bit(Event.PathActivated) | event_bit(Event.PathComplete)
+            ctx.arena[idx].layer = 1i64
 
-            let droplet_scn: str = ctx.new_scene(id, false, .None, .None, "", uses_pre)
-            let final_colors: ColorPair = final_store[id.to_u64()] ?? ColorPair.default()
+            let pre_override: bool =
+                ctx.arena[idx].animation.existing_color_handling is ExistingColorHandling.Always
+                && uses_pre
+            let pre_colors: Option<ColorPair> = if pre_override {
+                .Some(ColorPair.new(
+                    ctx.arena[idx].animation.input_fg_color,
+                    ctx.arena[idx].animation.input_bg_color,
+                ))
+            } else {
+                .None
+            }
+            let pre_bold: bool = pre_override && ctx.arena[idx].animation.input_bold
+            let final_colors: ColorPair = final_store[idx] ?? ColorPair.default()
+            let all_frames: Vec<Frame> = Vec.with_capacity<Frame>(10u64)
+            let frames_vec: Vec<u64> = Vec.with_capacity<u64>(10u64)
+            let mut_frame_count: u64 = 0u64
             if dynamic {
+                let p: VisualParams = params_with_colors(final_colors)
+                if pre_colors is .Some(pre) { p.colors = .Some(pre) }
+                if pre_bold { p.bold = true }
+                let vis: u32 = ctx.visuals.intern(input_symbol.clone(), p, no_color, use_xterm)
                 let k: i64 = 0i64
                 while k < 7i64 {
-                    let params: VisualParams = color_pair_params(final_colors)
-                    let ok: bool = ctx.add_frame(
-                        id, droplet_scn.clone(), input_symbol.clone(), 20i64, params,
-                    )
-                    if !ok { return error_other("add_frame failed") }
+                    all_frames.push(Frame { visual: vis, duration: 20i64, ticks_elapsed: 0i64 })
+                    frames_vec.push(k.to_u64())
                     k += 1i64
                 }
+                mut_frame_count = 7u64
             } else {
-                let rng: Rng = ctx.rng
-                let pick: u64 = rng.choice_index(final_gradient.spectrum.len())
+                let rng2: Rng = ctx.rng
+                let pick: u64 = rng2.choice_index(final_gradient.spectrum.len())
                 let start_color: Color = final_gradient.spectrum[pick]
-                ctx.rng = rng
+                ctx.rng = rng2
                 let final_fg: Color = match final_colors.fg_color {
                     .Some(c) => c,
                     .None => return error_other("gradient mapping fg missing"),
                 }
-                let spray_gradient: Gradient = match Gradient.with_steps([start_color, final_fg], 7i64, false) {
-                    .Some(g) => g,
-                    .None => return error_other("invalid spray gradient"),
+                let gkey = (start_color, final_fg)
+                let gidx: u64 = match grad_keys.lookup(gkey) {
+                    .Some(v) => v,
+                    .None => {
+                        let g: Gradient = match Gradient.with_steps([start_color, final_fg], 7i64, false) {
+                            .Some(g) => g,
+                            .None => return error_other("invalid spray gradient"),
+                        }
+                        let ni: u64 = grad_spectra.len()
+                        grad_spectra.push(g.spectrum)
+                        grad_keys.insert(gkey, ni)
+                        ni
+                    }
                 }
-                let symbols: Vec<str> = [input_symbol.clone()].to_vec()
-                let ok: bool = ctx.apply_gradient(
-                    id, droplet_scn.clone(), symbols, 20i64, spray_gradient.spectrum, [],
-                )
-                if !ok { return error_other("apply_gradient failed") }
+                let count: u64 = grad_spectra[gidx].len()
+                let ramp_ids_for: Vec<u32> = if pre_colors is .Some(_) {
+                    let p: VisualParams = params_with_colors(ColorPair.default())
+                    if pre_colors is .Some(pre) { p.colors = .Some(pre) }
+                    if pre_bold { p.bold = true }
+                    let vis: u32 = ctx.visuals.intern(input_symbol.clone(), p, no_color, use_xterm)
+                    let one: Vec<u32> = Vec.with_capacity<u32>(count)
+                    let k: u64 = 0u64
+                    while k < count { one.push(vis); k += 1u64 }
+                    one
+                } else {
+                    let rkey = (input_symbol.clone(), gidx)
+                    match ramp_keys.lookup(rkey.clone()) {
+                        .Some(ri) => ramp_ids[ri].clone(),
+                        .None => {
+                            let ids: Vec<u32> = Vec.with_capacity<u32>(count)
+                            let k: u64 = 0u64
+                            while k < count {
+                                let c: Color = grad_spectra[gidx][k]
+                                let p: VisualParams = params_with_colors(ColorPair.new(.Some(c), .None))
+                                ids.push(ctx.visuals.intern(input_symbol.clone(), p, no_color, use_xterm))
+                                k += 1u64
+                            }
+                            let ri: u64 = ramp_ids.len()
+                            ramp_ids.push(ids.clone())
+                            ramp_keys.insert(rkey, ri)
+                            ids
+                        }
+                    }
+                }
+                let k: u64 = 0u64
+                while k < count {
+                    all_frames.push(Frame {
+                        visual: ramp_ids_for[k], duration: 20i64, ticks_elapsed: 0i64,
+                    })
+                    frames_vec.push(k)
+                    k += 1u64
+                }
+                mut_frame_count = count
             }
-            EngineCtx.activate_scene<Spray>(mut ctx, mut e, id, droplet_scn)
-            EngineCtx.activate_path<Spray>(mut ctx, mut e, id, path_id)
+            let droplet_scn: Scene = Scene {
+                scene_id: "0", is_looping: false, sync: .None, ease: .None,
+                no_color: no_color, use_xterm_colors: use_xterm,
+                all_frames: all_frames, frames: frames_vec, frame_head: 0u64, played_frames: [],
+                frame_index_map: [], easing_total_steps: mut_frame_count.to_i64() * 20i64,
+                easing_current_step: 0i64,
+                preexisting_colors: pre_colors, preexisting_bold: pre_bold,
+            }
+            ctx.arena[idx].animation.scenes.push(droplet_scn)
+            let first_vis: u32 = ctx.arena[idx].animation.scenes[0u64].all_frames[0u64].visual
+            ctx.arena[idx].animation.active_scene = .Some("0")
+            ctx.arena[idx].animation.active_scene_slot = .Some(0u64)
+            ctx.arena[idx].animation.active_scene_current_step = 0i64
+            ctx.arena[idx].animation.current_character_visual = first_vis
             e.pending_chars.push(id)
             i += 1u64
         }

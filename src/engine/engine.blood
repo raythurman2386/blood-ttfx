@@ -468,7 +468,11 @@ pub fn EngineCtx.parse(
 // ------------------------------------------------------------------ queries
 
 pub fn EngineCtx.collect_characters(ctx: EngineCtx, filter: CharacterFilter) -> Vec<u32> {
-    let all: Vec<u32> = []
+    let total: u64 = (if filter.input_chars { ctx.input_characters.len() } else { 0u64 })
+        + (if filter.inner_fill_chars { ctx.inner_fill_characters.len() } else { 0u64 })
+        + (if filter.outer_fill_chars { ctx.outer_fill_characters.len() } else { 0u64 })
+        + (if filter.added_chars { ctx.added_characters.len() } else { 0u64 })
+    let all: Vec<u32> = Vec.with_capacity<u32>(total)
     if filter.input_chars {
         let i: u64 = 0u64
         while i < ctx.input_characters.len() { all.push(ctx.input_characters[i]); i += 1u64 }
@@ -488,8 +492,99 @@ pub fn EngineCtx.collect_characters(ctx: EngineCtx, filter: CharacterFilter) -> 
     all
 }
 
+priv fn EngineCtx.collect_grid_order(ctx: EngineCtx, filter: CharacterFilter, top_down: bool) -> Vec<u32> {
+    let total: u64 = (if filter.input_chars { ctx.input_characters.len() } else { 0u64 })
+        + (if filter.inner_fill_chars { ctx.inner_fill_characters.len() } else { 0u64 })
+        + (if filter.outer_fill_chars { ctx.outer_fill_characters.len() } else { 0u64 })
+    let out: Vec<u32> = Vec.with_capacity<u32>(total)
+    let gw_i: i64 = if ctx.canvas.right > 0i64 { ctx.canvas.right } else { 0i64 }
+    let gh_i: i64 = if ctx.canvas.top > 0i64 { ctx.canvas.top } else { 0i64 }
+    if gw_i == 0i64 || gh_i == 0i64 { return out }
+    let gw: u64 = gw_i.to_u64()
+    let gh: u64 = gh_i.to_u64()
+    let t_left: i64 = ctx.canvas.text_left
+    let t_right: i64 = ctx.canvas.text_right
+    let t_bottom: i64 = ctx.canvas.text_bottom
+    let t_top: i64 = ctx.canvas.text_top
+    let ri: u64 = 0u64
+    while ri < gh {
+        let row_i: i64 = if top_down { gh_i - ri.to_i64() } else { 1i64 + ri.to_i64() }
+        let row_base: u64 = row_i.to_u64() - 1u64;
+        let base: u64 = row_base * gw
+        let ci: u64 = 0u64
+        while ci < gw {
+            let slot: u32 = ctx.input_grid[base + ci]
+            if slot != NONE_ID {
+                let is_fill: bool = ctx.arena[slot.to_u64()].is_fill_character
+                let want: bool = if !is_fill {
+                    filter.input_chars
+                } else {
+                    let col_i: i64 = ci.to_i64() + 1i64
+                    let inner: bool = t_left <= col_i && col_i <= t_right
+                        && t_bottom <= row_i && row_i <= t_top
+                    if inner { filter.inner_fill_chars } else { filter.outer_fill_chars }
+                }
+                if want { out.push(slot) }
+            }
+            ci += 1u64
+        }
+        ri += 1u64
+    }
+    out
+}
+
 /// Terminal.get_characters with every sort variant.
 pub fn EngineCtx.get_characters(mut ctx: EngineCtx, filter: CharacterFilter, sort: CharacterSort) -> Vec<u32> {
+    if !filter.added_chars && filter.input_chars && !filter.inner_fill_chars && !filter.outer_fill_chars
+        && sort is CharacterSort.TopToBottomLeftToRight
+    {
+        return ctx.input_characters.clone()
+    }
+    let grid_fast: bool = !filter.added_chars && ctx.canvas.right > 0i64 && ctx.canvas.top > 0i64
+    if grid_fast {
+        match sort {
+            CharacterSort.TopToBottomLeftToRight => {
+                return ctx.collect_grid_order(filter, true)
+            }
+            CharacterSort.BottomToTopRightToLeft => {
+                let v: Vec<u32> = ctx.collect_grid_order(filter, true)
+                v.reverse()
+                return v
+            }
+            CharacterSort.BottomToTopLeftToRight => {
+                return ctx.collect_grid_order(filter, false)
+            }
+            CharacterSort.TopToBottomRightToLeft => {
+                let v: Vec<u32> = ctx.collect_grid_order(filter, false)
+                v.reverse()
+                return v
+            }
+            CharacterSort.Random => {
+                let all: Vec<u32> = ctx.collect_grid_order(filter, true)
+                ctx.rng.shuffle(mut all)
+                return all
+            }
+            CharacterSort.OutsideRowToMiddle | CharacterSort.MiddleRowToOutside => {
+                let all: Vec<u32> = ctx.collect_grid_order(filter, true)
+                let interleaved: Vec<u32> = Vec.with_capacity<u32>(all.len())
+                let lo: u64 = 0u64
+                let hi: u64 = all.len()
+                let from_front: bool = true
+                while lo < hi {
+                    if from_front {
+                        interleaved.push(all[lo])
+                        lo += 1u64
+                    } else {
+                        hi -= 1u64
+                        interleaved.push(all[hi])
+                    }
+                    from_front = !from_front
+                }
+                if sort is CharacterSort.MiddleRowToOutside { interleaved.reverse() }
+                return interleaved
+            }
+        }
+    }
     let all: Vec<u32> = ctx.collect_characters(filter)
     sort_ids_neg_row_col(mut all, ctx.arena)
     match sort {
@@ -543,19 +638,24 @@ fn ordered_buckets(ids: Vec<u32>, arena: [Char], grouping: CharacterGroup, first
         }
         i += 1u64
     }
-    bi = 0u64
-    while bi < count {
-        if buckets[bi].len() > 0u64 { out.push(buckets[bi].clone()) }
-        bi += 1u64
+    while buckets.len() > 0u64 {
+        let bucket: Vec<u32> = buckets.pop() ?? []
+        if bucket.len() > 0u64 { out.push(bucket) }
     }
+    out.reverse()
     out
 }
 
 pub fn EngineCtx.get_characters_grouped(
     ctx: EngineCtx, filter: CharacterFilter, grouping: CharacterGroup,
 ) -> Vec<Vec<u32>> {
-    let all: Vec<u32> = ctx.collect_characters(filter)
-    sort_ids_row_col(mut all, ctx.arena)
+    let all: Vec<u32> = if !filter.added_chars && ctx.canvas.right > 0i64 && ctx.canvas.top > 0i64 {
+        ctx.collect_grid_order(filter, false)
+    } else {
+        let collected: Vec<u32> = ctx.collect_characters(filter)
+        sort_ids_row_col(mut collected, ctx.arena)
+        collected
+    }
     match grouping {
         CharacterGroup.ColumnLeftToRight | CharacterGroup.ColumnRightToLeft => {
             let cols = ordered_buckets(all, ctx.arena, grouping, 0i64, ctx.canvas.right)
@@ -600,11 +700,11 @@ pub fn EngineCtx.get_characters_grouped(
                     buckets[d.to_u64()].push(all[i])
                     i += 1u64
                 }
-                bi = 0u64
-                while bi < count {
-                    if buckets[bi].len() > 0u64 { groups.push(buckets[bi].clone()) }
-                    bi += 1u64
+                while buckets.len() > 0u64 {
+                    let bucket: Vec<u32> = buckets.pop() ?? []
+                    if bucket.len() > 0u64 { groups.push(bucket) }
                 }
+                groups.reverse()
             } else {
                 let pairs: Vec<(i64, Vec<u32>)> = []
                 i = 0u64
@@ -621,8 +721,11 @@ pub fn EngineCtx.get_characters_grouped(
                     i += 1u64
                 }
                 pairs.sort_by { a, b => cmp_i64(a.0, b.0) }
-                let j: u64 = 0u64
-                while j < pairs.len() { groups.push(pairs[j].1.clone()); j += 1u64 }
+                while pairs.len() > 0u64 {
+                    let pair: (i64, Vec<u32>) = pairs.pop() ?? (0i64, [])
+                    groups.push(pair.1)
+                }
+                groups.reverse()
             }
             if grouping is CharacterGroup.OutsideToCenter { groups.reverse() }
             groups
@@ -665,7 +768,7 @@ pub fn EngineCtx.set_character_visibility(mut ctx: EngineCtx, id: u32, vis: bool
 }
 
 pub fn EngineCtx.add_character(mut ctx: EngineCtx, symbol: str, coord: Coord) -> u32 {
-    let ch: Char = Char.new(ctx.next_character_id, symbol.clone(), coord.column, coord.row, mut ctx.visuals)
+    let ch: Char = Char.new(ctx.next_character_id, symbol, coord.column, coord.row, mut ctx.visuals)
     ch.animation.no_color = ctx.config.no_color
     ch.animation.use_xterm_colors = ctx.config.xterm_colors
     ch.animation.existing_color_handling = ctx.config.existing_color_handling
@@ -1452,8 +1555,26 @@ fn EngineCtx.step_eased_scene(mut ctx: EngineCtx, id: u32, sidx: u64, ease: Easi
     let clamped: i64 = if frame_index > final_frame_index {
         final_frame_index
     } else if frame_index < 0i64 { 0i64 } else { frame_index }
-    let map_len: u64 = ctx.arena[base_id].animation.scenes[sidx].frame_index_map.len()
-    if map_len == 0u64 { return }
+    let mut_map_len: u64 = ctx.arena[base_id].animation.scenes[sidx].frame_index_map.len()
+    if mut_map_len == 0u64 {
+        let nf: u64 = ctx.arena[base_id].animation.scenes[sidx].all_frames.len()
+        if nf == 0u64 { return }
+        let built: Vec<u64> = Vec.with_capacity<u64>(total.to_u64())
+        let fi: u64 = 0u64
+        while fi < nf {
+            let dur: i64 = ctx.arena[base_id].animation.scenes[sidx].all_frames[fi].duration
+            let k: i64 = 0i64
+            while k < dur {
+                built.push(fi)
+                k += 1i64
+            }
+            fi += 1u64
+        }
+        ctx.arena[base_id].animation.scenes[sidx].frame_index_map = built
+        mut_map_len = ctx.arena[base_id].animation.scenes[sidx].frame_index_map.len()
+        if mut_map_len == 0u64 { return }
+    }
+    let map_len: u64 = mut_map_len
     let mi: u64 = if clamped.to_u64() >= map_len { map_len - 1u64 } else { clamped.to_u64() }
     let frame: u64 = ctx.arena[base_id].animation.scenes[sidx].frame_index_map[mi]
     let vis: u32 = ctx.arena[base_id].animation.scenes[sidx].all_frames[frame].visual
@@ -1496,32 +1617,13 @@ pub fn EngineCtx.step_animation<H: Effect>(mut ctx: EngineCtx, mut hooks: H, id:
             match ease {
                 .Some(ez) => { ctx.step_eased_scene(id, sidx, ez) }
                 .None => {
-                    let head: u64 = ctx.arena[base_id].animation.scenes[sidx].frames[ctx.arena[base_id].animation.scenes[sidx].frame_head]
-                    let next_visual: u32 = ctx.arena[base_id].animation.scenes[sidx].all_frames[head].visual
-                    let elapsed: i64 = ctx.arena[base_id].animation.scenes[sidx].all_frames[head].ticks_elapsed + 1i64
-                    let duration: i64 = ctx.arena[base_id].animation.scenes[sidx].all_frames[head].duration
-                    if elapsed == duration {
-                        ctx.arena[base_id].animation.scenes[sidx].all_frames[head].ticks_elapsed = 0i64
-                        ctx.arena[base_id].animation.scenes[sidx].played_frames.push(head)
-                        let new_head: u64 = ctx.arena[base_id].animation.scenes[sidx].frame_head + 1u64
-                        ctx.arena[base_id].animation.scenes[sidx].frame_head = new_head
-                        if new_head >= ctx.arena[base_id].animation.scenes[sidx].frames.len() {
-                            ctx.arena[base_id].animation.scenes[sidx].frames.clear()
-                            ctx.arena[base_id].animation.scenes[sidx].frame_head = 0u64
-                            if ctx.arena[base_id].animation.scenes[sidx].is_looping {
-                                let i: u64 = 0u64
-                                while i < ctx.arena[base_id].animation.scenes[sidx].played_frames.len() {
-                                    let f: u64 = ctx.arena[base_id].animation.scenes[sidx].played_frames[i]
-                                    ctx.arena[base_id].animation.scenes[sidx].frames.push(f)
-                                    i += 1u64
-                                }
-                                ctx.arena[base_id].animation.scenes[sidx].played_frames.clear()
-                            }
+                    let next_opt: Option<u32> = ctx.arena[base_id].animation.scenes[sidx].get_next_visual()
+                    match next_opt {
+                        .Some(next_visual) => {
+                            ctx.arena[base_id].animation.current_character_visual = next_visual
                         }
-                    } else {
-                        ctx.arena[base_id].animation.scenes[sidx].all_frames[head].ticks_elapsed = elapsed
+                        .None => {},
                     }
-                    ctx.arena[base_id].animation.current_character_visual = next_visual
                 }
             }
         }
@@ -1554,12 +1656,8 @@ pub fn EngineCtx.tick<H: Effect>(mut ctx: EngineCtx, mut hooks: H, id: u32) {
 
 pub fn EngineCtx.update<H: Effect>(mut ctx: EngineCtx, mut hooks: H) {
     ctx.active_scratch.clear()
+    ctx.active_scratch.append_copy(ctx.active_characters)
     let i: u64 = 0u64
-    while i < ctx.active_characters.len() {
-        ctx.active_scratch.push(ctx.active_characters[i])
-        i += 1u64
-    }
-    i = 0u64
     while i < ctx.active_scratch.len() {
         let id: u32 = ctx.active_scratch[i]
         ctx.tick(mut hooks, id)

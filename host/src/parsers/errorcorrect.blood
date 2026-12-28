@@ -25,7 +25,7 @@ priv fn errorcorrect_parse_colors(vals: Vec<str>) -> Option<Vec<ttfx.Color>> {
     let out: Vec<ttfx.Color> = []
     let i: u64 = 0u64
     while i < vals.len() {
-        match ttfx.parse_color_arg(vals[i].clone()) {
+        match ttfx.parse_color_arg(vals[i]) {
             .Some(c) => out.push(c),
             .None => return .None,
         }
@@ -39,7 +39,7 @@ priv fn errorcorrect_parse_steps(vals: Vec<str>) -> Option<Vec<i64>> {
     let out: Vec<i64> = []
     let i: u64 = 0u64
     while i < vals.len() {
-        match ttfx.parse_positive_int(vals[i].clone()) {
+        match ttfx.parse_positive_int(vals[i]) {
             .Some(v) => out.push(v),
             .None => return .None,
         }
@@ -60,7 +60,7 @@ pub fn parse_errorcorrect_args(args: Vec<str>) -> Option<ttfx.ErrorCorrectConfig
     let seen_final_gradient_direction: bool = false
     let i: u64 = 0u64
     while i < args.len() {
-        let a: str = args[i].clone()
+        let a: view str = args[i]
         if a == "--error-pairs" {
             if seen_error_pairs { return .None }
             match errorcorrect_need_value(args, i + 1u64) {

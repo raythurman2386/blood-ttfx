@@ -49,6 +49,9 @@ priv fn pipes_params(colors: ColorPair) -> VisualParams {
     p
 }
 
+priv const PIPES_NO_CELL: u32 = 0xFFFF_FFFFu32
+priv const PIPES_TEAPOT_FLAG: u32 = 0x8000_0000u32
+
 @derive(Copy)
 struct PipePath {
     active: bool
@@ -65,13 +68,11 @@ pub struct Pipes {
     height: i64
     masks: Vec<u8>
     colors: Vec<u32>
-    teapots: Vec<bool>
     cell_ids: Vec<u32>
     paths: Vec<PipePath>
     active_paths: u64
     pipe_vis: Vec<u32>
     teapot_vis: u32
-    input_ids: Vec<u32>
 }
 
 pub fn Pipes.new(config: PipesConfig) -> Pipes {
@@ -81,13 +82,11 @@ pub fn Pipes.new(config: PipesConfig) -> Pipes {
         height: 0i64,
         masks: [],
         colors: [],
-        teapots: [],
         cell_ids: [],
         paths: [],
         active_paths: 0u64,
         pipe_vis: [],
         teapot_vis: 0u32,
-        input_ids: [],
     }
 }
 
@@ -145,7 +144,14 @@ priv fn pipes_step_delta(dir: i64) -> (i64, i64) {
     else { (0i64, -1i64) }
 }
 
-priv fn pipes_input_visual(mut ctx: EngineCtx, id: u32, symbol: str) -> u32 {
+priv fn pipes_vis_slot(symbol: str) -> u64 {
+    if symbol.len() == 0u64 { return 0u64 }
+    symbol.byte(0u64).to_u64() & 127u64
+}
+
+priv fn pipes_input_visual(
+    mut ctx: EngineCtx, id: u32, symbol: str, silver: Color,
+) -> u32 {
     let idx: u64 = id.to_u64()
     let no_color: bool = ctx.arena[idx].animation.no_color
     let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
@@ -160,7 +166,6 @@ priv fn pipes_input_visual(mut ctx: EngineCtx, id: u32, symbol: str) -> u32 {
         p.colors = .Some(colors)
         if ctx.arena[idx].animation.input_bold { p.bold = true }
     } else {
-        let silver: Color = pipes_hex_or("e8edf3")
         p.colors = .Some(ColorPair.new(.Some(silver), .None))
     }
     ctx.visuals.intern(symbol, p, no_color, use_xterm)
@@ -168,8 +173,8 @@ priv fn pipes_input_visual(mut ctx: EngineCtx, id: u32, symbol: str) -> u32 {
 
 priv fn Pipes.ensure_cell(mut e: Pipes, mut ctx: EngineCtx, idx: u64, row: i64, column: i64) -> u32 {
     let old: u32 = e.cell_ids[idx]
-    if old != 0xFFFF_FFFFu32 { return old }
-    let symbol: str = pipes_symbol(e.masks[idx]).clone()
+    if old != PIPES_NO_CELL { return old }
+    let symbol: str = pipes_symbol(e.masks[idx])
     let id: u32 = ctx.add_character(symbol, Coord.new(column, row))
     ctx.arena[id.to_u64()].layer = 0i64
     e.cell_ids[idx] = id
@@ -178,15 +183,20 @@ priv fn Pipes.ensure_cell(mut e: Pipes, mut ctx: EngineCtx, idx: u64, row: i64, 
 
 priv fn Pipes.refresh_cell(mut e: Pipes, mut ctx: EngineCtx, idx: u64) {
     let id: u32 = e.cell_ids[idx]
-    if id == 0xFFFF_FFFFu32 { return }
+    if id == PIPES_NO_CELL { return }
     let mask: u8 = e.masks[idx]
-    let vis: u32 = if e.teapots[idx] {
+    let color: u32 = e.colors[idx]
+    let vis: u32 = if (color & PIPES_TEAPOT_FLAG) != 0u32 {
         e.teapot_vis
     } else {
-        e.pipe_vis[e.colors[idx].to_u64() * 16u64 + mask.to_u64()]
+        let ci: u64 = (color & 0x7FFF_FFFFu32).to_u64()
+        e.pipe_vis[ci * 16u64 + mask.to_u64()]
     }
-    ctx.arena[id.to_u64()].animation.current_character_visual = vis
-    ctx.set_character_visibility(id, true)
+    let id_idx: u64 = id.to_u64()
+    ctx.arena[id_idx].animation.current_character_visual = vis
+    if !ctx.arena[id_idx].is_visible {
+        ctx.set_character_visibility(id, true)
+    }
 }
 
 priv fn pipes_joint_cap(mode: PipesJointMode) -> i64 {
@@ -210,10 +220,12 @@ priv fn Pipes.can_step(e: Pipes, row: i64, column: i64, dir: i64, cap: i64) -> b
     pipes_degree(old) + 1i64 <= cap
 }
 
-priv fn Pipes.step_pipe(mut e: Pipes, mut ctx: EngineCtx, pi: u64) {
+priv fn Pipes.step_pipe(
+    mut e: Pipes, mut ctx: EngineCtx, pi: u64, cap: i64,
+    turn_chance: f64, teapot_chance: f64, mixed: bool,
+) {
     let path: PipePath = e.paths[pi]
     if !path.active { return }
-    let cap: i64 = pipes_joint_cap(e.config.joint_mode)
     let rng: Rng = ctx.rng
     let mut_choice: i64 = -1i64
     if path.steps == 0i64 {
@@ -221,11 +233,11 @@ priv fn Pipes.step_pipe(mut e: Pipes, mut ctx: EngineCtx, pi: u64) {
             mut_choice = path.dir
         }
     } else {
-        let straight_ok: bool = Pipes.can_step(e, path.row, path.column, path.dir, cap)
-        let left: i64 = (path.dir + 3i64) % 4i64
-        let right: i64 = (path.dir + 1i64) % 4i64
+        let dir: i64 = path.dir
+        let left: i64 = if dir == 0i64 { 3i64 } else { dir - 1i64 }
+        let right: i64 = if dir == 3i64 { 0i64 } else { dir + 1i64 }
         let turn_roll: f64 = rng.random()
-        let want_turn: bool = turn_roll < e.config.turn_chance
+        let want_turn: bool = turn_roll < turn_chance
         if want_turn {
             let side_roll: f64 = rng.random()
             let first: i64 = if side_roll < 0.5 { left } else { right }
@@ -234,11 +246,11 @@ priv fn Pipes.step_pipe(mut e: Pipes, mut ctx: EngineCtx, pi: u64) {
                 mut_choice = first
             } else if Pipes.can_step(e, path.row, path.column, second, cap) {
                 mut_choice = second
-            } else if straight_ok {
-                mut_choice = path.dir
+            } else if Pipes.can_step(e, path.row, path.column, dir, cap) {
+                mut_choice = dir
             }
-        } else if straight_ok {
-            mut_choice = path.dir
+        } else if Pipes.can_step(e, path.row, path.column, dir, cap) {
+            mut_choice = dir
         } else {
             let side_roll: f64 = rng.random()
             let first: i64 = if side_roll < 0.5 { left } else { right }
@@ -260,20 +272,25 @@ priv fn Pipes.step_pipe(mut e: Pipes, mut ctx: EngineCtx, pi: u64) {
     let (dr0, dc0) = pipes_step_delta(choice)
     let nr: i64 = path.row + dr0
     let nc: i64 = path.column + dc0
-    let cur_idx: u64 = (path.row - 1i64).to_u64() * e.width.to_u64() + (path.column - 1i64).to_u64()
-    let target_idx: u64 = (nr - 1i64).to_u64() * e.width.to_u64() + (nc - 1i64).to_u64()
+    let width_u64: u64 = e.width.to_u64()
+    let cur_idx: u64 = (path.row - 1i64).to_u64() * width_u64 + (path.column - 1i64).to_u64()
+    let target_idx: u64 = (nr - 1i64).to_u64() * width_u64 + (nc - 1i64).to_u64()
     let fwd: u8 = pipes_bit(choice)
     let back: u8 = pipes_opposite(fwd)
+    let color_u32: u32 = path.color_idx.to_u32()
     e.masks[cur_idx] = e.masks[cur_idx] | fwd
-    e.colors[cur_idx] = path.color_idx.to_u32()
-    let _ = Pipes.ensure_cell(mut e, mut ctx, cur_idx, path.row, path.column)
+    e.colors[cur_idx] = (e.colors[cur_idx] & PIPES_TEAPOT_FLAG) | color_u32
     Pipes.refresh_cell(mut e, mut ctx, cur_idx)
     let old_target: u8 = e.masks[target_idx]
     if old_target == 0u8 {
         e.masks[target_idx] = back
-        e.colors[target_idx] = path.color_idx.to_u32()
-        let _ = Pipes.ensure_cell(mut e, mut ctx, target_idx, nr, nc)
-        Pipes.refresh_cell(mut e, mut ctx, target_idx)
+        e.colors[target_idx] = color_u32
+        let tid: u32 = ctx.add_character(pipes_symbol(back), Coord.new(nc, nr))
+        let tid_idx: u64 = tid.to_u64()
+        ctx.arena[tid_idx].layer = 0i64
+        ctx.arena[tid_idx].animation.current_character_visual = e.pipe_vis[path.color_idx * 16u64 + back.to_u64()]
+        ctx.set_character_visibility(tid, true)
+        e.cell_ids[target_idx] = tid
         e.paths[pi].row = nr
         e.paths[pi].column = nc
         e.paths[pi].dir = choice
@@ -281,10 +298,10 @@ priv fn Pipes.step_pipe(mut e: Pipes, mut ctx: EngineCtx, pi: u64) {
         ctx.rng = rng
     } else {
         e.masks[target_idx] = old_target | back
-        if e.config.joint_mode is PipesJointMode.Mixed {
+        if mixed {
             let joint_roll: f64 = rng.random()
-            if joint_roll < e.config.teapot_chance {
-                e.teapots[target_idx] = true
+            if joint_roll < teapot_chance {
+                e.colors[target_idx] = e.colors[target_idx] | PIPES_TEAPOT_FLAG
             }
         }
         ctx.rng = rng
@@ -296,7 +313,7 @@ priv fn Pipes.step_pipe(mut e: Pipes, mut ctx: EngineCtx, pi: u64) {
 
 impl Effect for Pipes {
     fn build(mut e: Pipes, mut ctx: EngineCtx) -> Option<EngineError> {
-        let valid = pipes_validate(e.config.clone())
+        let valid = pipes_validate(e.config)
         if valid is .Some(_) { return valid }
         let cfg: PipesConfig = e.config.clone()
         let width: i64 = ctx.canvas.right
@@ -307,37 +324,86 @@ impl Effect for Pipes {
         let cells: u64 = width.to_u64() * height.to_u64()
         e.masks = Vec.filled<u8>(cells, 0u8)
         e.colors = Vec.filled<u32>(cells, 0u32)
-        e.teapots = Vec.filled<bool>(cells, false)
-        e.cell_ids = Vec.filled<u32>(cells, 0xFFFF_FFFFu32)
+        e.cell_ids = Vec.filled<u32>(cells, PIPES_NO_CELL)
 
         let no_color: bool = ctx.config.no_color
         let use_xterm: bool = ctx.config.xterm_colors
+        let color_count: u64 = cfg.pipe_colors.len()
+        e.pipe_vis = Vec.with_capacity<u32>(color_count * 16u64)
         let ci: u64 = 0u64
-        while ci < cfg.pipe_colors.len() {
+        while ci < color_count {
             let color: Color = cfg.pipe_colors[ci]
             let p: VisualParams = pipes_params(ColorPair.new(.Some(color), .None))
-            let mi: u64 = 0u64
-            while mi < 16u64 {
-                let sym: str = pipes_symbol(mi.to_u8())
-                let vis: u32 = ctx.visuals.intern(sym, p, no_color, use_xterm)
-                e.pipe_vis.push(vis)
-                mi += 1u64
-            }
+            // First-seen symbol order matches a 0..15 mask sweep, interning each
+            // distinct glyph once per pipe color instead of 16 times.
+            let v_sp: u32 = ctx.visuals.intern(" ", p, no_color, use_xterm)
+            let v_v: u32 = ctx.visuals.intern("│", p, no_color, use_xterm)
+            let v_h: u32 = ctx.visuals.intern("─", p, no_color, use_xterm)
+            let v_3: u32 = ctx.visuals.intern("└", p, no_color, use_xterm)
+            let v_6: u32 = ctx.visuals.intern("┌", p, no_color, use_xterm)
+            let v_7: u32 = ctx.visuals.intern("├", p, no_color, use_xterm)
+            let v_9: u32 = ctx.visuals.intern("┘", p, no_color, use_xterm)
+            let v_11: u32 = ctx.visuals.intern("┴", p, no_color, use_xterm)
+            let v_12: u32 = ctx.visuals.intern("┐", p, no_color, use_xterm)
+            let v_13: u32 = ctx.visuals.intern("┤", p, no_color, use_xterm)
+            let v_14: u32 = ctx.visuals.intern("┬", p, no_color, use_xterm)
+            let v_15: u32 = ctx.visuals.intern("┼", p, no_color, use_xterm)
+            e.pipe_vis.push(v_sp)
+            e.pipe_vis.push(v_v)
+            e.pipe_vis.push(v_h)
+            e.pipe_vis.push(v_3)
+            e.pipe_vis.push(v_v)
+            e.pipe_vis.push(v_v)
+            e.pipe_vis.push(v_6)
+            e.pipe_vis.push(v_7)
+            e.pipe_vis.push(v_h)
+            e.pipe_vis.push(v_9)
+            e.pipe_vis.push(v_h)
+            e.pipe_vis.push(v_11)
+            e.pipe_vis.push(v_12)
+            e.pipe_vis.push(v_13)
+            e.pipe_vis.push(v_14)
+            e.pipe_vis.push(v_15)
             ci += 1u64
         }
         let gold: Color = pipes_hex_or("ffd166")
         let tp: VisualParams = pipes_params(ColorPair.new(.Some(gold), .None))
         e.teapot_vis = ctx.visuals.intern("♨", tp, no_color, use_xterm)
 
-        let characters: Vec<u32> = ctx.get_characters(
-            CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
-        )
+        let silver: Color = pipes_hex_or("e8edf3")
+        let input_count: u64 = ctx.input_characters.len()
+        let use_cache: bool = input_count >= 512u64
+        let vis_cache: Vec<(str, u8, u32)> = if use_cache {
+            Vec.filled<(str, u8, u32)>(128u64, ("", 0u8, 0u32))
+        } else {
+            []
+        }
         let ii: u64 = 0u64
-        while ii < characters.len() {
-            let id: u32 = characters[ii]
+        while ii < input_count {
+            let id: u32 = ctx.input_characters[ii]
             let idx: u64 = id.to_u64()
             let sym: str = ctx.arena[idx].input_symbol.clone()
-            let vis: u32 = pipes_input_visual(mut ctx, id, sym)
+            let pre: bool = ctx.arena[idx].animation.existing_color_handling is ExistingColorHandling.Always
+                && ctx.arena[idx].uses_input_preexisting_colors
+            let flags: u8 = (if ctx.arena[idx].animation.no_color { 1u8 } else { 0u8 })
+                | (if ctx.arena[idx].animation.use_xterm_colors { 2u8 } else { 0u8 })
+            let vis: u32 = 0u32
+            let hit: bool = false
+            if use_cache && !pre {
+                let slot: u64 = pipes_vis_slot(sym)
+                let ce: (str, u8, u32) = vis_cache[slot]
+                if ce.0 == sym && ce.1 == flags {
+                    vis = ce.2
+                    hit = true
+                }
+            }
+            if !hit {
+                vis = pipes_input_visual(mut ctx, id, sym, silver)
+                if use_cache && !pre {
+                    let slot: u64 = pipes_vis_slot(sym)
+                    vis_cache[slot] = (sym.clone(), flags, vis)
+                }
+            }
             ctx.arena[idx].layer = 1i64
             ctx.arena[idx].animation.current_character_visual = vis
             ctx.set_character_visibility(id, true)
@@ -354,9 +420,9 @@ impl Effect for Pipes {
             let row: i64 = rng.randint(1i64, height)
             let column: i64 = rng.randint(1i64, width)
             let idx: u64 = (row - 1i64).to_u64() * width.to_u64() + (column - 1i64).to_u64()
-            if e.cell_ids[idx] != 0xFFFF_FFFFu32 { continue }
+            if e.cell_ids[idx] != PIPES_NO_CELL { continue }
             let dir: i64 = rng.randint(0i64, 3i64)
-            let color_idx: u64 = rng.choice_index(cfg.pipe_colors.len())
+            let color_idx: u64 = rng.choice_index(color_count)
             e.masks[idx] = pipes_bit(dir)
             e.colors[idx] = color_idx.to_u32()
             let _ = Pipes.ensure_cell(mut e, mut ctx, idx, row, column)
@@ -375,12 +441,20 @@ impl Effect for Pipes {
     fn next_frame(mut e: Pipes, mut ctx: EngineCtx) -> Option<str> {
         if e.active_paths == 0u64 { return .None }
         let growth: i64 = e.config.growth_rate
+        let cap: i64 = pipes_joint_cap(e.config.joint_mode)
+        let turn_chance: f64 = e.config.turn_chance
+        let teapot_chance: f64 = e.config.teapot_chance
+        let mixed: bool = e.config.joint_mode is PipesJointMode.Mixed
         let pi: u64 = 0u64
         while pi < e.paths.len() {
-            let steps: i64 = 0i64
-            while steps < growth && e.paths[pi].active {
-                Pipes.step_pipe(mut e, mut ctx, pi)
-                steps += 1i64
+            if e.paths[pi].active {
+                let steps: i64 = 0i64
+                while steps < growth && e.paths[pi].active {
+                    Pipes.step_pipe(
+                        mut e, mut ctx, pi, cap, turn_chance, teapot_chance, mixed,
+                    )
+                    steps += 1i64
+                }
             }
             pi += 1u64
         }

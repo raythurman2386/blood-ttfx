@@ -56,12 +56,15 @@ pub fn find_coords_in_circle(center: Coord, diameter: i64) -> Vec<Coord> {
     if diameter == 0i64 { return coords }
     let h: i64 = center.column
     let k: i64 = center.row
-    let a_squared: f64 = diameter.to_f64().pow(2.0)
-    let b_squared: f64 = (diameter.to_f64() / 2.0).pow(2.0)
+    let dia: f64 = diameter.to_f64()
+    let a_squared: f64 = dia * dia
+    let half: f64 = dia / 2.0
+    let b_squared: f64 = half * half
     let x: i64 = h - diameter
     while x <= h + diameter {
-        let x_component: f64 = (x - h).to_f64().pow(2.0) / a_squared
-        let max_y_offset: i64 = (b_squared * (1.0 - x_component)).pow(0.5).to_i64()
+        let dx: f64 = (x - h).to_f64()
+        let x_component: f64 = (dx * dx) / a_squared
+        let max_y_offset: i64 = (b_squared * (1.0 - x_component)).sqrt().to_i64()
         let y: i64 = k - max_y_offset
         while y <= k + max_y_offset {
             coords.push(Coord.new(x, y))
@@ -224,8 +227,11 @@ pub fn find_normalized_distance_from_center(
     if col < left - x_offset || col > right || row < bottom - y_offset || row > top_adj {
         return .None
     }
-    let max_distance: f64 = (right.to_f64().pow(2.0) + (top_adj * 2i64).to_f64().pow(2.0)).pow(0.5)
-    let distance: f64 = ((col.to_f64() - center_x).pow(2.0)
-        + ((row.to_f64() - center_y) * 2.0).pow(2.0)).pow(0.5)
+    let rf: f64 = right.to_f64()
+    let taf: f64 = (top_adj * 2i64).to_f64()
+    let max_distance: f64 = (rf * rf + taf * taf).sqrt()
+    let dcx: f64 = col.to_f64() - center_x
+    let dr: f64 = (row.to_f64() - center_y) * 2.0
+    let distance: f64 = (dcx * dcx + dr * dr).sqrt()
     return .Some(distance / (max_distance / 2.0))
 }

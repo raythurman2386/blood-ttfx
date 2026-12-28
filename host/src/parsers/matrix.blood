@@ -25,7 +25,7 @@ priv fn matrix_parse_colors(vals: Vec<str>) -> Option<Vec<ttfx.Color>> {
     let out: Vec<ttfx.Color> = []
     let i: u64 = 0u64
     while i < vals.len() {
-        match ttfx.parse_color_arg(vals[i].clone()) {
+        match ttfx.parse_color_arg(vals[i]) {
             .Some(c) => out.push(c),
             .None => return .None,
         }
@@ -39,7 +39,7 @@ priv fn matrix_parse_symbols(vals: Vec<str>) -> Option<Vec<str>> {
     let out: Vec<str> = []
     let i: u64 = 0u64
     while i < vals.len() {
-        match ttfx.parse_symbol(vals[i].clone()) {
+        match ttfx.parse_symbol(vals[i]) {
             .Some(sym) => out.push(sym),
             .None => return .None,
         }
@@ -53,7 +53,7 @@ priv fn matrix_parse_steps(vals: Vec<str>) -> Option<Vec<i64>> {
     let out: Vec<i64> = []
     let i: u64 = 0u64
     while i < vals.len() {
-        match ttfx.parse_positive_int(vals[i].clone()) {
+        match ttfx.parse_positive_int(vals[i]) {
             .Some(v) => out.push(v),
             .None => return .None,
         }
@@ -82,7 +82,7 @@ pub fn parse_matrix_args(args: Vec<str>) -> Option<ttfx.MatrixConfig> {
     let seen_final_gradient_direction: bool = false
     let i: u64 = 0u64
     while i < args.len() {
-        let a: str = args[i].clone()
+        let a: view str = args[i]
         if a == "--highlight-color" {
             if seen_highlight_color { return .None }
             match matrix_need_value(args, i + 1u64) {

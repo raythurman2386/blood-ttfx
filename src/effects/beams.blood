@@ -65,6 +65,7 @@ enum BeamsPhase { Beams, FinalWipe, Complete }
 
 struct BeamsGroup {
     characters: Vec<u32>
+    head: u64
     direction: BeamsDirection
     speed: f64
     next_character_counter: f64
@@ -92,56 +93,6 @@ pub fn Beams.new(config: BeamsConfig) -> Beams {
     }
 }
 
-fn beams_sort_by_coord(mut ids: Vec<u32>, arena: [Char], by_column: bool) {
-    let n: u64 = ids.len()
-    let i: u64 = 1u64
-    while i < n {
-        let current: u32 = ids[i]
-        let coord: Coord = arena[current.to_u64()].input_coord
-        let key: i64 = if by_column { coord.column } else { coord.row }
-        let j: u64 = i
-        while j > 0u64 {
-            let prev: u32 = ids[j - 1u64]
-            let prev_coord: Coord = arena[prev.to_u64()].input_coord
-            let prev_key: i64 = if by_column { prev_coord.column } else { prev_coord.row }
-            if prev_key > key {
-                ids[j] = prev
-                j -= 1u64
-            } else {
-                break
-            }
-        }
-        ids[j] = current
-        i += 1u64
-    }
-}
-
-fn beams_make_group(
-    cfg: BeamsConfig, mut ctx: EngineCtx, mut characters: Vec<u32>, direction: BeamsDirection,
-) -> BeamsGroup {
-    let speed_range: (i64, i64) = match direction {
-        BeamsDirection.Row => cfg.beam_row_speed_range,
-        BeamsDirection.Column => cfg.beam_column_speed_range,
-    }
-    let sorted: Vec<u32> = characters.clone()
-    beams_sort_by_coord(mut sorted, ctx.arena, direction is BeamsDirection.Row)
-    characters = sorted
-    let rng: Rng = ctx.rng
-    let speed_raw: i64 = rng.randint(speed_range.0, speed_range.1)
-    let pick: u64 = rng.choice_index(2u64)
-    ctx.rng = rng
-    let speed: f64 = speed_raw.to_f64() * 0.1
-    if pick == 0u64 {
-        characters.reverse()
-    }
-    BeamsGroup {
-        characters: characters.clone(),
-        direction: direction,
-        speed: speed,
-        next_character_counter: 0.0,
-    }
-}
-
 fn beams_shuffle_groups(mut ctx: EngineCtx, mut groups: Vec<BeamsGroup>) {
     if groups.len() == 0u64 { return }
     let i: u64 = groups.len() - 1u64
@@ -154,28 +105,124 @@ fn beams_shuffle_groups(mut ctx: EngineCtx, mut groups: Vec<BeamsGroup>) {
     }
 }
 
-fn beams_get_next_character(
-    mut ctx: EngineCtx, mut e: Beams, mut group: BeamsGroup,
-) -> Option<u32> {
-    group.next_character_counter -= 1.0
-    let next_character: u32 = group.characters.remove(0u64) ?? 0u32
-    let active_scene: Option<str> = ctx.arena[next_character.to_u64()].animation.active_scene
-    let return_value: Option<u32> = match active_scene {
-        .Some(scene_id) => {
-            ctx.arena[next_character.to_u64()].animation.scene_reset(scene_id)
-            .None
+priv fn beams_activate_slot(mut ctx: EngineCtx, id: u32, slot: u64, scene_id: str) {
+    let idx: u64 = id.to_u64()
+    if slot >= ctx.arena[idx].animation.scenes.len() { return }
+    let visual_opt: Option<u32> = ctx.arena[idx].animation.scenes[slot].activate()
+    match visual_opt {
+        .Some(vis) => {
+            ctx.arena[idx].animation.active_scene = .Some(scene_id.clone())
+            ctx.arena[idx].animation.active_scene_slot = .Some(slot)
+            ctx.arena[idx].animation.active_scene_current_step = 0i64
+            ctx.arena[idx].animation.current_character_visual = vis
+        }
+        .None => {},
+    }
+}
+
+priv fn beams_reset_active_scene(mut ctx: EngineCtx, id: u32) {
+    let idx: u64 = id.to_u64()
+    match ctx.arena[idx].animation.active_scene_slot {
+        .Some(slot) => {
+            if slot < ctx.arena[idx].animation.scenes.len() {
+                ctx.arena[idx].animation.scenes[slot].reset_scene()
+            }
         }
         .None => {
-            ctx.set_character_visibility(next_character, true)
-            .Some(next_character)
+            match ctx.arena[idx].animation.active_scene {
+                .Some(sid) => ctx.arena[idx].animation.scene_reset(sid.clone()),
+                .None => {},
+            }
         }
     }
-    let scene_name: str = match group.direction {
-        BeamsDirection.Row => "beam_row",
-        BeamsDirection.Column => "beam_column",
+}
+
+/// Take the next character from active group `gi` in place. Returns the id
+/// only on first activation (when it had no active scene), mirroring legacy.
+priv fn beams_take_next_character(
+    mut ctx: EngineCtx, mut e: Beams, gi: u64,
+) -> Option<u32> {
+    e.active_groups[gi].next_character_counter -= 1.0;
+    let head: u64 = e.active_groups[gi].head
+    let next_character: u32 = e.active_groups[gi].characters[head]
+    e.active_groups[gi].head = head + 1u64
+    let idx: u64 = next_character.to_u64()
+    let direction: BeamsDirection = e.active_groups[gi].direction
+    let return_value: Option<u32> = if ctx.arena[idx].animation.active_scene is .Some(_) {
+        beams_reset_active_scene(mut ctx, next_character)
+        .None
+    } else {
+        ctx.set_character_visibility(next_character, true)
+        .Some(next_character)
     }
-    EngineCtx.activate_scene<Beams>(mut ctx, mut e, next_character, scene_name)
+    if direction is BeamsDirection.Row {
+        beams_activate_slot(mut ctx, next_character, 0u64, "beam_row")
+    } else {
+        beams_activate_slot(mut ctx, next_character, 1u64, "beam_column")
+    }
     return_value
+}
+
+@derive(std.Eq, std.Hash)
+priv struct BeamsRampKey {
+    symbol: str
+    color: Color
+    kind: u8
+}
+
+priv struct BeamsGradSet {
+    fade: Vec<Color>
+    brighten: Vec<Color>
+}
+
+priv fn beams_ramp_index_for(
+    mut ramp_index: Map<BeamsRampKey, u32>, mut ramps: Vec<Vec<u32>>, mut ctx: EngineCtx,
+    symbol: str, color: Color, kind: u8, colors: [Color], no_color: bool, use_xterm: bool,
+) -> u32 {
+    let key = BeamsRampKey { symbol: symbol.clone(), color: color, kind: kind }
+    match ramp_index.lookup(key.clone()) {
+        .Some(v) => v,
+        .None => {
+            let n: u64 = colors.len()
+            let ids: Vec<u32> = Vec.with_capacity<u32>(n)
+            let i: u64 = 0u64
+            while i < n {
+                let p: VisualParams = params_with_colors(ColorPair.new(.Some(colors[i]), .None))
+                ids.push(ctx.visuals.intern(symbol.clone(), p, no_color, use_xterm))
+                i += 1u64
+            }
+            let idx: u32 = ramps.len().to_u32()
+            ramps.push(ids)
+            ramp_index.insert(key, idx)
+            idx
+        }
+    }
+}
+
+priv struct BeamsCharSceneTpl {
+    row: Scene
+    col: Scene
+    brighten: Scene
+}
+
+priv fn beams_append_ramp_local(mut s: Scene, visual_ids: [u32], duration: i64) {
+    let add_n: u64 = visual_ids.len()
+    s.all_frames.reserve(s.all_frames.len() + add_n)
+    s.frames.reserve(s.frames.len() + add_n)
+    s.frame_index_map.reserve(s.frame_index_map.len() + add_n * duration.to_u64())
+    let i: u64 = 0u64
+    while i < add_n {
+        let frame_index: u64 = s.all_frames.len()
+        s.all_frames.push(Frame { visual: visual_ids[i], duration: duration, ticks_elapsed: 0i64 })
+        s.frames.push(frame_index)
+        let k: i64 = 0i64
+        while k < duration {
+            s.frame_index_map.push(frame_index)
+            k += 1i64
+        }
+        s.easing_total_steps += duration
+        i += 1u64
+    }
 }
 
 impl Effect for Beams {
@@ -241,120 +288,247 @@ impl Effect for Beams {
             .Some(g) => g,
             .None => return error_other("invalid beam gradient"),
         }
-        let groups: Vec<BeamsGroup> = []
+        let no_color_cfg: bool = ctx.config.no_color
+        let use_xterm_cfg: bool = ctx.config.xterm_colors
+        let empty_colors: Vec<Color> = []
+        let base_row: Scene = Scene.new("beam_row", false, .None, .None, no_color_cfg, use_xterm_cfg)
+        let _ = base_row.apply_gradient(
+            mut ctx.visuals, cfg.beam_row_symbols.view_of(), cfg.beam_gradient_frames,
+            beam_gradient.spectrum.view_of(), empty_colors.view_of(),
+        )
+        let base_col: Scene = Scene.new("beam_column", false, .None, .None, no_color_cfg, use_xterm_cfg)
+        let _ = base_col.apply_gradient(
+            mut ctx.visuals, cfg.beam_column_symbols.view_of(), cfg.beam_gradient_frames,
+            beam_gradient.spectrum.view_of(), empty_colors.view_of(),
+        )
+        let groups: Vec<BeamsGroup> = Vec.with_capacity<BeamsGroup>(240u64)
         let rows: Vec<Vec<u32>> = ctx.get_characters_grouped(all_chars_filter, CharacterGroup.RowTopToBottom)
         let ri: u64 = 0u64
         while ri < rows.len() {
             let row_chars: Vec<u32> = rows[ri].clone()
-            let group: BeamsGroup = beams_make_group(
-                cfg.clone(), mut ctx, mut row_chars, BeamsDirection.Row,
-            )
-            groups.push(group)
+            let speed_range: (i64, i64) = cfg.beam_row_speed_range
+            let rng: Rng = ctx.rng
+            let speed_raw: i64 = rng.randint(speed_range.0, speed_range.1)
+            let pick: u64 = rng.choice_index(2u64)
+            ctx.rng = rng
+            if pick == 0u64 { row_chars.reverse() }
+            groups.push(BeamsGroup {
+                characters: row_chars, head: 0u64, direction: BeamsDirection.Row,
+                speed: speed_raw.to_f64() * 0.1, next_character_counter: 0.0,
+            })
             ri += 1u64
         }
         let columns: Vec<Vec<u32>> = ctx.get_characters_grouped(all_chars_filter, CharacterGroup.ColumnLeftToRight)
         let coli: u64 = 0u64
         while coli < columns.len() {
             let col_chars: Vec<u32> = columns[coli].clone()
-            let group: BeamsGroup = beams_make_group(
-                cfg.clone(), mut ctx, mut col_chars, BeamsDirection.Column,
-            )
-            groups.push(group)
+            let speed_range: (i64, i64) = cfg.beam_column_speed_range
+            let rng: Rng = ctx.rng
+            let speed_raw: i64 = rng.randint(speed_range.0, speed_range.1)
+            let pick: u64 = rng.choice_index(2u64)
+            ctx.rng = rng
+            if pick == 0u64 { col_chars.reverse() }
+            groups.push(BeamsGroup {
+                characters: col_chars, head: 0u64, direction: BeamsDirection.Column,
+                speed: speed_raw.to_f64() * 0.1, next_character_counter: 0.0,
+            })
             coli += 1u64
         }
+
+        let grad_index: Map<Color, u64> = Map.new<Color, u64>()
+        let grad_cache: Vec<BeamsGradSet> = []
+        let ramp_index: Map<BeamsRampKey, u32> = Map.new<BeamsRampKey, u32>()
+        let ramps: Vec<Vec<u32>> = []
+        let tpl_index: Map<(str, Color), u64> = Map.new<(str, Color), u64>()
+        let tpls: Vec<BeamsCharSceneTpl> = []
+        let fast_default: bool = !dynamic && !(ctx.config.existing_color_handling is ExistingColorHandling.Always)
 
         // Rows and columns contain the same characters; initialize each character's scenes only once.
         let ginit: u64 = 0u64
         while ginit < groups.len() {
             if groups[ginit].direction is BeamsDirection.Row {
-                let ids: Vec<u32> = groups[ginit].characters.clone()
                 let k: u64 = 0u64
-                while k < ids.len() {
-                    let id: u32 = ids[k]
-                    let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
-                    let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
-                    let _ = ctx.new_scene(id, false, .None, .None, "beam_row", uses_pre)
-                    let _ = ctx.new_scene(id, false, .None, .None, "beam_column", uses_pre)
-                    let _ = ctx.new_scene(id, false, .None, .None, "brighten", uses_pre)
-                    let row_one: Vec<str> = [input_symbol.clone()].to_vec()
-                    if !ctx.apply_gradient(
-                        id, "beam_row", cfg.beam_row_symbols.clone(), cfg.beam_gradient_frames,
-                        beam_gradient.spectrum.clone(), [],
-                    ) {
-                        return error_other("apply_gradient failed")
-                    }
-                    if !ctx.apply_gradient(
-                        id, "beam_column", cfg.beam_column_symbols.clone(), cfg.beam_gradient_frames,
-                        beam_gradient.spectrum.clone(), [],
-                    ) {
-                        return error_other("apply_gradient failed")
-                    }
-                    let char_colors: ColorPair = match e.character_final_color_map[id.to_u64()] {
+                while k < groups[ginit].characters.len() {
+                    let id: u32 = groups[ginit].characters[k]
+                    let idx: u64 = id.to_u64()
+                    let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+                    let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+                    let char_colors: ColorPair = match e.character_final_color_map[idx] {
                         .Some(c) => c,
                         .None => return error_other("missing final color"),
                     }
-                    let fg_fade_colors: Vec<Color> = []
-                    let bg_fade_colors: Vec<Color> = []
-                    let fg_brighten_colors: Vec<Color> = []
-                    let bg_brighten_colors: Vec<Color> = []
-                    match char_colors.fg_color {
-                        .Some(fg) => {
-                            let faded: Color = adjust_color_brightness(fg, 0.3)
-                            match Gradient.with_steps([fg, faded], 10i64, false) {
-                                .Some(g) => { let si: u64 = 0u64; while si < g.spectrum.len() { fg_fade_colors.push(g.spectrum[si]); si += 1u64 } },
-                                .None => return error_other("invalid fg fade gradient"),
+                    let char_no_color: bool = ctx.arena[idx].animation.no_color
+                    let char_use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+                    let fast: bool = fast_default && char_colors.bg_color is .None
+                        && char_no_color == no_color_cfg && char_use_xterm == use_xterm_cfg
+                    if fast {
+                        let final_fg: Color = match char_colors.fg_color {
+                            .Some(c) => c,
+                            .None => return error_other("missing final color"),
+                        };
+                        let tkey = (input_symbol.clone(), final_fg)
+                        let tpl_idx: u64 = match tpl_index.lookup(tkey.clone()) {
+                            .Some(v) => v,
+                            .None => {
+                                let gidx: u64 = match grad_index.lookup(final_fg) {
+                                    .Some(v) => v,
+                                    .None => {
+                                        let faded: Color = adjust_color_brightness(final_fg, 0.3)
+                                        let fade_g: Gradient = match Gradient.with_steps([final_fg, faded], 10i64, false) {
+                                            .Some(g) => g,
+                                            .None => return error_other("invalid fg fade gradient"),
+                                        };
+                                        let brighten_g: Gradient = match Gradient.with_steps([faded, final_fg], 10i64, false) {
+                                            .Some(g) => g,
+                                            .None => return error_other("invalid fg brighten gradient"),
+                                        };
+                                        let new_idx: u64 = grad_cache.len()
+                                        grad_cache.push(BeamsGradSet {
+                                            fade: fade_g.spectrum, brighten: brighten_g.spectrum,
+                                        })
+                                        grad_index.insert(final_fg, new_idx)
+                                        new_idx
+                                    }
+                                };
+                                let fade_idx: u32 = beams_ramp_index_for(
+                                    mut ramp_index, mut ramps, mut ctx, input_symbol.clone(), final_fg,
+                                    0u8, grad_cache[gidx].fade.view_of(), char_no_color, char_use_xterm,
+                                )
+                                let brighten_idx: u32 = beams_ramp_index_for(
+                                    mut ramp_index, mut ramps, mut ctx, input_symbol.clone(), final_fg,
+                                    1u8, grad_cache[gidx].brighten.view_of(), char_no_color, char_use_xterm,
+                                )
+                                let row_scene: Scene = Scene {
+                                    scene_id: "beam_row", is_looping: false, sync: .None, ease: .None,
+                                    no_color: char_no_color, use_xterm_colors: char_use_xterm,
+                                    all_frames: base_row.all_frames.clone(),
+                                    frames: base_row.frames.clone(), frame_head: 0u64, played_frames: [],
+                                    frame_index_map: base_row.frame_index_map.clone(),
+                                    easing_total_steps: base_row.easing_total_steps,
+                                    easing_current_step: 0i64,
+                                    preexisting_colors: .None, preexisting_bold: false,
+                                }
+                                beams_append_ramp_local(
+                                    mut row_scene, ramps[fade_idx.to_u64()].view_of(), 2i64,
+                                )
+                                let col_scene: Scene = Scene {
+                                    scene_id: "beam_column", is_looping: false, sync: .None, ease: .None,
+                                    no_color: char_no_color, use_xterm_colors: char_use_xterm,
+                                    all_frames: base_col.all_frames.clone(),
+                                    frames: base_col.frames.clone(), frame_head: 0u64, played_frames: [],
+                                    frame_index_map: base_col.frame_index_map.clone(),
+                                    easing_total_steps: base_col.easing_total_steps,
+                                    easing_current_step: 0i64,
+                                    preexisting_colors: .None, preexisting_bold: false,
+                                }
+                                beams_append_ramp_local(
+                                    mut col_scene, ramps[fade_idx.to_u64()].view_of(), 2i64,
+                                )
+                                let brighten_scene: Scene = Scene {
+                                    scene_id: "brighten", is_looping: false, sync: .None, ease: .None,
+                                    no_color: char_no_color, use_xterm_colors: char_use_xterm,
+                                    all_frames: [], frames: [], frame_head: 0u64, played_frames: [],
+                                    frame_index_map: [], easing_total_steps: 0i64, easing_current_step: 0i64,
+                                    preexisting_colors: .None, preexisting_bold: false,
+                                }
+                                beams_append_ramp_local(
+                                    mut brighten_scene, ramps[brighten_idx.to_u64()].view_of(),
+                                    cfg.final_gradient_frames,
+                                )
+                                let new_tpl: u64 = tpls.len()
+                                tpls.push(BeamsCharSceneTpl {
+                                    row: row_scene, col: col_scene, brighten: brighten_scene,
+                                })
+                                tpl_index.insert(tkey, new_tpl)
+                                new_tpl
                             }
-                            match Gradient.with_steps([faded, fg], 10i64, false) {
-                                .Some(g) => { let si: u64 = 0u64; while si < g.spectrum.len() { fg_brighten_colors.push(g.spectrum[si]); si += 1u64 } },
-                                .None => return error_other("invalid fg brighten gradient"),
-                            }
-                        }
-                        .None => {},
-                    }
-                    match char_colors.bg_color {
-                        .Some(bg) => {
-                            let faded: Color = adjust_color_brightness(bg, 0.3)
-                            match Gradient.with_steps([bg, faded], 10i64, false) {
-                                .Some(g) => { let si: u64 = 0u64; while si < g.spectrum.len() { bg_fade_colors.push(g.spectrum[si]); si += 1u64 } },
-                                .None => return error_other("invalid bg fade gradient"),
-                            }
-                            match Gradient.with_steps([faded, bg], 10i64, false) {
-                                .Some(g) => { let si: u64 = 0u64; while si < g.spectrum.len() { bg_brighten_colors.push(g.spectrum[si]); si += 1u64 } },
-                                .None => return error_other("invalid bg brighten gradient"),
-                            }
-                        }
-                        .None => {},
-                    }
-                    if fg_fade_colors.len() > 0u64 || bg_fade_colors.len() > 0u64 {
-                        if !ctx.apply_gradient(
-                            id, "beam_row", row_one.clone(), 2i64,
-                            fg_fade_colors.clone(), bg_fade_colors.clone(),
-                        ) {
-                            return error_other("apply_gradient failed")
-                        }
-                        if !ctx.apply_gradient(
-                            id, "beam_column", row_one.clone(), 2i64,
-                            fg_fade_colors.clone(), bg_fade_colors.clone(),
-                        ) {
-                            return error_other("apply_gradient failed")
-                        }
+                        };
+                        let row_s: Scene = tpls[tpl_idx].row.clone()
+                        ctx.arena[idx].animation.scenes.push(row_s)
+                        let col_s: Scene = tpls[tpl_idx].col.clone()
+                        ctx.arena[idx].animation.scenes.push(col_s)
+                        let bright_s: Scene = tpls[tpl_idx].brighten.clone()
+                        ctx.arena[idx].animation.scenes.push(bright_s)
                     } else {
-                        let params: VisualParams = beams_visual_params(ColorPair.default())
-                        let _ = ctx.add_frame(id, "beam_row", input_symbol.clone(), 2i64, params)
-                        let _ = ctx.add_frame(id, "beam_column", input_symbol.clone(), 2i64, params)
-                    }
-                    if fg_brighten_colors.len() > 0u64 || bg_brighten_colors.len() > 0u64 {
+                        let _ = ctx.new_scene(id, false, .None, .None, "beam_row", uses_pre)
+                        let _ = ctx.new_scene(id, false, .None, .None, "beam_column", uses_pre)
+                        let _ = ctx.new_scene(id, false, .None, .None, "brighten", uses_pre)
+                        let row_one: Vec<str> = [input_symbol.clone()].to_vec()
                         if !ctx.apply_gradient(
-                            id, "brighten", row_one.clone(), cfg.final_gradient_frames,
-                            fg_brighten_colors.clone(), bg_brighten_colors.clone(),
+                            id, "beam_row", cfg.beam_row_symbols.clone(), cfg.beam_gradient_frames,
+                            beam_gradient.spectrum.clone(), [],
                         ) {
                             return error_other("apply_gradient failed")
                         }
-                    } else {
-                        let params: VisualParams = beams_visual_params(ColorPair.default())
-                        let _ = ctx.add_frame(
-                            id, "brighten", input_symbol.clone(), cfg.final_gradient_frames, params,
-                        )
+                        if !ctx.apply_gradient(
+                            id, "beam_column", cfg.beam_column_symbols.clone(), cfg.beam_gradient_frames,
+                            beam_gradient.spectrum.clone(), [],
+                        ) {
+                            return error_other("apply_gradient failed")
+                        }
+                        let fg_fade_colors: Vec<Color> = []
+                        let bg_fade_colors: Vec<Color> = []
+                        let fg_brighten_colors: Vec<Color> = []
+                        let bg_brighten_colors: Vec<Color> = []
+                        match char_colors.fg_color {
+                            .Some(fg) => {
+                                let faded: Color = adjust_color_brightness(fg, 0.3)
+                                match Gradient.with_steps([fg, faded], 10i64, false) {
+                                    .Some(g) => { let si: u64 = 0u64; while si < g.spectrum.len() { fg_fade_colors.push(g.spectrum[si]); si += 1u64 } },
+                                    .None => return error_other("invalid fg fade gradient"),
+                                }
+                                match Gradient.with_steps([faded, fg], 10i64, false) {
+                                    .Some(g) => { let si: u64 = 0u64; while si < g.spectrum.len() { fg_brighten_colors.push(g.spectrum[si]); si += 1u64 } },
+                                    .None => return error_other("invalid fg brighten gradient"),
+                                }
+                            }
+                            .None => {},
+                        }
+                        match char_colors.bg_color {
+                            .Some(bg) => {
+                                let faded: Color = adjust_color_brightness(bg, 0.3)
+                                match Gradient.with_steps([bg, faded], 10i64, false) {
+                                    .Some(g) => { let si: u64 = 0u64; while si < g.spectrum.len() { bg_fade_colors.push(g.spectrum[si]); si += 1u64 } },
+                                    .None => return error_other("invalid bg fade gradient"),
+                                }
+                                match Gradient.with_steps([faded, bg], 10i64, false) {
+                                    .Some(g) => { let si: u64 = 0u64; while si < g.spectrum.len() { bg_brighten_colors.push(g.spectrum[si]); si += 1u64 } },
+                                    .None => return error_other("invalid bg brighten gradient"),
+                                }
+                            }
+                            .None => {},
+                        }
+                        if fg_fade_colors.len() > 0u64 || bg_fade_colors.len() > 0u64 {
+                            if !ctx.apply_gradient(
+                                id, "beam_row", row_one.clone(), 2i64,
+                                fg_fade_colors.clone(), bg_fade_colors.clone(),
+                            ) {
+                                return error_other("apply_gradient failed")
+                            }
+                            if !ctx.apply_gradient(
+                                id, "beam_column", row_one.clone(), 2i64,
+                                fg_fade_colors.clone(), bg_fade_colors.clone(),
+                            ) {
+                                return error_other("apply_gradient failed")
+                            }
+                        } else {
+                            let params: VisualParams = beams_visual_params(ColorPair.default())
+                            let _ = ctx.add_frame(id, "beam_row", input_symbol.clone(), 2i64, params)
+                            let _ = ctx.add_frame(id, "beam_column", input_symbol.clone(), 2i64, params)
+                        }
+                        if fg_brighten_colors.len() > 0u64 || bg_brighten_colors.len() > 0u64 {
+                            if !ctx.apply_gradient(
+                                id, "brighten", row_one.clone(), cfg.final_gradient_frames,
+                                fg_brighten_colors.clone(), bg_brighten_colors.clone(),
+                            ) {
+                                return error_other("apply_gradient failed")
+                            }
+                        } else {
+                            let params: VisualParams = beams_visual_params(ColorPair.default())
+                            let _ = ctx.add_frame(
+                                id, "brighten", input_symbol.clone(), cfg.final_gradient_frames, params,
+                            )
+                        }
                     }
                     k += 1u64
                 }
@@ -362,16 +536,14 @@ impl Effect for Beams {
             ginit += 1u64
         }
 
-        let pending: Vec<BeamsGroup> = groups.clone()
-        beams_shuffle_groups(mut ctx, mut pending)
-        e.pending_groups = pending
+        beams_shuffle_groups(mut ctx, mut groups)
+        e.pending_groups = groups
         .None
     }
 
     fn next_frame(mut e: Beams, mut ctx: EngineCtx) -> Option<str> {
         let outer: bool = !(e.phase is BeamsPhase.Complete) || ctx.active_characters.len() > 0u64
         if outer {
-            let cfg: BeamsConfig = e.config.clone()
             match e.phase {
                 BeamsPhase.Beams => {
                     if e.delay == 0i64 {
@@ -383,7 +555,7 @@ impl Effect for Beams {
                             while n < spawn_count {
                                 if e.pending_groups.len() > 0u64 {
                                     let next_group: BeamsGroup = e.pending_groups.remove(0u64) ?? BeamsGroup {
-                                        characters: [], direction: BeamsDirection.Row, speed: 0.0,
+                                        characters: [], head: 0u64, direction: BeamsDirection.Row, speed: 0.0,
                                         next_character_counter: 0.0,
                                     }
                                     e.active_groups.push(next_group)
@@ -391,23 +563,22 @@ impl Effect for Beams {
                                 n += 1i64
                             }
                         }
-                        e.delay = cfg.beam_delay
+                        e.delay = e.config.beam_delay
                     } else {
                         e.delay -= 1i64
                     }
-                    let active_taken: Vec<BeamsGroup> = e.active_groups.clone()
-                    e.active_groups = []
+                    let active_n: u64 = e.active_groups.len()
+                    let write: u64 = 0u64
                     let ai: u64 = 0u64
-                    while ai < active_taken.len() {
-                        let group: BeamsGroup = active_taken[ai].clone()
-                        group.next_character_counter += group.speed
-                        let count: i64 = group.next_character_counter.to_i64()
+                    while ai < active_n {
+                        e.active_groups[ai].next_character_counter += e.active_groups[ai].speed
+                        let count: i64 = e.active_groups[ai].next_character_counter.to_i64()
                         if count > 1i64 {
                             let k: i64 = 0i64
                             while k < count {
-                                if group.characters.len() > 0u64 {
-                                    let next_char: Option<u32> = beams_get_next_character(
-                                        mut ctx, mut e, mut group,
+                                if e.active_groups[ai].characters.len() > e.active_groups[ai].head {
+                                    let next_char: Option<u32> = beams_take_next_character(
+                                        mut ctx, mut e, ai,
                                     )
                                     if next_char is .Some(id) {
                                         ctx.active_insert(id)
@@ -416,10 +587,16 @@ impl Effect for Beams {
                                 k += 1i64
                             }
                         }
-                        if group.characters.len() > 0u64 {
-                            e.active_groups.push(group)
+                        if e.active_groups[ai].characters.len() > e.active_groups[ai].head {
+                            if write != ai {
+                                e.active_groups.swap(write, ai)
+                            }
+                            write += 1u64
                         }
                         ai += 1u64
+                    }
+                    if write < e.active_groups.len() {
+                        e.active_groups.truncate(write)
                     }
                     if e.pending_groups.len() == 0u64
                         && e.active_groups.len() == 0u64
@@ -430,13 +607,13 @@ impl Effect for Beams {
                 BeamsPhase.FinalWipe => {
                     if e.final_wipe_groups.len() > 0u64 {
                         let step: i64 = 0i64
-                        while step < cfg.final_wipe_speed {
+                        while step < e.config.final_wipe_speed {
                             if e.final_wipe_groups.len() == 0u64 { break }
                             let next_group: Vec<u32> = e.final_wipe_groups.remove(0u64) ?? []
                             let k: u64 = 0u64
                             while k < next_group.len() {
                                 let id: u32 = next_group[k]
-                                EngineCtx.activate_scene<Beams>(mut ctx, mut e, id, "brighten")
+                                beams_activate_slot(mut ctx, id, 2u64, "brighten")
                                 ctx.set_character_visibility(id, true)
                                 ctx.active_insert(id)
                                 k += 1u64

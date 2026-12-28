@@ -115,6 +115,7 @@ pub struct VisualKey {
 }
 
 @overflow(wrap)
+@inline
 priv fn mix_hash(h_in: u64, v: u64) -> u64 {
     let h: u64 = h_in ^ v
     (h * 1099511628211u64) ^ (h >> 29u64)
@@ -132,6 +133,7 @@ priv fn color_pack(c: Color) -> u64 {
 }
 
 @overflow(wrap)
+@inline
 priv fn visual_key_hash(symbol: str, p: VisualParams, flags: u8) -> u64 {
     let h: u64 = 14695981039346656037u64 ^ flags.to_u64()
     let slen: u64 = symbol.len()
@@ -171,7 +173,7 @@ priv fn visual_key_hash(symbol: str, p: VisualParams, flags: u8) -> u64 {
 pub fn fg_sgr(c: Color, no_color: bool, use_xterm: bool) -> str {
     if no_color { return "" }
     if use_xterm {
-        let code: u8 = c.xterm_code() ?? hex_to_xterm(c.rgb_hex())
+        let code: u8 = c.xterm_code() ?? rgb_to_xterm(c.red, c.green, c.blue)
         return "\x1b[38;5;${code}m"
     }
     let (r, g, b) = c.rgb_ints()
@@ -182,7 +184,7 @@ pub fn fg_sgr(c: Color, no_color: bool, use_xterm: bool) -> str {
 pub fn bg_sgr(c: Color, no_color: bool, use_xterm: bool) -> str {
     if no_color { return "" }
     if use_xterm {
-        let code: u8 = c.xterm_code() ?? hex_to_xterm(c.rgb_hex())
+        let code: u8 = c.xterm_code() ?? rgb_to_xterm(c.red, c.green, c.blue)
         return "\x1b[48;5;${code}m"
     }
     let (r, g, b) = c.rgb_ints()
@@ -192,17 +194,7 @@ pub fn bg_sgr(c: Color, no_color: bool, use_xterm: bool) -> str {
 /// Build the SGR prefix in upstream's fixed order (`dim` stored but never emitted).
 pub fn format_prefix(p: VisualParams, no_color: bool, use_xterm: bool) -> str {
     let out: str = ""
-    if p.bold { out.push("\x1b[1m") }
-    if p.italic { out.push("\x1b[3m") }
-    if p.underline { out.push("\x1b[4m") }
-    if p.blink { out.push("\x1b[5m") }
-    if p.reverse { out.push("\x1b[7m") }
-    if p.hidden { out.push("\x1b[8m") }
-    if p.strike { out.push("\x1b[9m") }
-    if p.colors is .Some(colors) {
-        if colors.fg_color is .Some(c) { out.push(fg_sgr(c, no_color, use_xterm)) }
-        if colors.bg_color is .Some(c) { out.push(bg_sgr(c, no_color, use_xterm)) }
-    }
+    push_sgr_prefix(mut out, p, no_color, use_xterm)
     out
 }
 
@@ -212,16 +204,34 @@ pub struct Frame {
     pub ticks_elapsed: i64
 }
 
+struct GradientCacheEntry {
+    hash: u64
+    next: u64
+    symbols: Vec<str>
+    fg_colors: Vec<Color>
+    bg_colors: Vec<Color>
+    pre_colors: Option<ColorPair>
+    pre_bold: bool
+    no_color: bool
+    use_xterm: bool
+    visuals: Vec<u32>
+}
+
+priv const GRAD_CACHE_NONE: u64 = 0xFFFF_FFFF_FFFF_FFFFu64
+priv const GRAD_CACHE_MAX: u64 = 4096u64
+
 /// Interned visuals: one formatted ANSI string per distinct (symbol, params, color mode).
 pub struct VisualPool {
     pub visuals: Vec<VisualData>
     table: Vec<(u64, u32)>
+    grad_cache: Vec<GradientCacheEntry>
+    grad_cache_index: Map<u64, u64>
 }
 
 priv const VISUAL_TABLE_EMPTY: u32 = 0xFFFF_FFFFu32
 
 pub fn VisualPool.new() -> VisualPool {
-    VisualPool { visuals: [], table: [] }
+    VisualPool { visuals: [], table: [], grad_cache: [], grad_cache_index: Map.new<u64, u64>() }
 }
 
 @overflow(wrap)
@@ -262,7 +272,12 @@ priv fn VisualPool.table_insert(mut pool: VisualPool, key: u64, id: u32) {
     if cap_old == 0u64 || n * 4u64 >= cap_old * 3u64 {
         let cap: u64 = 64u64
         while cap < n * 2u64 { cap *= 2u64 }
-        let fresh = VisualPool { visuals: [], table: Vec.filled<(u64, u32)>(cap, (0u64, VISUAL_TABLE_EMPTY)) }
+        let fresh = VisualPool {
+            visuals: [],
+            table: Vec.filled<(u64, u32)>(cap, (0u64, VISUAL_TABLE_EMPTY)),
+            grad_cache: [],
+            grad_cache_index: Map.new<u64, u64>(),
+        }
         let i: u64 = 0u64
         while i < cap_old {
             let entry: (u64, u32) = pool.table[i]
@@ -276,16 +291,33 @@ priv fn VisualPool.table_insert(mut pool: VisualPool, key: u64, id: u32) {
     pool.table_put_raw(key, id)
 }
 
+priv fn push_sgr_prefix(mut out: str, p: VisualParams, no_color: bool, use_xterm: bool) {
+    if p.bold { out.push("\x1b[1m") }
+    if p.italic { out.push("\x1b[3m") }
+    if p.underline { out.push("\x1b[4m") }
+    if p.blink { out.push("\x1b[5m") }
+    if p.reverse { out.push("\x1b[7m") }
+    if p.hidden { out.push("\x1b[8m") }
+    if p.strike { out.push("\x1b[9m") }
+    if p.colors is .Some(colors) {
+        if colors.fg_color is .Some(c) { out.push(fg_sgr(c, no_color, use_xterm)) }
+        if colors.bg_color is .Some(c) { out.push(bg_sgr(c, no_color, use_xterm)) }
+    }
+}
+
 priv fn VisualPool.intern_new(
     mut pool: VisualPool, key: u64, symbol: str, p: VisualParams, flags: u8, no_color: bool, use_xterm: bool,
 ) -> u32 {
-    let prefix: str = format_prefix(p, no_color, use_xterm)
-    let plen: u64 = prefix.len()
-    let formatted: str = if plen == 0u64 {
+    let has_sgr_colors: bool = if no_color { false } else if p.colors is .Some(cp) {
+        cp.fg_color is .Some(_) || cp.bg_color is .Some(_)
+    } else { false }
+    let own_prefix: bool = p.bold || p.italic || p.underline || p.blink || p.reverse
+        || p.hidden || p.strike || has_sgr_colors
+    let formatted: str = if !own_prefix {
         symbol.clone()
     } else {
-        let s: str = std.text.with_capacity(plen + symbol.len() + 4u64)
-        s.push(prefix)
+        let s: str = std.text.with_capacity(symbol.len() + 40u64)
+        push_sgr_prefix(mut s, p, no_color, use_xterm)
         s.push(symbol)
         s.push("\x1b[0m")
         s
@@ -314,6 +346,257 @@ pub fn VisualPool.intern(mut pool: VisualPool, symbol: str, p: VisualParams, no_
                 return pool.intern_new(key, symbol, p, flags, no_color, use_xterm)
             }
         }
+    }
+}
+
+@overflow(wrap)
+@inline
+priv fn color_cache_hash(c: Color) -> u64 {
+    let meta: u64 = c.red.to_u64()
+        | (c.green.to_u64() << 8u64)
+        | (c.blue.to_u64() << 16u64)
+        | (c.hex_len.to_u64() << 24u64)
+        | (c.xterm.to_i64().to_u64() << 32u64)
+    mix_hash(c.hex_key, meta)
+}
+
+@overflow(wrap)
+priv fn gradient_cache_hash(
+    symbols: [str], fg_colors: [Color], bg_colors: [Color],
+    pre_colors: Option<ColorPair>, pre_bold: bool, no_color: bool, use_xterm: bool,
+) -> u64 {
+    let h: u64 = 14695981039346656037u64
+    let i: u64 = 0u64
+    while i < symbols.len() {
+        let sym: str = symbols[i]
+        let slen: u64 = sym.len()
+        h = mix_hash(h, slen)
+        let j: u64 = 0u64
+        while j < slen {
+            h = (h ^ sym.byte(j).to_u64()) * 1099511628211u64
+            j += 1u64
+        }
+        i += 1u64
+    }
+    h = mix_hash(h, fg_colors.len())
+    i = 0u64
+    while i < fg_colors.len() {
+        h = mix_hash(h, color_cache_hash(fg_colors[i]))
+        i += 1u64
+    }
+    h = mix_hash(h, bg_colors.len())
+    i = 0u64
+    while i < bg_colors.len() {
+        h = mix_hash(h, color_cache_hash(bg_colors[i]))
+        i += 1u64
+    }
+    match pre_colors {
+        .Some(cp) => {
+            h = mix_hash(h, 0x9E37u64)
+            match cp.fg_color { .Some(c) => { h = mix_hash(h, color_cache_hash(c)) }, .None => { h = mix_hash(h, 1u64) } }
+            match cp.bg_color { .Some(c) => { h = mix_hash(h, color_cache_hash(c)) }, .None => { h = mix_hash(h, 2u64) } }
+        }
+        .None => { h = mix_hash(h, 0x51A7u64) }
+    }
+    let flags: u64 = (if pre_bold { 1u64 } else { 0u64 }) | (if no_color { 2u64 } else { 0u64 })
+        | (if use_xterm { 4u64 } else { 0u64 })
+    mix_hash(h, flags)
+}
+
+priv fn gradient_entry_matches(
+    e: GradientCacheEntry, symbols: [str], fg_colors: [Color], bg_colors: [Color],
+    pre_colors: Option<ColorPair>, pre_bold: bool, no_color: bool, use_xterm: bool,
+) -> bool {
+    if e.pre_bold != pre_bold || e.no_color != no_color || e.use_xterm != use_xterm { return false }
+    if e.pre_colors != pre_colors { return false }
+    if e.symbols.len() != symbols.len() || e.fg_colors.len() != fg_colors.len()
+        || e.bg_colors.len() != bg_colors.len() {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < symbols.len() {
+        if !str_equal_fast(e.symbols[i], symbols[i]) { return false }
+        i += 1u64
+    }
+    i = 0u64
+    while i < fg_colors.len() {
+        if e.fg_colors[i] != fg_colors[i] { return false }
+        i += 1u64
+    }
+    i = 0u64
+    while i < bg_colors.len() {
+        if e.bg_colors[i] != bg_colors[i] { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn VisualPool.gradient_cache_find(
+    pool: VisualPool, hash: u64, symbols: [str], fg_colors: [Color], bg_colors: [Color],
+    pre_colors: Option<ColorPair>, pre_bold: bool, no_color: bool, use_xterm: bool,
+) -> Option<u64> {
+    let head_opt: Option<u64> = pool.grad_cache_index.lookup(hash)
+    match head_opt {
+        .None => .None,
+        .Some(head) => {
+            let cur: u64 = head
+            while cur != GRAD_CACHE_NONE && cur < pool.grad_cache.len() {
+                if gradient_entry_matches(
+                    pool.grad_cache[cur], symbols, fg_colors, bg_colors,
+                    pre_colors, pre_bold, no_color, use_xterm,
+                ) {
+                    return .Some(cur)
+                }
+                cur = pool.grad_cache[cur].next
+            }
+            .None
+        }
+    }
+}
+
+priv fn VisualPool.gradient_cache_add(
+    mut pool: VisualPool, hash: u64, symbols: [str], fg_colors: [Color], bg_colors: [Color],
+    pre_colors: Option<ColorPair>, pre_bold: bool, no_color: bool, use_xterm: bool,
+    move visuals: Vec<u32>,
+) {
+    if pool.grad_cache.len() >= GRAD_CACHE_MAX { return }
+    let idx: u64 = pool.grad_cache.len()
+    let next: u64 = pool.grad_cache_index.lookup(hash) ?? GRAD_CACHE_NONE
+    let symbols_copy: Vec<str> = Vec.with_capacity<str>(symbols.len())
+    let si: u64 = 0u64
+    while si < symbols.len() {
+        symbols_copy.push(symbols[si].clone())
+        si += 1u64
+    }
+    let fg_copy: Vec<Color> = fg_colors.to_vec()
+    let bg_copy: Vec<Color> = bg_colors.to_vec()
+    pool.grad_cache.push(GradientCacheEntry {
+        hash, next, symbols: symbols_copy, fg_colors: fg_copy, bg_colors: bg_copy,
+        pre_colors, pre_bold, no_color, use_xterm, visuals,
+    })
+    pool.grad_cache_index.insert(hash, idx)
+}
+
+priv fn gradient_build_visuals(
+    mut pool: VisualPool, symbols: [str], fg_colors: [Color], bg_colors: [Color],
+    pre_colors: Option<ColorPair>, pre_bold: bool, no_color: bool, use_xterm: bool,
+) -> Vec<u32> {
+    let fg_has: bool = fg_colors.len() > 0u64
+    let bg_has: bool = bg_colors.len() > 0u64
+    let sym_len: u64 = symbols.len()
+    if fg_has && !bg_has {
+        let count: u64 = fg_colors.len()
+        let frames_n: u64 = if sym_len >= count { sym_len } else { count }
+        let visuals: Vec<u32> = Vec.with_capacity<u32>(frames_n)
+        if sym_len >= count {
+            let st = CyclicState { overflow_count: sym_len % count, overflow_used: false, smaller_index: 0u64, current_repeat_factor: 0u64 }
+            let i: u64 = 0u64
+            while i < sym_len {
+                let pidx: u64 = st.next_pair(sym_len, count)
+                let params: VisualParams = params_with_colors(ColorPair.new(.Some(fg_colors[pidx]), .None))
+                if pre_colors is .Some(pre) { params.colors = .Some(pre) }
+                if pre_bold { params.bold = true }
+                visuals.push(pool.intern(symbols[i], params, no_color, use_xterm))
+                i += 1u64
+            }
+        } else {
+            let st = CyclicState { overflow_count: count % sym_len, overflow_used: false, smaller_index: 0u64, current_repeat_factor: 0u64 }
+            let i: u64 = 0u64
+            while i < count {
+                let sidx: u64 = st.next_pair(count, sym_len)
+                let params: VisualParams = params_with_colors(ColorPair.new(.Some(fg_colors[i]), .None))
+                if pre_colors is .Some(pre) { params.colors = .Some(pre) }
+                if pre_bold { params.bold = true }
+                visuals.push(pool.intern(symbols[sidx], params, no_color, use_xterm))
+                i += 1u64
+            }
+        }
+        return visuals
+    }
+    if bg_has && !fg_has {
+        let count: u64 = bg_colors.len()
+        let frames_n: u64 = if sym_len >= count { sym_len } else { count }
+        let visuals: Vec<u32> = Vec.with_capacity<u32>(frames_n)
+        if sym_len >= count {
+            let st = CyclicState { overflow_count: sym_len % count, overflow_used: false, smaller_index: 0u64, current_repeat_factor: 0u64 }
+            let i: u64 = 0u64
+            while i < sym_len {
+                let pidx: u64 = st.next_pair(sym_len, count)
+                let params: VisualParams = params_with_colors(ColorPair.new(.None, .Some(bg_colors[pidx])))
+                if pre_colors is .Some(pre) { params.colors = .Some(pre) }
+                if pre_bold { params.bold = true }
+                visuals.push(pool.intern(symbols[i], params, no_color, use_xterm))
+                i += 1u64
+            }
+        } else {
+            let st = CyclicState { overflow_count: count % sym_len, overflow_used: false, smaller_index: 0u64, current_repeat_factor: 0u64 }
+            let i: u64 = 0u64
+            while i < count {
+                let sidx: u64 = st.next_pair(count, sym_len)
+                let params: VisualParams = params_with_colors(ColorPair.new(.None, .Some(bg_colors[i])))
+                if pre_colors is .Some(pre) { params.colors = .Some(pre) }
+                if pre_bold { params.bold = true }
+                visuals.push(pool.intern(symbols[sidx], params, no_color, use_xterm))
+                i += 1u64
+            }
+        }
+        return visuals
+    }
+    let fg_larger: bool = fg_colors.len() >= bg_colors.len()
+    let larger_len: u64 = if fg_larger { fg_colors.len() } else { bg_colors.len() }
+    let smaller_len: u64 = if fg_larger { bg_colors.len() } else { fg_colors.len() }
+    let pairs: Vec<ColorPair> = Vec.with_capacity<ColorPair>(larger_len)
+    let st0 = CyclicState { overflow_count: larger_len % smaller_len, overflow_used: false, smaller_index: 0u64, current_repeat_factor: 0u64 }
+    let i: u64 = 0u64
+    while i < larger_len {
+        let sidx: u64 = st0.next_pair(larger_len, smaller_len)
+        if fg_larger {
+            pairs.push(ColorPair.new(.Some(fg_colors[i]), .Some(bg_colors[sidx])))
+        } else {
+            pairs.push(ColorPair.new(.Some(fg_colors[sidx]), .Some(bg_colors[i])))
+        }
+        i += 1u64
+    }
+    let pair_len: u64 = pairs.len()
+    let frames_n: u64 = if sym_len >= pair_len { sym_len } else { pair_len }
+    let visuals: Vec<u32> = Vec.with_capacity<u32>(frames_n)
+    if sym_len >= pair_len {
+        let st = CyclicState { overflow_count: sym_len % pair_len, overflow_used: false, smaller_index: 0u64, current_repeat_factor: 0u64 }
+        let i2: u64 = 0u64
+        while i2 < sym_len {
+            let pidx: u64 = st.next_pair(sym_len, pair_len)
+            let params: VisualParams = params_with_colors(pairs[pidx])
+            if pre_colors is .Some(pre) { params.colors = .Some(pre) }
+            if pre_bold { params.bold = true }
+            visuals.push(pool.intern(symbols[i2], params, no_color, use_xterm))
+            i2 += 1u64
+        }
+    } else {
+        let st = CyclicState { overflow_count: pair_len % sym_len, overflow_used: false, smaller_index: 0u64, current_repeat_factor: 0u64 }
+        let i2: u64 = 0u64
+        while i2 < pair_len {
+            let sidx: u64 = st.next_pair(pair_len, sym_len)
+            let params: VisualParams = params_with_colors(pairs[i2])
+            if pre_colors is .Some(pre) { params.colors = .Some(pre) }
+            if pre_bold { params.bold = true }
+            visuals.push(pool.intern(symbols[sidx], params, no_color, use_xterm))
+            i2 += 1u64
+        }
+    }
+    visuals
+}
+
+priv fn scene_push_visuals(mut s: Scene, visuals: [u32], duration: i64) {
+    let n: u64 = visuals.len()
+    s.all_frames.reserve(n)
+    s.frames.reserve(n)
+    let i: u64 = 0u64
+    while i < n {
+        let frame_index: u64 = s.all_frames.len()
+        s.all_frames.push(Frame { visual: visuals[i], duration, ticks_elapsed: 0i64 })
+        s.frames.push(frame_index)
+        s.easing_total_steps += duration
+        i += 1u64
     }
 }
 
@@ -358,11 +641,6 @@ pub fn Scene.add_frame(mut s: Scene, mut pool: VisualPool, symbol: str, duration
     let frame_index: u64 = s.all_frames.len()
     s.all_frames.push(Frame { visual, duration, ticks_elapsed: 0i64 })
     s.frames.push(frame_index)
-    let k: i64 = 0i64
-    while k < duration {
-        s.frame_index_map.push(frame_index)
-        k += 1i64
-    }
     s.easing_total_steps += duration
     true
 }
@@ -397,12 +675,7 @@ pub fn Scene.get_next_visual(mut s: Scene) -> Option<u32> {
             s.frames.clear()
             s.frame_head = 0u64
             if s.is_looping {
-                let i: u64 = 0u64
-                while i < s.played_frames.len() {
-                    let f: u64 = s.played_frames[i]
-                    s.frames.push(f)
-                    i += 1u64
-                }
+                std.mem.swap(mut s.frames, mut s.played_frames)
                 s.played_frames.clear()
             }
         }
@@ -415,6 +688,16 @@ pub fn Scene.get_next_visual(mut s: Scene) -> Option<u32> {
 /// Scene.reset_scene.
 pub fn Scene.reset_scene(mut s: Scene) {
     let i: u64 = s.frame_head
+    if i == 0u64 && s.played_frames.len() == 0u64 {
+        let j: u64 = 0u64
+        while j < s.frames.len() {
+            let idx: u64 = s.frames[j]
+            s.all_frames[idx].ticks_elapsed = 0i64
+            j += 1u64
+        }
+        s.easing_current_step = 0i64
+        return
+    }
     while i < s.frames.len() {
         let idx: u64 = s.frames[i]
         s.all_frames[idx].ticks_elapsed = 0i64
@@ -423,11 +706,7 @@ pub fn Scene.reset_scene(mut s: Scene) {
     }
     s.frames.clear()
     s.frame_head = 0u64
-    let j: u64 = 0u64
-    while j < s.played_frames.len() {
-        s.frames.push(s.played_frames[j])
-        j += 1u64
-    }
+    std.mem.swap(mut s.frames, mut s.played_frames)
     s.played_frames.clear()
     s.easing_current_step = 0i64
 }
@@ -475,148 +754,44 @@ pub fn Scene.apply_gradient(
     let pre_bold: bool = s.preexisting_bold
     let no_color: bool = s.no_color
     let use_xterm: bool = s.use_xterm_colors
-    if fg_has && !bg_has {
-        let count: u64 = fg_colors.len()
-        let frames_n: u64 = if sym_len >= count { sym_len } else { count }
-        s.all_frames.reserve(frames_n)
-        s.frames.reserve(frames_n)
-        s.frame_index_map.reserve(frames_n * duration.to_u64())
-        if sym_len >= count {
-            let st = CyclicState { overflow_count: sym_len % count, overflow_used: false, smaller_index: 0u64, current_repeat_factor: 0u64 }
-            let i: u64 = 0u64
-            while i < sym_len {
-                let pidx: u64 = st.next_pair(sym_len, count)
-                let params: VisualParams = params_with_colors(ColorPair.new(.Some(fg_colors[pidx]), .None))
-                if pre_colors is .Some(pre) { params.colors = .Some(pre) }
-                if pre_bold { params.bold = true }
-                let visual: u32 = pool.intern(symbols[i], params, no_color, use_xterm)
-                let frame_index: u64 = s.all_frames.len()
-                s.all_frames.push(Frame { visual, duration, ticks_elapsed: 0i64 })
-                s.frames.push(frame_index)
-                let k: i64 = 0i64
-                while k < duration { s.frame_index_map.push(frame_index); k += 1i64 }
-                s.easing_total_steps += duration
-                i += 1u64
-            }
-        } else {
-            let st = CyclicState { overflow_count: count % sym_len, overflow_used: false, smaller_index: 0u64, current_repeat_factor: 0u64 }
-            let i: u64 = 0u64
-            while i < count {
-                let sidx: u64 = st.next_pair(count, sym_len)
-                let params: VisualParams = params_with_colors(ColorPair.new(.Some(fg_colors[i]), .None))
-                if pre_colors is .Some(pre) { params.colors = .Some(pre) }
-                if pre_bold { params.bold = true }
-                let visual: u32 = pool.intern(symbols[sidx], params, no_color, use_xterm)
-                let frame_index: u64 = s.all_frames.len()
-                s.all_frames.push(Frame { visual, duration, ticks_elapsed: 0i64 })
-                s.frames.push(frame_index)
-                let k: i64 = 0i64
-                while k < duration { s.frame_index_map.push(frame_index); k += 1i64 }
-                s.easing_total_steps += duration
-                i += 1u64
-            }
-        }
-        return true
-    }
-    if bg_has && !fg_has {
-        let count: u64 = bg_colors.len()
-        let frames_n: u64 = if sym_len >= count { sym_len } else { count }
-        s.all_frames.reserve(frames_n)
-        s.frames.reserve(frames_n)
-        s.frame_index_map.reserve(frames_n * duration.to_u64())
-        if sym_len >= count {
-            let st = CyclicState { overflow_count: sym_len % count, overflow_used: false, smaller_index: 0u64, current_repeat_factor: 0u64 }
-            let i: u64 = 0u64
-            while i < sym_len {
-                let pidx: u64 = st.next_pair(sym_len, count)
-                let params: VisualParams = params_with_colors(ColorPair.new(.None, .Some(bg_colors[pidx])))
-                if pre_colors is .Some(pre) { params.colors = .Some(pre) }
-                if pre_bold { params.bold = true }
-                let visual: u32 = pool.intern(symbols[i], params, no_color, use_xterm)
-                let frame_index: u64 = s.all_frames.len()
-                s.all_frames.push(Frame { visual, duration, ticks_elapsed: 0i64 })
-                s.frames.push(frame_index)
-                let k: i64 = 0i64
-                while k < duration { s.frame_index_map.push(frame_index); k += 1i64 }
-                s.easing_total_steps += duration
-                i += 1u64
-            }
-        } else {
-            let st = CyclicState { overflow_count: count % sym_len, overflow_used: false, smaller_index: 0u64, current_repeat_factor: 0u64 }
-            let i: u64 = 0u64
-            while i < count {
-                let sidx: u64 = st.next_pair(count, sym_len)
-                let params: VisualParams = params_with_colors(ColorPair.new(.None, .Some(bg_colors[i])))
-                if pre_colors is .Some(pre) { params.colors = .Some(pre) }
-                if pre_bold { params.bold = true }
-                let visual: u32 = pool.intern(symbols[sidx], params, no_color, use_xterm)
-                let frame_index: u64 = s.all_frames.len()
-                s.all_frames.push(Frame { visual, duration, ticks_elapsed: 0i64 })
-                s.frames.push(frame_index)
-                let k: i64 = 0i64
-                while k < duration { s.frame_index_map.push(frame_index); k += 1i64 }
-                s.easing_total_steps += duration
-                i += 1u64
-            }
-        }
-        return true
-    }
-    // Both foreground and background gradients.
-    let fg_larger: bool = fg_colors.len() >= bg_colors.len()
-    let larger_len: u64 = if fg_larger { fg_colors.len() } else { bg_colors.len() }
-    let smaller_len: u64 = if fg_larger { bg_colors.len() } else { fg_colors.len() }
-    let pairs: Vec<ColorPair> = Vec.with_capacity<ColorPair>(larger_len)
-    let st0 = CyclicState { overflow_count: larger_len % smaller_len, overflow_used: false, smaller_index: 0u64, current_repeat_factor: 0u64 }
-    let i: u64 = 0u64
-    while i < larger_len {
-        let sidx: u64 = st0.next_pair(larger_len, smaller_len)
-        if fg_larger {
-            pairs.push(ColorPair.new(.Some(fg_colors[i]), .Some(bg_colors[sidx])))
-        } else {
-            pairs.push(ColorPair.new(.Some(fg_colors[sidx]), .Some(bg_colors[i])))
-        }
-        i += 1u64
-    }
-    let pair_len: u64 = pairs.len()
-    let frames_n: u64 = if sym_len >= pair_len { sym_len } else { pair_len }
-    s.all_frames.reserve(frames_n)
-    s.frames.reserve(frames_n)
-    s.frame_index_map.reserve(frames_n * duration.to_u64())
-    if sym_len >= pair_len {
-        let st = CyclicState { overflow_count: sym_len % pair_len, overflow_used: false, smaller_index: 0u64, current_repeat_factor: 0u64 }
-        let i2: u64 = 0u64
-        while i2 < sym_len {
-            let pidx: u64 = st.next_pair(sym_len, pair_len)
-            let params: VisualParams = params_with_colors(pairs[pidx])
-            if pre_colors is .Some(pre) { params.colors = .Some(pre) }
-            if pre_bold { params.bold = true }
-            let visual: u32 = pool.intern(symbols[i2], params, no_color, use_xterm)
-            let frame_index: u64 = s.all_frames.len()
-            s.all_frames.push(Frame { visual, duration, ticks_elapsed: 0i64 })
-            s.frames.push(frame_index)
-            let k: i64 = 0i64
-            while k < duration { s.frame_index_map.push(frame_index); k += 1i64 }
-            s.easing_total_steps += duration
-            i2 += 1u64
-        }
+    let hint_n: u64 = if fg_has && bg_has {
+        let fl: u64 = fg_colors.len()
+        let bl: u64 = bg_colors.len()
+        let pair_len: u64 = if fl >= bl { fl } else { bl }
+        if sym_len >= pair_len { sym_len } else { pair_len }
+    } else if fg_has {
+        if sym_len >= fg_colors.len() { sym_len } else { fg_colors.len() }
     } else {
-        let st = CyclicState { overflow_count: pair_len % sym_len, overflow_used: false, smaller_index: 0u64, current_repeat_factor: 0u64 }
-        let i2: u64 = 0u64
-        while i2 < pair_len {
-            let sidx: u64 = st.next_pair(pair_len, sym_len)
-            let params: VisualParams = params_with_colors(pairs[i2])
-            if pre_colors is .Some(pre) { params.colors = .Some(pre) }
-            if pre_bold { params.bold = true }
-            let visual: u32 = pool.intern(symbols[sidx], params, no_color, use_xterm)
-            let frame_index: u64 = s.all_frames.len()
-            s.all_frames.push(Frame { visual, duration, ticks_elapsed: 0i64 })
-            s.frames.push(frame_index)
-            let k: i64 = 0i64
-            while k < duration { s.frame_index_map.push(frame_index); k += 1i64 }
-            s.easing_total_steps += duration
-            i2 += 1u64
+        if sym_len >= bg_colors.len() { sym_len } else { bg_colors.len() }
+    }
+    if hint_n >= 4u64 && pool.grad_cache.len() < GRAD_CACHE_MAX + 64u64 {
+        let hash: u64 = gradient_cache_hash(
+            symbols, fg_colors, bg_colors, pre_colors, pre_bold, no_color, use_xterm,
+        )
+        match pool.gradient_cache_find(
+            hash, symbols, fg_colors, bg_colors, pre_colors, pre_bold, no_color, use_xterm,
+        ) {
+            .Some(idx) => {
+                scene_push_visuals(mut s, pool.grad_cache[idx].visuals.view_of(), duration)
+                return true
+            }
+            .None => {
+                let visuals: Vec<u32> = gradient_build_visuals(
+                    mut pool, symbols, fg_colors, bg_colors, pre_colors, pre_bold, no_color, use_xterm,
+                )
+                scene_push_visuals(mut s, visuals.view_of(), duration)
+                pool.gradient_cache_add(
+                    hash, symbols, fg_colors, bg_colors, pre_colors, pre_bold, no_color, use_xterm,
+                    move visuals,
+                )
+                return true
+            }
         }
     }
+    let visuals: Vec<u32> = gradient_build_visuals(
+        mut pool, symbols, fg_colors, bg_colors, pre_colors, pre_bold, no_color, use_xterm,
+    )
+    scene_push_visuals(mut s, visuals.view_of(), duration)
     true
 }
 

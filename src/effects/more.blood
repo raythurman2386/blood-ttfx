@@ -30,6 +30,13 @@ pub fn SweepConfig.default() -> SweepConfig {
     }
 }
 
+struct SweepActive {
+    id: u32
+    phase: u8
+    head: u64
+    elapsed: i64
+}
+
 pub struct Sweep {
     pub config: SweepConfig
     dynamic_second_sweep_palette: Vec<Color>
@@ -37,6 +44,9 @@ pub struct Sweep {
     first_phase: bool
     easer: SequenceEaser<Vec<u32>>
     groups_second_sweep: Vec<Vec<u32>>
+    frame_a: Vec<u32>
+    frame_b: Vec<u32>
+    active_anims: Vec<SweepActive>
 }
 
 pub fn Sweep.new(config: SweepConfig) -> Sweep {
@@ -48,6 +58,24 @@ pub fn Sweep.new(config: SweepConfig) -> Sweep {
         first_phase: true,
         easer: SequenceEaser.new<Vec<u32>>(empty_seq, Easing.Linear, 100i64),
         groups_second_sweep: [],
+        frame_a: [],
+        frame_b: [],
+        active_anims: [],
+    }
+}
+
+priv fn sweep_activate_slot(mut ctx: EngineCtx, id: u32, slot: u64, scene_id: str) {
+    let idx: u64 = id.to_u64()
+    if slot >= ctx.arena[idx].animation.scenes.len() { return }
+    let visual_opt: Option<u32> = ctx.arena[idx].animation.scenes[slot].activate()
+    match visual_opt {
+        .Some(vis) => {
+            ctx.arena[idx].animation.active_scene = .Some(scene_id.clone())
+            ctx.arena[idx].animation.active_scene_slot = .Some(slot)
+            ctx.arena[idx].animation.active_scene_current_step = 0i64
+            ctx.arena[idx].animation.current_character_visual = vis
+        }
+        .None => {},
     }
 }
 
@@ -90,41 +118,67 @@ impl Effect for Sweep {
         let characters: Vec<u32> = ctx.get_characters(fills_filter, CharacterSort.TopToBottomLeftToRight)
         let gray_mid: Color = hex_or("808080")
         let black: Color = hex_or("000000")
+        let stride: u64 = cfg.sweep_symbols.len() + 1u64
+        let total_slots: u64 = ctx.arena.len() * stride
+        e.frame_a = Vec.filled<u32>(total_slots, 0u32)
+        e.frame_b = Vec.filled<u32>(total_slots, 0u32)
         let ci: u64 = 0u64
         while ci < characters.len() {
             let id: u32 = characters[ci]
-            let is_fill: bool = ctx.arena[id.to_u64()].is_fill_character
-            let input_fg: Option<Color> = ctx.arena[id.to_u64()].animation.input_fg_color
-            let input_bg: Option<Color> = ctx.arena[id.to_u64()].animation.input_bg_color
-            let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
-            let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
-            let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+            let idx: u64 = id.to_u64()
+            let is_fill: bool = ctx.arena[idx].is_fill_character
+            let input_fg: Option<Color> = ctx.arena[idx].animation.input_fg_color
+            let input_bg: Option<Color> = ctx.arena[idx].animation.input_bg_color
+            let input_coord: Coord = ctx.arena[idx].input_coord
+            let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+            let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+            let no_color: bool = ctx.arena[idx].animation.no_color
+            let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+            let has_pre_override: bool =
+                ctx.arena[idx].animation.existing_color_handling is ExistingColorHandling.Always
+                && uses_pre
+            let pre_colors: Option<ColorPair> = if has_pre_override {
+                .Some(ColorPair.new(
+                    ctx.arena[idx].animation.input_fg_color,
+                    ctx.arena[idx].animation.input_bg_color,
+                ))
+            } else {
+                .None
+            }
+            let pre_bold: bool = has_pre_override && ctx.arena[idx].animation.input_bold
             let stored_final: ColorPair = ColorPair.default()
             if !is_fill {
                 let final_colors: ColorPair = if dynamic {
                     ColorPair.new(input_fg, input_bg)
                 } else {
-                    match mapping.get(input_coord) { .Some(c) => ColorPair.new(.Some(c), .None), .None => return error_other("missing gradient coordinate") }
+                    match mapping.get(input_coord) {
+                        .Some(c) => ColorPair.new(.Some(c), .None),
+                        .None => return error_other("missing gradient coordinate"),
+                    }
                 }
                 stored_final = final_colors
             }
-            let _ = ctx.new_scene(id, false, .None, .None, "initial_sweep", uses_pre)
-            let symbols: Vec<str> = cfg.sweep_symbols.clone()
+            let symbols_len: u64 = cfg.sweep_symbols.len()
+            let base: u64 = idx * stride
             let si: u64 = 0u64
-            while si < symbols.len() {
+            while si < symbols_len {
                 let rng: Rng = ctx.rng
                 let pick: u64 = rng.choice_index(shades_of_gray.len())
                 ctx.rng = rng
                 let color: Color = shades_of_gray[pick]
-                let params: VisualParams = color_pair_params(ColorPair.new(.Some(color), .None))
-                let _ = ctx.add_frame(id, "initial_sweep", symbols[si].clone(), 5i64, params)
+                let p: VisualParams = color_pair_params(ColorPair.new(.Some(color), .None))
+                if pre_colors is .Some(pre) { p.colors = .Some(pre) }
+                if pre_bold { p.bold = true }
+                let vis: u32 = ctx.visuals.intern(cfg.sweep_symbols[si].clone(), p, no_color, use_xterm)
+                e.frame_a[base + si] = vis
                 si += 1u64
             }
-            let params_mid: VisualParams = color_pair_params(ColorPair.new(.Some(gray_mid), .None))
-            let _ = ctx.add_frame(id, "initial_sweep", input_symbol.clone(), 1i64, params_mid)
-            let _ = ctx.new_scene(id, false, .None, .None, "second_sweep", uses_pre)
+            let pm: VisualParams = color_pair_params(ColorPair.new(.Some(gray_mid), .None))
+            if pre_colors is .Some(pre) { pm.colors = .Some(pre) }
+            if pre_bold { pm.bold = true }
+            e.frame_a[base + symbols_len] = ctx.visuals.intern(input_symbol.clone(), pm, no_color, use_xterm)
             si = 0u64
-            while si < symbols.len() {
+            while si < symbols_len {
                 let rng: Rng = ctx.rng
                 let color: Color = if dynamic {
                     let pick: u64 = rng.choice_index(e.dynamic_second_sweep_palette.len())
@@ -134,8 +188,11 @@ impl Effect for Sweep {
                     final_fg_gradient.spectrum[pick]
                 }
                 ctx.rng = rng
-                let params: VisualParams = color_pair_params(ColorPair.new(.Some(color), .None))
-                let _ = ctx.add_frame(id, "second_sweep", symbols[si].clone(), 5i64, params)
+                let p: VisualParams = color_pair_params(ColorPair.new(.Some(color), .None))
+                if pre_colors is .Some(pre) { p.colors = .Some(pre) }
+                if pre_bold { p.bold = true }
+                let vis: u32 = ctx.visuals.intern(cfg.sweep_symbols[si].clone(), p, no_color, use_xterm)
+                e.frame_b[base + si] = vis
                 si += 1u64
             }
             let final_colors: ColorPair = if !is_fill {
@@ -145,8 +202,10 @@ impl Effect for Sweep {
             } else {
                 ColorPair.new(.Some(black), .None)
             }
-            let params_final: VisualParams = color_pair_params(final_colors)
-            let _ = ctx.add_frame(id, "second_sweep", input_symbol.clone(), 1i64, params_final)
+            let pf: VisualParams = color_pair_params(final_colors)
+            if pre_colors is .Some(pre) { pf.colors = .Some(pre) }
+            if pre_bold { pf.bold = true }
+            e.frame_b[base + symbols_len] = ctx.visuals.intern(input_symbol.clone(), pf, no_color, use_xterm)
             ci += 1u64
         }
         let groups_first: Vec<Vec<u32>> = ctx.get_characters_grouped(fills_filter, cfg.first_sweep_direction)
@@ -156,9 +215,12 @@ impl Effect for Sweep {
     }
 
     fn next_frame(mut e: Sweep, mut ctx: EngineCtx) -> Option<str> {
-        if ctx.active_characters.len() > 0u64 || !e.complete {
+        if e.active_anims.len() > 0u64 || !e.complete {
+            let stride: u64 = e.config.sweep_symbols.len() + 1u64
+            let last_head: u64 = stride - 1u64
             let step: SequenceStep = e.easer.step()
             let gi: u64 = step.added_from
+            let phase_bit: u8 = if e.first_phase { 0u8 } else { 1u8 }
             while gi < step.added_to {
                 let group_len: u64 = e.easer.sequence[gi].len()
                 if e.first_phase {
@@ -168,17 +230,17 @@ impl Effect for Sweep {
                         k += 1u64
                     }
                 }
-                let scene_id: str = if e.first_phase { "initial_sweep" } else { "second_sweep" }
                 let k: u64 = 0u64
                 while k < group_len {
                     let id: u32 = e.easer.sequence[gi][k]
-                    EngineCtx.activate_scene<Sweep>(mut ctx, mut e, id, scene_id)
-                    k += 1u64
-                }
-                k = 0u64
-                while k < group_len {
-                    let id: u32 = e.easer.sequence[gi][k]
-                    ctx.active_insert(id)
+                    let idx: u64 = id.to_u64()
+                    ctx.arena[idx].animation.active_scene =
+                        .Some(if e.first_phase { "initial_sweep" } else { "second_sweep" })
+                    ctx.arena[idx].animation.active_scene_slot = .Some(phase_bit.to_u64())
+                    ctx.arena[idx].animation.active_scene_current_step = 0i64
+                    ctx.arena[idx].animation.current_character_visual =
+                        if e.first_phase { e.frame_a[idx * stride] } else { e.frame_b[idx * stride] }
+                    e.active_anims.push(SweepActive { id: id, phase: phase_bit, head: 0u64, elapsed: 0i64 })
                     k += 1u64
                 }
                 gi += 1u64
@@ -191,7 +253,40 @@ impl Effect for Sweep {
             } else if easer_complete && !e.first_phase {
                 e.complete = true
             }
-            EngineCtx.update<Sweep>(mut ctx, mut e)
+            // Step animations in place (sync=None, ease=None scenes with fixed
+            // five-frame durations [5,5,5,5,1]); avoids engine active-set churn.
+            let write: u64 = 0u64
+            let ai: u64 = 0u64
+            while ai < e.active_anims.len() {
+                let a: SweepActive = e.active_anims[ai]
+                let idx: u64 = a.id.to_u64()
+                let base: u64 = idx * stride
+                let vis: u32 = if a.phase == 0u8 {
+                    e.frame_a[base + a.head]
+                } else {
+                    e.frame_b[base + a.head]
+                }
+                ctx.arena[idx].animation.current_character_visual = vis
+                let mut_a_head: u64 = a.head
+                let mut_a_elapsed: i64 = a.elapsed + 1i64
+                let dur: i64 = if mut_a_head == last_head { 1i64 } else { 5i64 }
+                if mut_a_elapsed == dur {
+                    mut_a_elapsed = 0i64
+                    mut_a_head += 1u64
+                }
+                if mut_a_head >= stride {
+                    ctx.arena[idx].animation.active_scene = .None
+                    ctx.arena[idx].animation.active_scene_slot = .None
+                } else {
+                    let mut_entry = SweepActive {
+                        id: a.id, phase: a.phase, head: mut_a_head, elapsed: mut_a_elapsed,
+                    }
+                    e.active_anims[write] = mut_entry
+                    write += 1u64
+                }
+                ai += 1u64
+            }
+            e.active_anims.truncate(write)
             return .Some(ctx.frame())
         }
         .None

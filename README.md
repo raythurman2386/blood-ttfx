@@ -127,19 +127,20 @@ More posters, the film source link and the full QA record are in
 binary (default fx engine and `TTFX_FX=0` legacy engine) on small, paragraph and large
 (46×190 cells) inputs. Full numbers are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
-The latest rerun covers **all 37 effects** after the broad effect-local and shared-engine
-optimization pass (byte-exact parity preserved; this is a personal benchmark-curiosity
-project, not a production performance claim):
+The latest rerun covers **all 37 effects** after the second effect-local, shared-engine and
+host-output optimization pass (byte-exact parity preserved; this is a personal
+benchmark-curiosity project, not a production performance claim):
 - startup is faster than ttfx (0.47 ms vs 0.97 ms);
-- small input: Blood/legacy geomean **0.58×** (37/37 at or faster than legacy), Blood/fx **0.70×**
-  (33/37 at or faster than fx);
-- paragraph input: Blood/legacy geomean **0.81×** (29/37 at or faster), Blood/fx **1.74×**;
-- large input: Blood/legacy geomean **0.55×** (35/37 at or faster than legacy), Blood/fx
-  **2.90×** (the optimized flat-SoA fx engine remains faster on pure per-frame work);
-  build-heavy outliers such as `rings`, `spotlights`, `slice`, `waves`, `decrypt` and
-  `laseretch` are now near or below legacy;
+- small input: Blood/legacy geomean **0.52×** (37/37 at or faster than legacy), Blood/fx **0.66×**
+  (35/37 at or faster than fx);
+- paragraph input: Blood/legacy geomean **0.57×** (37/37 at or faster), Blood/fx **1.20×**
+  (10/37 at or faster than fx);
+- large input: Blood/legacy geomean **0.39×** (37/37 at or faster than legacy), Blood/fx
+  **2.14×** (3/37 at or faster than fx; the optimized flat-SoA fx engine remains faster on
+  pure per-frame work);
 - frame counts agree on all 37 effects for every input size;
-- peak RSS on the large `highlight` run: Blood **34.2 MiB**, legacy **24.4 MiB**, fx **11.6 MiB**.
+- peak RSS on the large `highlight` run: Blood **22.4 MiB**, legacy **24.5 MiB**, fx **11.8 MiB**
+  (down from 34.2 MiB before parity output streaming).
 
 ## Verification
 

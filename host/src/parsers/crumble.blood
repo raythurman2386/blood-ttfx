@@ -32,7 +32,7 @@ priv fn crumble_parse_colors(vals: Vec<str>) -> Option<Vec<ttfx.Color>> {
     let out: Vec<ttfx.Color> = []
     let i: u64 = 0u64
     while i < vals.len() {
-        match ttfx.parse_color_arg(vals[i].clone()) {
+        match ttfx.parse_color_arg(vals[i]) {
             .Some(c) => out.push(c),
             .None => return .None,
         }
@@ -46,7 +46,7 @@ priv fn crumble_parse_steps(vals: Vec<str>) -> Option<Vec<i64>> {
     let out: Vec<i64> = []
     let i: u64 = 0u64
     while i < vals.len() {
-        match ttfx.parse_positive_int(vals[i].clone()) {
+        match ttfx.parse_positive_int(vals[i]) {
             .Some(v) => out.push(v),
             .None => return .None,
         }
@@ -62,11 +62,11 @@ pub fn parse_crumble_args(args: Vec<str>) -> Option<ttfx.CrumbleConfig> {
     let seen_final_gradient_direction: bool = false
     let i: u64 = 0u64
     while i < args.len() {
-        let a: str = args[i].clone()
-        let eq: Option<u64> = crumble_find_equals(a.clone())
+        let a: view str = args[i]
+        let eq: Option<u64> = crumble_find_equals(a)
         let opt_name: str = match eq {
             .Some(pos) => a[0u64..pos].clone(),
-            .None => a.clone(),
+            .None => a.to_owned(),
         }
         let attached: Option<str> = match eq {
             .Some(pos) => .Some(a[pos + 1u64..a.len()].clone()),

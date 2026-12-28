@@ -91,20 +91,51 @@ pub fn parse_hex_rgb(s: str) -> Option<(u8, u8, u8)> {
     .Some((r, g, b))
 }
 
+const XTERM_STANDARD_RGB: [u32; 16] = [
+    0x000000u32, 0x800000u32, 0x008000u32, 0x808000u32,
+    0x000080u32, 0x800080u32, 0x008080u32, 0xc0c0c0u32,
+    0x808080u32, 0xff0000u32, 0x00ff00u32, 0xffff00u32,
+    0x0000ffu32, 0xff00ffu32, 0x00ffffu32, 0xffffffu32,
+]
+
+/// RGB triple for an xterm-256 code (matches XTERM_TO_HEX exactly).
+@inline
+pub fn xterm_rgb(code: u8) -> (u8, u8, u8) {
+    if code < 16u8 {
+        let packed: u32 = XTERM_STANDARD_RGB[code.to_u64()]
+        return ((packed >> 16u32).to_u8(), (packed >> 8u32).to_u8(), packed.to_u8())
+    }
+    if code < 232u8 {
+        let idx: u64 = (code.to_u64() - 16u64)
+        let r: u64 = idx / 36u64
+        let rem: u64 = idx % 36u64
+        let g: u64 = rem / 6u64
+        let b: u64 = rem % 6u64
+        let rv: u8 = if r == 0u64 { 0u8 } else { (55u64 + 40u64 * r).to_u8() }
+        let gv: u8 = if g == 0u64 { 0u8 } else { (55u64 + 40u64 * g).to_u8() }
+        let bv: u8 = if b == 0u64 { 0u8 } else { (55u64 + 40u64 * b).to_u8() }
+        return (rv, gv, bv)
+    }
+    let v: u64 = 8u64 + (code.to_u64() - 232u64) * 10u64
+    let g: u8 = v.to_u8()
+    (g, g, g)
+}
+
 /// Closest xterm-256 code by mean absolute channel difference; linear scan
 /// over codes 0..=255 in order, strict `<` so the first minimum wins.
-pub fn hex_to_xterm(hex: str) -> u8 {
-    let rgb: (u8, u8, u8) = parse_hex_rgb(hex) ?? (0u8, 0u8, 0u8)
-    let (r, g, b) = rgb
+pub fn rgb_to_xterm(r: u8, g: u8, b: u8) -> u8 {
     let min_diff: i64 = std.i64.MAX
     let closest: u8 = 0u8
+    let ri: i64 = r.to_i64()
+    let gi: i64 = g.to_i64()
+    let bi: i64 = b.to_i64()
     let code: u64 = 0u64
     while code < 256u64 {
-        let entry: (u8, u8, u8) = parse_hex_rgb(XTERM_TO_HEX[code]) ?? (0u8, 0u8, 0u8)
+        let entry: (u8, u8, u8) = xterm_rgb(code.to_u8())
         let (xr, xg, xb) = entry
-        let diff: i64 = (r.to_i64() - xr.to_i64()).abs()
-            + (g.to_i64() - xg.to_i64()).abs()
-            + (b.to_i64() - xb.to_i64()).abs()
+        let diff: i64 = (ri - xr.to_i64()).abs()
+            + (gi - xg.to_i64()).abs()
+            + (bi - xb.to_i64()).abs()
         if diff < min_diff {
             min_diff = diff
             closest = code.to_u8()
@@ -112,6 +143,12 @@ pub fn hex_to_xterm(hex: str) -> u8 {
         code += 1u64
     }
     closest
+}
+
+pub fn hex_to_xterm(hex: str) -> u8 {
+    let rgb: (u8, u8, u8) = parse_hex_rgb(hex) ?? (0u8, 0u8, 0u8)
+    let (r, g, b) = rgb
+    rgb_to_xterm(r, g, b)
 }
 
 /// Upstream is_valid_color for strings: 6 (or, faithfully, 7) hex digits
@@ -154,4 +191,10 @@ test "hex validation and nearest xterm" {
     assert hex_to_xterm("ff0000") == 9u8
     assert hex_to_xterm("ff00aa7") == hex_to_xterm("ff00aa")
     assert hex_to_xterm("#FF00AA") == hex_to_xterm("ff00aa")
+    let code: u64 = 0u64
+    while code < 256u64 {
+        let rgb: (u8, u8, u8) = parse_hex_rgb(XTERM_TO_HEX[code]) ?? (0u8, 0u8, 0u8)
+        assert xterm_rgb(code.to_u8()) == rgb
+        code += 1u64
+    }
 }

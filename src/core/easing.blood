@@ -81,26 +81,32 @@ priv fn out_bounce(p: f64) -> f64 {
     let n1: f64 = 7.5625
     let d1: f64 = 2.75
     if p < 1.0 / d1 {
-        n1 * p.pow(2.0)
+        n1 * (p * p)
     } else if p < 2.0 / d1 {
-        n1 * (p - 1.5 / d1).pow(2.0) + 0.75
+        let q: f64 = p - 1.5 / d1
+        n1 * (q * q) + 0.75
     } else if p < 2.5 / d1 {
-        n1 * (p - 2.25 / d1).pow(2.0) + 0.9375
+        let q: f64 = p - 2.25 / d1
+        n1 * (q * q) + 0.9375
     } else {
-        n1 * (p - 2.625 / d1).pow(2.0) + 0.984375
+        let q: f64 = p - 2.625 / d1
+        n1 * (q * q) + 0.984375
     }
 }
 
 priv fn bezier_sample_x(x1: f64, x2: f64, t: f64) -> f64 {
-    3.0 * x1 * (1.0 - t).pow(2.0) * t + 3.0 * x2 * (1.0 - t) * t.pow(2.0) + t.pow(3.0)
+    let om: f64 = 1.0 - t
+    3.0 * x1 * (om * om) * t + 3.0 * x2 * om * (t * t) + t.pow(3.0)
 }
 
 priv fn bezier_sample_y(y1: f64, y2: f64, t: f64) -> f64 {
-    3.0 * y1 * (1.0 - t).pow(2.0) * t + 3.0 * y2 * (1.0 - t) * t.pow(2.0) + t.pow(3.0)
+    let om: f64 = 1.0 - t
+    3.0 * y1 * (om * om) * t + 3.0 * y2 * om * (t * t) + t.pow(3.0)
 }
 
 priv fn bezier_derivative_x(x1: f64, x2: f64, t: f64) -> f64 {
-    3.0 * (1.0 - t).pow(2.0) * x1 + 6.0 * (1.0 - t) * t * (x2 - x1) + 3.0 * t.pow(2.0) * (1.0 - x2)
+    let om: f64 = 1.0 - t
+    3.0 * (om * om) * x1 + 6.0 * om * t * (x2 - x1) + 3.0 * (t * t) * (1.0 - x2)
 }
 
 priv fn bezier_easing(x1: f64, y1: f64, x2: f64, y2: f64, progress: f64) -> f64 {
@@ -126,10 +132,13 @@ pub fn Easing.ease(e: Easing, p: f64) -> f64 {
         Easing.InSine => 1.0 - ((p * std.f64.PI) / 2.0).cos()
         Easing.OutSine => ((p * std.f64.PI) / 2.0).sin()
         Easing.InOutSine => -(std.f64.PI * p).cos() / 2.0 + 0.5
-        Easing.InQuad => p.pow(2.0)
+        Easing.InQuad => p * p
         Easing.OutQuad => 1.0 - (1.0 - p) * (1.0 - p)
         Easing.InOutQuad => {
-            if p < 0.5 { 2.0 * p.pow(2.0) } else { 1.0 - (-2.0 * p + 2.0).pow(2.0) / 2.0 }
+            if p < 0.5 { 2.0 * (p * p) } else {
+                let q: f64 = -2.0 * p + 2.0
+                1.0 - (q * q) / 2.0
+            }
         }
         Easing.InCubic => p.pow(3.0)
         Easing.OutCubic => 1.0 - (1.0 - p).pow(3.0)
@@ -158,32 +167,37 @@ pub fn Easing.ease(e: Easing, p: f64) -> f64 {
             else if p < 0.5 { 2.0f64.pow(20.0 * p - 10.0) / 2.0 }
             else { (2.0 - 2.0f64.pow(-20.0 * p + 10.0)) / 2.0 }
         }
-        Easing.InCirc => 1.0 - (1.0 - p.pow(2.0)).sqrt()
-        Easing.OutCirc => (1.0 - (p - 1.0).pow(2.0)).sqrt()
+        Easing.InCirc => 1.0 - (1.0 - p * p).sqrt()
+        Easing.OutCirc => { let q: f64 = p - 1.0; (1.0 - q * q).sqrt() }
         Easing.InOutCirc => {
             if p < 0.5 {
-                (1.0 - (1.0 - (2.0 * p).pow(2.0)).sqrt()) / 2.0
+                let q: f64 = 2.0 * p
+                (1.0 - (1.0 - q * q).sqrt()) / 2.0
             } else {
-                ((1.0 - (-2.0 * p + 2.0).pow(2.0)).sqrt() + 1.0) / 2.0
+                let q: f64 = -2.0 * p + 2.0
+                ((1.0 - q * q).sqrt() + 1.0) / 2.0
             }
         }
         Easing.InBack => {
             let c1: f64 = 1.70158
             let c3: f64 = c1 + 1.0
-            c3 * p.pow(3.0) - c1 * p.pow(2.0)
+            c3 * p.pow(3.0) - c1 * (p * p)
         }
         Easing.OutBack => {
             let c1: f64 = 1.70158
             let c3: f64 = c1 + 1.0
-            1.0 + c3 * (p - 1.0).pow(3.0) + c1 * (p - 1.0).pow(2.0)
+            let q: f64 = p - 1.0
+            1.0 + c3 * q.pow(3.0) + c1 * (q * q)
         }
         Easing.InOutBack => {
             let c1: f64 = 1.70158
             let c2: f64 = c1 * 1.525
             if p < 0.5 {
-                ((2.0 * p).pow(2.0) * ((c2 + 1.0) * 2.0 * p - c2)) / 2.0
+                let q: f64 = 2.0 * p
+                ((q * q) * ((c2 + 1.0) * 2.0 * p - c2)) / 2.0
             } else {
-                ((2.0 * p - 2.0).pow(2.0) * ((c2 + 1.0) * (p * 2.0 - 2.0) + c2) + 2.0) / 2.0
+                let q: f64 = 2.0 * p - 2.0
+                ((q * q) * ((c2 + 1.0) * (p * 2.0 - 2.0) + c2) + 2.0) / 2.0
             }
         }
         Easing.InElastic => {

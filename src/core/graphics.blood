@@ -39,7 +39,7 @@ pub struct Color {
 
 pub fn Color.from_xterm(code: u8) -> Color {
     let hex = xterm_to_hex(code)
-    let rgb: (u8, u8, u8) = parse_hex_rgb(hex) ?? (0u8, 0u8, 0u8)
+    let rgb: (u8, u8, u8) = xterm_rgb(code)
     let (r, g, b) = rgb
     Color {
         xterm: code.to_i16(),
@@ -51,37 +51,56 @@ pub fn Color.from_xterm(code: u8) -> Color {
     }
 }
 
+@inline
+priv fn hex_nibble(b: u8) -> u8 {
+    if b >= '0' && b <= '9' { b - '0' }
+    else if b >= 'a' && b <= 'f' { b - 'a' + 10u8 }
+    else if b >= 'A' && b <= 'F' { b - 'A' + 10u8 }
+    else { 255u8 }
+}
+
 pub fn Color.from_hex(hex: str) -> Option<Color> {
     let stripped = std.text.trim_matches(hex, "#")
-    if !is_valid_hex_color(stripped) {
+    let n: u64 = stripped.len()
+    if n != 6u64 && n != 7u64 {
         return .None
     }
-    let rgb = match parse_hex_rgb(stripped) {
-        .Some(v) => v,
-        .None => return .None,
+    let r_hi: u8 = hex_nibble(stripped.byte(0u64))
+    let r_lo: u8 = hex_nibble(stripped.byte(1u64))
+    let g_hi: u8 = hex_nibble(stripped.byte(2u64))
+    let g_lo: u8 = hex_nibble(stripped.byte(3u64))
+    let b_hi: u8 = hex_nibble(stripped.byte(4u64))
+    let b_lo: u8 = hex_nibble(stripped.byte(5u64))
+    if r_hi > 15u8 || r_lo > 15u8 || g_hi > 15u8 || g_lo > 15u8
+        || b_hi > 15u8 || b_lo > 15u8 {
+        return .None
     }
-    let (r, g, b) = rgb
+    if n == 7u64 && hex_nibble(stripped.byte(6u64)) > 15u8 {
+        return .None
+    }
+    let r: u8 = (r_hi << 4u8) | r_lo
+    let g: u8 = (g_hi << 4u8) | g_lo
+    let b: u8 = (b_hi << 4u8) | b_lo
     .Some(Color {
         xterm: -1i16,
         hex_key: pack_hex(stripped),
-        hex_len: stripped.len().to_u8(),
+        hex_len: n.to_u8(),
         red: r,
         green: g,
         blue: b,
     })
 }
 
-priv fn hex_digit_ascii(n: u8) -> u64 {
-    if n < 10u8 { 48u64 + n.to_u64() } else { 87u64 + n.to_u64() }
-}
+const HEX_DIGITS_LOWER: str = "0123456789abcdef"
 
+@inline
 pub fn Color.from_rgb(red: u8, green: u8, blue: u8) -> Color {
-    let packed: u64 = hex_digit_ascii(red >> 4u8)
-        | (hex_digit_ascii(red & 15u8) << 8u64)
-        | (hex_digit_ascii(green >> 4u8) << 16u64)
-        | (hex_digit_ascii(green & 15u8) << 24u64)
-        | (hex_digit_ascii(blue >> 4u8) << 32u64)
-        | (hex_digit_ascii(blue & 15u8) << 40u64)
+    let packed: u64 = std.text.byte(HEX_DIGITS_LOWER, (red >> 4u8).to_u64()).to_u64()
+        | (std.text.byte(HEX_DIGITS_LOWER, (red & 15u8).to_u64()).to_u64() << 8u64)
+        | (std.text.byte(HEX_DIGITS_LOWER, (green >> 4u8).to_u64()).to_u64() << 16u64)
+        | (std.text.byte(HEX_DIGITS_LOWER, (green & 15u8).to_u64()).to_u64() << 24u64)
+        | (std.text.byte(HEX_DIGITS_LOWER, (blue >> 4u8).to_u64()).to_u64() << 32u64)
+        | (std.text.byte(HEX_DIGITS_LOWER, (blue & 15u8).to_u64()).to_u64() << 40u64)
     Color {
         xterm: -1i16,
         hex_key: packed,
@@ -518,37 +537,27 @@ pub fn adjust_color_brightness(color: Color, brightness: f64) -> Color {
     if lightness < 0.0 {
         lightness = 0.0
     }
+    let color_intensity: f64 = if saturation == 0.0 {
+        0.0
+    } else if lightness < lightness_threshold {
+        lightness * (1.0 + saturation)
+    } else {
+        lightness + saturation - lightness * saturation
+    }
+    let lightness_scaled: f64 = 2.0 * lightness - color_intensity
     let red: f64 = if saturation == 0.0 {
         lightness
     } else {
-        let color_intensity: f64 = if lightness < lightness_threshold {
-            lightness * (1.0 + saturation)
-        } else {
-            lightness + saturation - lightness * saturation
-        }
-        let lightness_scaled: f64 = 2.0 * lightness - color_intensity
         hue_to_rgb(lightness_scaled, color_intensity, hue_value + 1.0 / 3.0)
     }
     let green: f64 = if saturation == 0.0 {
         lightness
     } else {
-        let color_intensity: f64 = if lightness < lightness_threshold {
-            lightness * (1.0 + saturation)
-        } else {
-            lightness + saturation - lightness * saturation
-        }
-        let lightness_scaled: f64 = 2.0 * lightness - color_intensity
         hue_to_rgb(lightness_scaled, color_intensity, hue_value)
     }
     let blue: f64 = if saturation == 0.0 {
         lightness
     } else {
-        let color_intensity: f64 = if lightness < lightness_threshold {
-            lightness * (1.0 + saturation)
-        } else {
-            lightness + saturation - lightness * saturation
-        }
-        let lightness_scaled: f64 = 2.0 * lightness - color_intensity
         hue_to_rgb(lightness_scaled, color_intensity, hue_value - 1.0 / 3.0)
     }
     Color.from_rgb(
