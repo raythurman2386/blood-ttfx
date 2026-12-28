@@ -9,7 +9,7 @@ It uses:
 - a dedicated **Konsole** fullscreen window with hidden menubar/toolbars/tabbar, no
   transparency and a black `TTFX-Screensaver` color scheme;
 - `ttfx screensaver -i ravenwood.txt` with a different random effect each pass;
-- a **systemd user service** (`ttfx-screensaver.service`) enabled at login.
+- a **systemd user service** (`ttfx-screensaver.service`) enabled in `graphical-session.target` (starts after the Plasma Wayland environment is ready, including after reboot).
 
 On idle, the screensaver opens fullscreen. Pressing any key exits ttfx, and mouse/keyboard
 activity or a lock/suspend event stops the Konsole process and removes it cleanly. No

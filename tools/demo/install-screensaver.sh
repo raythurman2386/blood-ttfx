@@ -97,9 +97,9 @@ if [[ ! -x "$swayidle_src" ]]; then
 fi
 
 mkdir -p "$bin" "$art_dir" "$state" "$konsole_dir" "$systemd_dir" "$local_bin"
-install -m 0755 "$ttfx_bin" "$bin/ttfx"
-install -m 0755 "$swayidle_src" "$bin/swayidle"
-install -m 0644 "$art_src" "$art_dir/ravenwood.txt"
+if [[ "$ttfx_bin" != "$bin/ttfx" ]]; then install -m 0755 "$ttfx_bin" "$bin/ttfx"; fi
+if [[ "$swayidle_src" != "$bin/swayidle" ]]; then install -m 0755 "$swayidle_src" "$bin/swayidle"; fi
+if [[ "$art_src" != "$art_dir/ravenwood.txt" ]]; then install -m 0644 "$art_src" "$art_dir/ravenwood.txt"; fi
 
 cat > "$konsole_dir/TTFX-Screensaver.colorscheme" <<'EOF'
 [Background]
@@ -265,8 +265,6 @@ cat > "$systemd_dir/ttfx-screensaver.service" <<EOF
 Description=TTFX fullscreen terminal screensaver (idle-triggered)
 PartOf=graphical-session.target
 After=graphical-session.target
-ConditionEnvironment=WAYLAND_DISPLAY
-ConditionEnvironment=XDG_CURRENT_DESKTOP
 
 [Service]
 Type=simple
@@ -277,7 +275,7 @@ RestartSec=2
 KillMode=process
 
 [Install]
-WantedBy=default.target
+WantedBy=graphical-session.target
 EOF
 
 cat > "$local_bin/ttfx-screensaver" <<EOF
@@ -308,7 +306,8 @@ EOF
 chmod 0755 "$local_bin/ttfx-screensaver"
 
 systemctl --user daemon-reload
-systemctl --user enable --now ttfx-screensaver.service
+systemctl --user reenable ttfx-screensaver.service >/dev/null 2>&1 || true
+systemctl --user restart ttfx-screensaver.service
 
 echo "ttfx screensaver installed and started."
 echo "  idle trigger: ${idle_seconds}s"
