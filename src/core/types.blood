@@ -3,6 +3,39 @@
 /// Shared engine configuration and query enums ported from ttfx `engine/terminal.rs` (MIT).
 namespace ttfx
 
+/// Byte-wise string equality with an inline short-string fast path (avoids
+/// glibc bcmp calls for the 1–8 byte ids that dominate path/scene/visual
+/// lookups). Falls back to the builtin operator for longer strings.
+@inline
+pub fn str_equal_fast(a: str, b: str) -> bool {
+    let n: u64 = a.len()
+    if n != b.len() { return false }
+    if n == 0u64 { return true }
+    if n <= 8u64 {
+        let i: u64 = 0u64
+        while i < n {
+            if a.byte(i) != b.byte(i) { return false }
+            i += 1u64
+        }
+        return true
+    }
+    a == b
+}
+
+/// FNV-1a hash for short ids, never returning the 0/max sentinels used by the
+/// compact open-addressed tables in Motion.
+@overflow(wrap)
+pub fn str_hash_fnv(s: str) -> u64 {
+    let h: u64 = 14695981039346656037u64
+    let n: u64 = s.len()
+    let i: u64 = 0u64
+    while i < n {
+        h = (h ^ s.byte(i).to_u64()) * 1099511628211u64
+        i += 1u64
+    }
+    if h == 0u64 || h == 0xFFFF_FFFF_FFFF_FFFFu64 { 1u64 } else { h }
+}
+
 pub enum EngineError {
     UnsupportedAnsiSequence(str)
     Other(str)

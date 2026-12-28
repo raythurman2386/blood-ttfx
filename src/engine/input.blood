@@ -490,11 +490,10 @@ priv fn Preprocessor.build_screen_lines_plain(
     let screen_row: i64 = 0i64
     while screen_row <= max_row {
         let line: Vec<u32> = Vec.with_capacity<u32>((max_column + 1i64).to_u64())
-        let row_ids: Vec<u32> = rows[screen_row.to_u64()].clone()
         let screen_column: i64 = 0i64
         while screen_column <= max_column {
-            let id: u32 = if screen_column.to_u64() < row_ids.len() {
-                row_ids[screen_column.to_u64()]
+            let id: u32 = if screen_column.to_u64() < rows[screen_row.to_u64()].len() {
+                rows[screen_row.to_u64()][screen_column.to_u64()]
             } else {
                 p.build_character(32u32, empty_state)
             }
@@ -530,8 +529,8 @@ priv fn Preprocessor.preprocess_plain(mut p: Preprocessor, input_data: str) -> P
     let current: Vec<u32> = []
     for c: u32 in input_data.chars() {
         if c == 10u32 {
-            rows.push(current.clone())
-            current.clear()
+            rows.push(current)
+            current = []
             continue
         }
         let symbol: u32 = if c == 9u32 { 32u32 } else { c }
@@ -547,7 +546,7 @@ priv fn Preprocessor.preprocess_plain(mut p: Preprocessor, input_data: str) -> P
             n += 1i64
         }
     }
-    rows.push(current.clone())
+    rows.push(current)
     let max_row: i64 = rows.len().to_i64() - 1i64
     let max_column: i64 = 0i64
     let ri: u64 = 0u64

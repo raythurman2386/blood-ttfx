@@ -10,11 +10,11 @@ Bloodshot. This is the **v2 rebuild** that replaces the 18 s cut.
 | `poster-opening.png` | 1080p poster — full-bleed ASCII raven + wordmark riding the first wave (source frame 312, 5.2 s) |
 | `poster-mid.png` | 1080p poster — `COLORSHIFT` gradient title, palette swatches and a light wash (source frame 1240, 20.67 s) |
 | `poster-end.png` | 1080p poster — end card `ttfx. × RAVENWOOD` with command bar and sparkles (source frame 1700, 28.33 s) |
-| `ravenwood_ttfx.blood.txt` | Exact copy of the film source that produced this cut (kept as `.txt` here so the blood-ttfx package check ignores it; the canonical film is the `.blood` in Bloodshot) |
+| `ravenwood_ttfx.blood` | Exact copy of the film source that produced this cut (kept under docs/; core package sources live under src/, so it is not compiled into ttfx) |
 
 ## Source
 
-- Film: [`ravenwood_ttfx.blood.txt`](ravenwood_ttfx.blood.txt) — exact copy of
+- Film: [`ravenwood_ttfx.blood`](ravenwood_ttfx.blood) — exact copy of
   `bloodshot/src/examples/flagship/ravenwood_ttfx.blood` (`namespace bloodshot.ravenwood_ttfx`,
   short name `ravenwood_ttfx`; rebuild from the Bloodshot checkout).
 - One film file only — no Bloodshot engine/core files were modified. No external images, fonts or
@@ -113,7 +113,7 @@ cp target/ravenwood-ttfx.mp4 ../blood-ttfx/docs/media/ravenwood-ttfx.mp4
 cp target/rw_posters/f312.png  ../blood-ttfx/docs/media/poster-opening.png
 cp target/rw_posters/f1240.png ../blood-ttfx/docs/media/poster-mid.png
 cp target/rw_posters/f1700.png ../blood-ttfx/docs/media/poster-end.png
-cp src/examples/flagship/ravenwood_ttfx.blood ../blood-ttfx/docs/media/ravenwood_ttfx.blood.txt
+cp src/examples/flagship/ravenwood_ttfx.blood ../blood-ttfx/docs/media/ravenwood_ttfx.blood
 ```
 
 Render cost on the 12-core Linux CPU (software WGPU): ~264 s at ~6.8 fps for 1800 frames; stills

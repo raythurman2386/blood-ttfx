@@ -4,7 +4,7 @@
 /// paints every input character with one color, plays one frame, and finishes.
 ///
 /// Register a custom effect by implementing `ttfx.Effect` for your config/state struct and
-/// dispatching the parsed CLI subcommand to `ttfx_cli.run_effect` in `host/main.blood`.
+/// dispatching the parsed CLI subcommand to `ttfx_cli.run_effect` in `host/src/main.blood`.
 namespace ttfx
 
 pub struct PulseConfig {

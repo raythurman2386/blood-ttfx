@@ -3,13 +3,13 @@
 /// `ttfx`: pure-Blood terminal text effects engine, ported from ttfx (MIT), itself a port of
 /// TerminalTextEffects (MIT).
 ///
-/// Pure core package (`caps: []`): input ANSI parser, canvas/layout, animation/motion/event
-/// engine, easing/geometry/graphics/RNG utilities and effects. The `host/` workspace member
-/// owns real I/O and the command line.
+/// Pure core package (`caps: []`, sources under `src/`): input ANSI parser, canvas/layout,
+/// animation/motion/event engine, easing/geometry/graphics/RNG utilities and effects. The
+/// `host/` workspace member (sources under `host/src/`) owns real I/O and the command line.
 Package {
     name: "ttfx"
     version: "0.3.0"
-    src: "."
+    src: "src"
     caps: []
     test_deps: [Dep { name: "verify", source: .Blood }]
 }

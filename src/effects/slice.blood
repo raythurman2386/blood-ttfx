@@ -35,36 +35,53 @@ pub fn SliceConfig.default() -> SliceConfig {
     }
 }
 
+struct SliceMotion {
+    origin: Coord,
+    distance: f64,
+    max_steps: i64,
+    step: i64,
+}
+
 pub struct Slice {
-    pub config: SliceConfig
+    pub config: SliceConfig,
+    motions: Vec<SliceMotion>,
 }
 
 pub fn Slice.new(config: SliceConfig) -> Slice {
-    Slice { config: config.clone() }
+    Slice { config: config.clone(), motions: [] }
 }
 
 priv fn slice_send_to(
     mut ctx: EngineCtx, mut e: Slice, id: u32, origin: Coord,
 ) -> Option<EngineError> {
-    let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
-    ctx.arena[id.to_u64()].motion.set_coordinate(origin)
-    let path_opt: Option<str> = ctx.arena[id.to_u64()].motion.new_path(
-        e.config.movement_speed, .Some(e.config.movement_easing), .None, 0i64, false, "",
-    )
-    let path_id: str = match path_opt {
-        .Some(p) => p,
-        .None => return slice_error("could not create motion path"),
-    }
-    let pidx: u64 = match ctx.arena[id.to_u64()].motion.path_index(path_id.clone()) {
-        .Some(v) => v,
-        .None => return slice_error("path disappeared"),
-    }
-    let wp_opt: Option<Waypoint> = ctx.arena[id.to_u64()].motion.paths[pidx].new_waypoint(
-        input_coord, [], "",
-    )
-    if wp_opt is .None { return slice_error("could not create waypoint") }
-    EngineCtx.activate_path<Slice>(mut ctx, mut e, id, path_id)
+    let idx: u64 = id.to_u64()
+    let speed: f64 = e.config.movement_speed
+    if speed <= 0.0 { return slice_error("could not create motion path") }
+    let input_coord: Coord = ctx.arena[idx].input_coord
+    let distance: f64 = find_length_of_line(origin, input_coord, true)
+    let max_steps: i64 = round_half_even(distance / speed)
+    e.motions[idx] = SliceMotion { origin, distance, max_steps, step: 0i64 }
+    ctx.arena[idx].motion.current_coord = origin
+    ctx.arena[idx].motion.active_path = .Some("0")
+    ctx.arena[idx].motion.active_path_slot = .Some(0u64)
     .None
+}
+
+priv fn slice_merge_active(mut ctx: EngineCtx, mut ids: Vec<u32>) {
+    let i: u64 = 0u64
+    while i < ctx.active_characters.len() {
+        ids.push(ctx.active_characters[i])
+        i += 1u64
+    }
+    if ids.len() == 0u64 { return }
+    ids.sort()
+    let out: Vec<u32> = Vec.with_capacity<u32>(ids.len())
+    let j: u64 = 0u64
+    while j < ids.len() {
+        if j == 0u64 || ids[j] != ids[j - 1u64] { out.push(ids[j]) }
+        j += 1u64
+    }
+    ctx.active_characters = out
 }
 
 impl Effect for Slice {
@@ -109,6 +126,11 @@ impl Effect for Slice {
             ci += 1u64
         }
 
+        e.motions = Vec.filled<SliceMotion>(
+            ctx.arena.len(),
+            SliceMotion { origin: Coord.new(0i64, 0i64), distance: 0.0, max_steps: 0i64, step: 0i64 },
+        )
+
         let canvas_top: i64 = ctx.canvas.top
         let canvas_bottom: i64 = ctx.canvas.bottom
         let canvas_left: i64 = ctx.canvas.left
@@ -120,6 +142,7 @@ impl Effect for Slice {
         let text_top: i64 = ctx.canvas.text_top
         let text_bottom: i64 = ctx.canvas.text_bottom
 
+        let active_ids: Vec<u32> = []
         if cfg.slice_direction == "vertical" {
             let rows: Vec<Vec<u32>> = ctx.get_characters_grouped(
                 CharacterFilter.default(), CharacterGroup.RowBottomToTop,
@@ -166,8 +189,10 @@ impl Effect for Slice {
                     }
                     rsi += 1u64
                 }
-                ctx.active_extend(left_half.clone())
-                ctx.active_extend(right_half.clone())
+                let ahi: u64 = 0u64
+                while ahi < left_half.len() { active_ids.push(left_half[ahi]); ahi += 1u64 }
+                let ari: u64 = 0u64
+                while ari < right_half.len() { active_ids.push(right_half[ari]); ari += 1u64 }
                 row_index += 1u64
             }
         } else if cfg.slice_direction == "horizontal" {
@@ -245,8 +270,10 @@ impl Effect for Slice {
                     }
                     tsi += 1u64
                 }
-                ctx.active_extend(bottom_half.clone())
-                ctx.active_extend(top_half.clone())
+                let abi: u64 = 0u64
+                while abi < bottom_half.len() { active_ids.push(bottom_half[abi]); abi += 1u64 }
+                let ati: u64 = 0u64
+                while ati < top_half.len() { active_ids.push(top_half[ati]); ati += 1u64 }
                 column_index += 1u64
             }
         } else if cfg.slice_direction == "diagonal" {
@@ -280,7 +307,8 @@ impl Effect for Slice {
                         }
                         k += 1u64
                     }
-                    ctx.active_extend(left_group.clone())
+                    let ali: u64 = 0u64
+                    while ali < left_group.len() { active_ids.push(left_group[ali]); ali += 1u64 }
                 }
                 if right.len() > 0u64 {
                     let right_group: Vec<u32> = right.remove(0u64) ?? []
@@ -296,14 +324,16 @@ impl Effect for Slice {
                         }
                         k += 1u64
                     }
-                    ctx.active_extend(right_group.clone())
+                    let agi: u64 = 0u64
+                    while agi < right_group.len() { active_ids.push(right_group[agi]); agi += 1u64 }
                 }
             }
         }
-        let active: Vec<u32> = ctx.active_characters.clone()
+        slice_merge_active(mut ctx, mut active_ids)
         let ai: u64 = 0u64
-        while ai < active.len() {
-            ctx.set_character_visibility(active[ai], true)
+        while ai < ctx.active_characters.len() {
+            let aid: u32 = ctx.active_characters[ai]
+            ctx.set_character_visibility(aid, true)
             ai += 1u64
         }
         .None
@@ -311,9 +341,57 @@ impl Effect for Slice {
 
     fn next_frame(mut e: Slice, mut ctx: EngineCtx) -> Option<str> {
         if ctx.active_characters.len() > 0u64 {
-            EngineCtx.update<Slice>(mut ctx, mut e)
+            slice_step(mut ctx, mut e)
             return .Some(ctx.frame())
         }
         .None
     }
+}
+
+priv fn slice_step(mut ctx: EngineCtx, mut e: Slice) {
+    let ease: Easing = e.config.movement_easing
+    let write: u64 = 0u64
+    let i: u64 = 0u64
+    while i < ctx.active_characters.len() {
+        let id: u32 = ctx.active_characters[i]
+        let idx: u64 = id.to_u64()
+        let origin: Coord = e.motions[idx].origin
+        let distance: f64 = e.motions[idx].distance
+        let max_steps: i64 = e.motions[idx].max_steps
+        let cur_step_in: i64 = e.motions[idx].step
+        let target: Coord = ctx.arena[idx].input_coord
+        let old_coord: Coord = ctx.arena[idx].motion.current_coord
+        let cur_step: i64 = cur_step_in
+        let new_coord: Coord = target
+        if max_steps == 0i64 || cur_step >= max_steps || distance == 0.0 {
+            new_coord = target
+        } else {
+            let new_step: i64 = cur_step + 1i64
+            cur_step = new_step
+            let ratio: f64 = new_step.to_f64() / max_steps.to_f64()
+            let distance_factor: f64 = ease.ease(ratio)
+            let distance_to_travel: f64 = distance_factor * distance
+            if !(distance_to_travel <= distance) {
+                distance_to_travel -= distance
+                distance_to_travel += distance
+            }
+            let t: f64 = if distance == 0.0 { 0.0 } else { distance_to_travel / distance }
+            let x: f64 = (1.0 - t) * origin.column.to_f64() + t * target.column.to_f64()
+            let y: f64 = (1.0 - t) * origin.row.to_f64() + t * target.row.to_f64()
+            new_coord = Coord.new(round_half_even(x), round_half_even(y))
+        }
+        e.motions[idx].step = cur_step
+        ctx.arena[idx].motion.previous_coord = old_coord
+        ctx.arena[idx].motion.current_coord = new_coord
+        if cur_step == max_steps {
+            ctx.arena[idx].motion.completed_path = .Some("0")
+            ctx.arena[idx].motion.active_path = .None
+            ctx.arena[idx].motion.active_path_slot = .None
+        } else {
+            ctx.active_characters[write] = id
+            write += 1u64
+        }
+        i += 1u64
+    }
+    ctx.active_characters.truncate(write)
 }

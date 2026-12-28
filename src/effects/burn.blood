@@ -1,0 +1,621 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// burn, ported from ttfx legacy `src/effects/burn.rs` (MIT), itself ported
+/// from TerminalTextEffects (MIT).
+///
+/// RNG order mirrors BurnIterator.__init__: PrimsSimple construction (random
+/// starting coordinate) here, then the smoke ParticlePool preallocation (2000
+/// symbol choice() draws + initializer), then the build body (algo run to
+/// completion), then per-frame randint(2, 4) + smoke emission draws.
+namespace ttfx
+
+/// Callback id: EventHandler.Callback(lambda c: self._emit_smoke(c.input_coord, ...)).
+const BURN_CB_EMIT_SMOKE: u32 = 0u32
+/// Callback id: ParticlePool.reclaim_on_event's reclaim closure.
+const BURN_CB_RECLAIM_SMOKE: u32 = 1u32
+
+@derive(std.Eq, std.Hash)
+struct BurnFinalKey {
+    symbol: str
+    color: Color
+}
+
+pub struct BurnConfig {
+    pub starting_color: Color
+    pub burn_colors: Vec<Color>
+    pub smoke_chance: f64
+    pub final_gradient_stops: Vec<Color>
+    pub final_gradient_steps: Vec<i64>
+    pub final_gradient_direction: GradientDirection
+}
+
+priv fn burn_hex_or(hex: str) -> Color {
+    Color.from_hex(hex) ?? Color.from_rgb(0u8, 0u8, 0u8)
+}
+
+pub fn BurnConfig.default() -> BurnConfig {
+    let burn_colors: Vec<Color> = []
+    burn_colors.push(burn_hex_or("ffffff"))
+    burn_colors.push(burn_hex_or("fff75d"))
+    burn_colors.push(burn_hex_or("fe650d"))
+    burn_colors.push(burn_hex_or("8A003C"))
+    burn_colors.push(burn_hex_or("510100"))
+    let stop_colors: Vec<Color> = []
+    stop_colors.push(burn_hex_or("00c3ff"))
+    stop_colors.push(burn_hex_or("ffff1c"))
+    BurnConfig {
+        starting_color: burn_hex_or("837373"),
+        burn_colors: burn_colors,
+        smoke_chance: 0.5,
+        final_gradient_stops: stop_colors,
+        final_gradient_steps: [12i64].to_vec(),
+        final_gradient_direction: GradientDirection.Vertical,
+    }
+}
+
+pub struct Burn {
+    pub config: BurnConfig,
+    /// PrimsSimple.char_link_order, consumed FIFO in next_frame.
+    char_link_order: Vec<u32>,
+    /// FIFO cursor into char_link_order (avoids O(n) remove(0) per consumed char).
+    char_link_cursor: u64,
+    /// Option so emit_smoke can move the pool out of the effect while the
+    /// on_emit closure works against ctx (mirrors the reference take/unwrap).
+    smoke_particles: Option<ParticlePool>,
+    smoke_templates: Option<Vec<Scene>>,
+    /// Per-character scenes/events are built lazily when a character first
+    /// starts burning (identical to build-time construction; unburned
+    /// characters are never observable).
+    burn_scene_template: Option<Scene>,
+    burn_char_order: Vec<str>,
+    fire_gradient_spectrum: Vec<Color>,
+    fire_last: Color,
+    final_gradient_mapping: Option<CoordColorMap>,
+    final_scene_cache: Map<BurnFinalKey, Scene>,
+    /// Makes each reclaim Callback registration unique, mirroring Python's
+    /// fresh closure object per reclaim_on_event call (identity inequality
+    /// lets registrations accumulate upstream instead of raising
+    /// DuplicateEventRegistrationError; firing reclaim repeatedly is
+    /// idempotent, so behavior is identical).
+    emission_counter: i64,
+}
+
+pub fn Burn.new(config: BurnConfig) -> Burn {
+    Burn {
+        config: config.clone(),
+        char_link_order: [],
+        char_link_cursor: 0u64,
+        smoke_particles: .None,
+        smoke_templates: .None,
+        burn_scene_template: .None,
+        burn_char_order: [],
+        fire_gradient_spectrum: [],
+        fire_last: Color.from_rgb(0u8, 0u8, 0u8),
+        final_gradient_mapping: .None,
+        final_scene_cache: Map.new<BurnFinalKey, Scene>(),
+        emission_counter: 0i64,
+    }
+}
+
+/// BurnIterator._has_input_colors.
+priv fn burn_has_input_colors(ctx: EngineCtx, id: u32) -> bool {
+    let anim: Animation = ctx.arena[id.to_u64()].animation
+    anim.input_fg_color is .Some(_) || anim.input_bg_color is .Some(_)
+}
+
+/// BurnIterator._is_burnable.
+priv fn burn_is_burnable(ctx: EngineCtx, id: u32) -> bool {
+    if ctx.arena[id.to_u64()].input_symbol != " " {
+        return true
+    }
+    if ctx.config.existing_color_handling is ExistingColorHandling.Ignore {
+        return false
+    }
+    burn_has_input_colors(ctx, id)
+}
+
+/// BurnIterator._make_smoke_pool's initialize_smoke: one reusable "smoke"
+/// scene (10-frame 504F4F->C7C7C7 fade) and layer 2. Passed to every pool
+/// call; runs only for newly created particles.
+priv fn burn_initialize_smoke(mut ctx: EngineCtx, id: u32) {
+    let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
+    let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+    let gradient: Gradient = match Gradient.with_steps(
+        [burn_hex_or("504F4F"), burn_hex_or("C7C7C7")], 9i64, false,
+    ) {
+        .Some(g) => g,
+        .None => return,
+    }
+    let smoke_scn: str = ctx.new_scene(id, false, .None, .None, "smoke", uses_pre)
+    let ci: u64 = 0u64
+    while ci < gradient.spectrum.len() {
+        let color: Color = gradient.spectrum[ci]
+        let params: VisualParams = params_with_colors(ColorPair.new(.Some(color), .None))
+        let _ = ctx.add_frame(id, smoke_scn.clone(), input_symbol.clone(), 10i64, params)
+        ci += 1u64
+    }
+    ctx.arena[id.to_u64()].layer = 2i64
+}
+
+/// Build the six per-symbol smoke scene templates once. Every newly created
+/// smoke particle gets an identical scene (same 10 frames, duration 10), so
+/// cloning the matching template preserves all scene data while avoiding
+/// thousands of repeated gradient/visual-interning passes during preallocate.
+priv fn burn_build_smoke_templates(mut ctx: EngineCtx) -> Vec<Scene> {
+    let templates: Vec<Scene> = []
+    let spectrum: Vec<Color> = match Gradient.with_steps(
+        [burn_hex_or("504F4F"), burn_hex_or("C7C7C7")], 9i64, false,
+    ) {
+        .Some(g) => g.spectrum,
+        .None => [],
+    }
+    let symbols: Vec<str> = [".", ",", "'", "`", "#", "*"].to_vec()
+    let si: u64 = 0u64
+    while si < symbols.len() {
+        let symbol: str = symbols[si]
+        let scene: Scene = Scene.new(
+            "smoke", false, .None, .None, ctx.config.no_color, ctx.config.xterm_colors,
+        )
+        let ci: u64 = 0u64
+        while ci < spectrum.len() {
+            let color: Color = spectrum[ci]
+            let params: VisualParams = params_with_colors(ColorPair.new(.Some(color), .None))
+            let _ = scene.add_frame(mut ctx.visuals, symbol.clone(), 10i64, params)
+            ci += 1u64
+        }
+        templates.push(scene)
+        si += 1u64
+    }
+    templates
+}
+
+priv fn burn_smoke_template_index(symbol: str) -> i64 {
+    if symbol == "." { return 0i64 }
+    if symbol == "," { return 1i64 }
+    if symbol == "'" { return 2i64 }
+    if symbol == "`" { return 3i64 }
+    if symbol == "#" { return 4i64 }
+    if symbol == "*" { return 5i64 }
+    -1i64
+}
+
+priv fn burn_initialize_smoke_cached(mut ctx: EngineCtx, id: u32, templates: [Scene]) {
+    let symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
+    let idx: i64 = burn_smoke_template_index(symbol)
+    if idx >= 0i64 && idx.to_u64() < templates.len() {
+        ctx.arena[id.to_u64()].animation.scenes.push(templates[idx.to_u64()].clone())
+        ctx.arena[id.to_u64()].layer = 2i64
+    } else {
+        burn_initialize_smoke(mut ctx, id)
+    }
+}
+
+/// BurnIterator._emit_smoke.
+priv fn burn_emit_smoke(mut e: Burn, mut ctx: EngineCtx, origin: Coord) {
+    let rng_roll: Rng = ctx.rng
+    let roll: f64 = rng_roll.random()
+    ctx.rng = rng_roll
+    if roll > e.config.smoke_chance {
+        return
+    }
+    // ParticleReset(clear_paths=True, deactivate_path=True,
+    // deactivate_scene=True) == the upstream defaults.
+    let reset: ParticleReset = ParticleReset.default()
+    e.emission_counter += 1i64
+    let emission_id: i64 = e.emission_counter
+    let pool: ParticlePool = match e.smoke_particles.take() {
+        .Some(p) => p,
+        .None => return,
+    }
+    let templates: Vec<Scene> = match e.smoke_templates.take() {
+        .Some(t) => t,
+        .None => {
+            e.smoke_particles = .Some(pool)
+            return
+        }
+    }
+    let _ = pool.emit(
+        mut ctx, origin, .None, true, reset,
+        |mut init_ctx: EngineCtx, particle: u32| -> () {
+            burn_initialize_smoke(mut init_ctx, particle)
+        },
+        |mut emit_ctx: EngineCtx, next_particle: u32| -> () {
+            // on_emit_smoke
+            let pid: u64 = next_particle.to_u64()
+            if emit_ctx.arena[pid].animation.scenes.len() > 0u64 {
+                emit_ctx.arena[pid].animation.scenes[0u64].reset_scene()
+            } else {
+                burn_initialize_smoke_cached(mut emit_ctx, next_particle, templates)
+            }
+            emit_ctx.arena[pid].layer = 2i64
+            // reset_particle(clear_paths=true) leaves paths empty, so new_path
+            // auto-id is "0" and the waypoint auto-id is "0".
+            let smoke_path: str = "0"
+            let smoke_path_obj: Path = Path {
+                path_id: "0", waypoint_ids_dense: false, speed: 0.5, ease: .None, layer: .None, hold_time: 0i64,
+                loop_: false, segments: [], waypoints: [], total_distance: 0.0,
+                current_step: 0i64, max_steps: 0i64, hold_time_remaining: 0i64,
+                last_distance_reached: 0.0, origin_segment: .None, origin_waypoint: .None,
+            }
+            emit_ctx.arena[pid].motion.paths.push(smoke_path_obj)
+            let rng_rise: Rng = emit_ctx.rng
+            let target_col: i64 = rng_rise.randint(origin.column - 4i64, origin.column + 4i64)
+            emit_ctx.rng = rng_rise
+            let rise_target_coord: Coord = Coord.new(target_col, emit_ctx.canvas.top + 1i64)
+            emit_ctx.arena[pid].motion.paths[0u64].waypoints.push(Waypoint {
+                waypoint_id: "0", coord: rise_target_coord, bezier_control: [],
+            })
+            // activate_path("0"): smoke paths are always fresh single-waypoint
+            // paths at slot 0; inline the exact activation bookkeeping (no
+            // PathActivated subscribers).
+            let distance_to_first: f64 = find_length_of_line(origin, rise_target_coord, true)
+            let new_origin_segment: Segment = Segment.new(PATH_ORIGIN, 0u32, distance_to_first)
+            let origin_wp: Waypoint = Waypoint.new("origin", origin, [])
+            emit_ctx.arena[pid].motion.active_path = .Some(smoke_path)
+            emit_ctx.arena[pid].motion.active_path_slot = .Some(0u64)
+            emit_ctx.arena[pid].motion.paths[0u64].origin_waypoint = .Some(origin_wp)
+            emit_ctx.arena[pid].motion.paths[0u64].total_distance += distance_to_first
+            emit_ctx.arena[pid].motion.paths[0u64].segments.push(new_origin_segment)
+            emit_ctx.arena[pid].motion.paths[0u64].origin_segment = .Some(new_origin_segment)
+            emit_ctx.arena[pid].motion.paths[0u64].current_step = 0i64
+            emit_ctx.arena[pid].motion.paths[0u64].hold_time_remaining = 0i64
+            emit_ctx.arena[pid].motion.paths[0u64].max_steps =
+                round_half_even(distance_to_first / 0.5)
+            // activate_scene("smoke"): scene 0 is always "smoke", and smoke
+            // particles never subscribe to SceneActivated.
+            let vis_opt: Option<u32> = emit_ctx.arena[pid].animation.scenes[0u64].activate()
+            if vis_opt is .Some(vis) {
+                emit_ctx.arena[pid].animation.active_scene = .Some("smoke")
+                emit_ctx.arena[pid].animation.active_scene_slot = .Some(0u64)
+                emit_ctx.arena[pid].animation.active_scene_current_step = 0i64
+                emit_ctx.arena[pid].animation.current_character_visual = vis
+            }
+            // ParticlePool.reclaim_on_event(next_particle, caller="smoke"):
+            // scene "smoke" exists, so push directly into EventHandler.
+            let cb: EffectCallback = EffectCallback {
+                id: BURN_CB_RECLAIM_SMOKE,
+                args: [CallbackValue.Int(emission_id)].to_vec(),
+            }
+            let registered: bool = emit_ctx.arena[pid].event_handler.push(
+                Event.SceneComplete, CallerKey.Scene("smoke"), EventAction.Callback(cb),
+            )
+            let _ = registered
+        },
+    )
+    e.smoke_particles = .Some(pool)
+    e.smoke_templates = .Some(templates)
+}
+
+/// Create the per-character burn/final scenes and SceneComplete actions.
+/// Mirrors the reference build-time construction exactly, but runs when the
+/// character is first activated (all data comes from effect state).
+priv fn burn_prepare_char(mut e: Burn, mut ctx: EngineCtx, id: u32) {
+    let idx: u64 = id.to_u64()
+    let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+    let input_fg: Option<Color> = ctx.arena[idx].animation.input_fg_color
+    let input_bg: Option<Color> = ctx.arena[idx].animation.input_bg_color
+    let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+    let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+    let always_colors: bool = ctx.config.existing_color_handling is ExistingColorHandling.Always
+    let pre_override: bool = always_colors && uses_pre
+    if !pre_override {
+        let template: Scene = match e.burn_scene_template {
+            .Some(t) => t.clone(),
+            .None => return,
+        }
+        ctx.arena[idx].animation.scenes.push(template)
+    } else {
+        let created: str = ctx.new_scene(id, false, .None, .None, "burn", uses_pre)
+        let burn_symbols: Vec<str> = e.burn_char_order.clone()
+        let _ = ctx.apply_gradient(
+            id, created, burn_symbols, 4i64, e.fire_gradient_spectrum.clone(), [],
+        )
+    }
+    if !pre_override {
+        if dynamic {
+            let fire_last: Color = e.fire_last
+            let fg_colors: Vec<Color> = match input_fg {
+                .Some(fg) => match Gradient.with_steps([fire_last, fg], 8i64, false) {
+                    .Some(g) => g.spectrum,
+                    .None => return,
+                },
+                .None => [],
+            }
+            let bg_colors: Vec<Color> = match input_bg {
+                .Some(bg) => match Gradient.with_steps([fire_last, bg], 8i64, false) {
+                    .Some(g) => g.spectrum,
+                    .None => return,
+                },
+                .None => [],
+            }
+            let fscene: Scene = Scene.new(
+                "1", false, .None, .None, ctx.config.no_color, ctx.config.xterm_colors,
+            )
+            if fg_colors.len() > 0u64 || bg_colors.len() > 0u64 {
+                let symbols: Vec<str> = [input_symbol.clone()].to_vec()
+                let _ = fscene.apply_gradient(
+                    mut ctx.visuals, symbols, 4i64, fg_colors, bg_colors,
+                )
+            } else {
+                let params: VisualParams = params_with_colors(ColorPair.default())
+                let _ = fscene.add_frame(mut ctx.visuals, input_symbol.clone(), 4i64, params)
+            }
+            ctx.arena[idx].animation.scenes.push(fscene)
+        } else {
+            let input_coord: Coord = ctx.arena[idx].input_coord
+            let mapped: Option<Color> = match e.final_gradient_mapping {
+                .Some(m) => m.get(input_coord),
+                .None => .None,
+            }
+            let final_color: Color = match mapped {
+                .Some(c) => c,
+                .None => Color.from_rgb(0u8, 0u8, 0u8),
+            }
+            let scene_key: BurnFinalKey = BurnFinalKey {
+                symbol: input_symbol.clone(), color: final_color,
+            }
+            match e.final_scene_cache.lookup(scene_key.clone()) {
+                .Some(cached_scene) => {
+                    ctx.arena[idx].animation.scenes.push(cached_scene.clone())
+                }
+                .None => {
+                    let char_gradient: Gradient = match Gradient.with_steps(
+                        [e.fire_last, final_color], 8i64, false,
+                    ) {
+                        .Some(g) => g,
+                        .None => return,
+                    }
+                    let fscene: Scene = Scene.new(
+                        "1", false, .None, .None, ctx.config.no_color, ctx.config.xterm_colors,
+                    )
+                    let fi: u64 = 0u64
+                    while fi < char_gradient.spectrum.len() {
+                        let color: Color = char_gradient.spectrum[fi]
+                        let params: VisualParams = params_with_colors(ColorPair.new(.Some(color), .None))
+                        let _ = fscene.add_frame(mut ctx.visuals, input_symbol.clone(), 4i64, params)
+                        fi += 1u64
+                    }
+                    e.final_scene_cache.insert(scene_key, fscene.clone())
+                    ctx.arena[idx].animation.scenes.push(fscene)
+                }
+            }
+        }
+    } else {
+        let created: str = ctx.new_scene(id, false, .None, .None, "", uses_pre)
+        let input_coord: Coord = ctx.arena[idx].input_coord
+        let mapped: Option<Color> = match e.final_gradient_mapping {
+            .Some(m) => m.get(input_coord),
+            .None => .None,
+        }
+        let final_color: Color = match mapped {
+            .Some(c) => c,
+            .None => Color.from_rgb(0u8, 0u8, 0u8),
+        }
+        let char_gradient: Gradient = match Gradient.with_steps(
+            [e.fire_last, final_color], 8i64, false,
+        ) {
+            .Some(g) => g,
+            .None => return,
+        }
+        let fi: u64 = 0u64
+        while fi < char_gradient.spectrum.len() {
+            let color: Color = char_gradient.spectrum[fi]
+            let params: VisualParams = params_with_colors(ColorPair.new(.Some(color), .None))
+            let _ = ctx.add_frame(
+                id, created.clone(), input_symbol.clone(), 4i64, params,
+            )
+            fi += 1u64
+        }
+    }
+    let burn_scn: str = "burn"
+    let final_scene_id: str = "1"
+    let cb: EffectCallback = EffectCallback { id: BURN_CB_EMIT_SMOKE, args: [] }
+    if ctx.arena[idx].event_handler.registered_events.len() == 0u64 {
+        let actions: Vec<EventAction> = [
+            EventAction.ActivateScene(final_scene_id),
+            EventAction.Callback(cb),
+        ].to_vec()
+        ctx.arena[idx].event_handler.registered_events.push(RegisteredEvent {
+            event: Event.SceneComplete,
+            caller: CallerKey.Scene(burn_scn.clone()),
+            actions: actions,
+        })
+        ctx.arena[idx].event_handler.subscribed |= event_bit(Event.SceneComplete)
+    } else {
+        let action_scene: EventAction = EventAction.ActivateScene(final_scene_id)
+        let _ = ctx.register_event(
+            id, Event.SceneComplete, CallerKey.Scene(burn_scn.clone()), action_scene,
+        )
+        let _ = ctx.register_event(
+            id, Event.SceneComplete, CallerKey.Scene(burn_scn), EventAction.Callback(cb),
+        )
+    }
+}
+
+impl Effect for Burn {
+    fn dispatch_callback(mut e: Burn, mut ctx: EngineCtx, id: u32, cb: EffectCallback) {
+        if cb.id == BURN_CB_EMIT_SMOKE {
+            let origin: Coord = ctx.arena[id.to_u64()].input_coord
+            burn_emit_smoke(mut e, mut ctx, origin)
+        } else if cb.id == BURN_CB_RECLAIM_SMOKE {
+            // reclaim(completed_character, hide=True, deactivate=True)
+            let pool: ParticlePool = match e.smoke_particles.take() {
+                .Some(p) => p,
+                .None => return,
+            }
+            pool.reclaim(mut ctx, id, true, true)
+            e.smoke_particles = .Some(pool)
+        }
+    }
+
+    fn build(mut e: Burn, mut ctx: EngineCtx) -> Option<EngineError> {
+        let cfg: BurnConfig = e.config.clone()
+        // BurnIterator.__init__ order: PrimsSimple (random starting coord),
+        // then the pool preallocation (2000 choice() draws + initializer each).
+        let algo_opt: Option<PrimsSimple> = PrimsSimple.new(mut ctx, .None, true)
+        let algo: PrimsSimple = match algo_opt {
+            .Some(a) => a,
+            .None => return error_other("could not create PrimsSimple"),
+        }
+        let pool_opt: Option<ParticlePool> = ParticlePool.new(
+            [".", ",", "'", "`", "#", "*"].to_vec(), .Some(2000u64), .None,
+        )
+        let pool: ParticlePool = match pool_opt {
+            .Some(p) => p,
+            .None => return error_other("could not create smoke particle pool"),
+        }
+        let smoke_templates: Vec<Scene> = burn_build_smoke_templates(mut ctx)
+        let preallocated: bool = pool.preallocate(
+            mut ctx, 2000u64,
+            |mut _init_ctx: EngineCtx, _particle: u32| -> () {
+                // Smoke particles are hidden until emitted; their identical
+                // per-symbol scene is cloned lazily on first emission.
+            },
+        )
+        if !preallocated { return error_other("could not preallocate smoke particles") }
+        e.smoke_particles = .Some(pool)
+        e.smoke_templates = .Some(smoke_templates)
+
+        // BurnIterator.build()
+        let burn_char_order: Vec<str> = ["'", ".", "▖", "▙", "█", "▜", "▀", "▝", "."].to_vec()
+        let final_gradient: Gradient = match Gradient.new(
+            cfg.final_gradient_stops.clone(), cfg.final_gradient_steps.clone(), false, false,
+        ) {
+            .Some(g) => g,
+            .None => return error_other("invalid final gradient"),
+        }
+        let final_gradient_mapping: CoordColorMap = match final_gradient.build_coordinate_color_mapping(
+            ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left, ctx.canvas.text_right,
+            cfg.final_gradient_direction,
+        ) {
+            .Some(m) => m,
+            .None => return error_other("invalid final gradient mapping"),
+        }
+        let fire_gradient: Gradient = match Gradient.with_steps(cfg.burn_colors.clone(), 10i64, false) {
+            .Some(g) => g,
+            .None => return error_other("invalid fire gradient"),
+        }
+        // Every non-preexisting burn scene uses the same 9-symbol fire
+        // gradient frames; build once and clone per character.
+        let burn_scene_template: Scene = Scene.new(
+            "burn", false, .None, .None, ctx.config.no_color, ctx.config.xterm_colors,
+        )
+        let template_applied: bool = burn_scene_template.apply_gradient(
+            mut ctx.visuals, burn_char_order.clone(), 4i64, fire_gradient.spectrum.clone(), [],
+        )
+        if !template_applied { return error_other("could not apply burn gradient") }
+
+        while !algo.complete {
+            algo.step(mut ctx)
+        }
+
+        let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        let always_colors: bool = ctx.config.existing_color_handling is ExistingColorHandling.Always
+        let characters2: Vec<u32> = ctx.get_characters(
+            CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+        )
+        let fire_last: Color = fire_gradient.spectrum[fire_gradient.spectrum.len() - 1u64]
+        let start_visual_cache: Map<str, u32> = Map.new<str, u32>()
+        let ci2: u64 = 0u64
+        while ci2 < characters2.len() {
+            let id: u32 = characters2[ci2]
+            let idx: u64 = id.to_u64()
+            ctx.set_character_visibility(id, true)
+            let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+            let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+            let starting_colors: ColorPair = ColorPair.new(.Some(cfg.starting_color), .None)
+            let pre_override: bool = always_colors && uses_pre
+            if pre_override {
+                ctx.set_appearance(
+                    id, input_symbol.clone(), uses_pre, .Some(input_symbol.clone()), .Some(starting_colors),
+                )
+            } else {
+                let cached_start: Option<u32> = start_visual_cache.lookup(input_symbol.clone())
+                match cached_start {
+                    .Some(vis) => {
+                        ctx.arena[idx].animation.current_character_visual = vis
+                    }
+                    .None => {
+                        ctx.set_appearance(
+                            id, input_symbol.clone(), uses_pre, .Some(input_symbol.clone()), .Some(starting_colors),
+                        )
+                        let vis: u32 = ctx.arena[idx].animation.current_character_visual
+                        start_visual_cache.insert(input_symbol.clone(), vis)
+                    }
+                }
+            }
+            if !dynamic {
+                if final_gradient_mapping.get(ctx.arena[idx].input_coord) is .None {
+                    return error_other("missing gradient mapping coordinate")
+                }
+            }
+            ci2 += 1u64
+        }
+        e.burn_scene_template = .Some(burn_scene_template)
+        e.burn_char_order = burn_char_order
+        e.fire_gradient_spectrum = fire_gradient.spectrum.clone()
+        e.fire_last = fire_last
+        e.final_gradient_mapping = .Some(final_gradient_mapping)
+        e.char_link_order = algo.char_link_order.clone()
+        e.char_link_cursor = 0u64
+        .None
+    }
+
+    fn next_frame(mut e: Burn, mut ctx: EngineCtx) -> Option<str> {
+        if e.char_link_cursor < e.char_link_order.len() || ctx.active_characters.len() > 0u64 {
+            let rng_count: Rng = ctx.rng
+            let count: i64 = rng_count.randint(2i64, 4i64)
+            ctx.rng = rng_count
+            let n: i64 = 0i64
+            while n < count {
+                if e.char_link_cursor < e.char_link_order.len() {
+                    let next_char: u32 = e.char_link_order[e.char_link_cursor]
+                    e.char_link_cursor += 1u64
+                    if burn_is_burnable(ctx, next_char) {
+                        burn_prepare_char(mut e, mut ctx, next_char)
+                        let nidx: u64 = next_char.to_u64()
+                        let vis_opt: Option<u32> = ctx.arena[nidx].animation.scenes[0u64].activate()
+                        if vis_opt is .Some(vis) {
+                            ctx.arena[nidx].animation.active_scene = .Some("burn")
+                            ctx.arena[nidx].animation.active_scene_slot = .Some(0u64)
+                            ctx.arena[nidx].animation.active_scene_current_step = 0i64
+                            ctx.arena[nidx].animation.current_character_visual = vis
+                        }
+                        ctx.active_insert(next_char)
+                    }
+                }
+                n += 1i64
+            }
+            EngineCtx.update<Burn>(mut ctx, mut e)
+            return .Some(ctx.frame())
+        }
+        .None
+    }
+}
+
+test "burn defaults match legacy and first frame renders" {
+    let cfg: BurnConfig = BurnConfig.default()
+    assert cfg.starting_color.rgb_ints() == (131u8, 115u8, 115u8)
+    assert cfg.burn_colors.len() == 5u64
+    assert cfg.burn_colors[0].rgb_ints() == (255u8, 255u8, 255u8)
+    assert cfg.smoke_chance == 0.5
+    assert cfg.final_gradient_stops.len() == 2u64
+    assert cfg.final_gradient_steps.len() == 1u64 && cfg.final_gradient_steps[0] == 12i64
+    assert cfg.final_gradient_direction is GradientDirection.Vertical
+    let tcfg: TerminalConfig = TerminalConfig.default()
+    tcfg.ignore_terminal_dimensions = true
+    let ctx_opt: Option<EngineCtx> = EngineCtx.parse("hi", tcfg, 80i64, 24i64, Rng.seeded(42u64))
+    let ctx: EngineCtx = match ctx_opt {
+        .Some(c) => c,
+        .None => return,
+    }
+    let eff: Burn = Burn.new(cfg)
+    match eff.build(mut ctx) {
+        .Some(_) => assert false,
+        .None => {},
+    }
+    match eff.next_frame(mut ctx) {
+        .Some(frame) => assert frame.len() > 0u64,
+        .None => assert false,
+    }
+}

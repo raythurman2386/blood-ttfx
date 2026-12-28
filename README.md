@@ -21,12 +21,12 @@ Working foundation ported from ttfx's legacy engine (`TTFX_FX=0` reference):
 | Canvas/layout/anchors/wrap/fill grid, rendering, prep/restore bytes | Ported |
 | Animation scenes/frames, easing, sync metric, motion paths/waypoints, events, callbacks | Ported |
 | Utilities: `pycompat`, `rng` (xoshiro256++), `easing`, `geometry`, `graphics`, `hexterm`, `ansi` formatting | Ported |
-| Wave 0 infrastructure: particle pool, spanning trees/links, wall/monotonic clock, `NoopEffect`, duplicate-event rejection | Ported (`particles.blood`, `spanning_tree.blood`, `engine.blood`, `model.blood`) |
+| Wave 0 infrastructure: particle pool, spanning trees/links, wall/monotonic clock, `NoopEffect`, duplicate-event rejection | Ported (`src/engine/particles.blood`, `src/engine/spanning_tree.blood`, `src/engine/engine.blood`, `src/engine/model.blood`) |
 | Effects | **37 of 37**: `beams`, `binarypath`, `blackhole`, `bouncyballs`, `bubbles`, `burn`, `colorshift`, `crumble`, `decrypt`, `errorcorrect`, `expand`, `fireworks`, `highlight`, `laseretch`, `matrix`, `middleout`, `orbittingvolley`, `overflow`, `pour`, `print`, `rain`, `randomsequence`, `rings`, `scattered`, `slice`, `slide`, `smoke`, `spotlights`, `spray`, `swarm`, `sweep`, `synthgrid`, `thunderstorm`, `unstable`, `vhstape`, `waves`, `wipe` |
-| Custom effect example | `pulse` (`custom_effect.blood`) wired as `ttfx pulse` |
-| Motion cartridges | `.ttfx` record/play with compression, validation, loop/repeat/hold/speed/alt-screen (`recording.blood`) |
+| Custom effect example | `pulse` (`src/effects/pulse.blood`) wired as `ttfx pulse` |
+| Motion cartridges | `.ttfx` record/play with compression, validation, loop/repeat/hold/speed/alt-screen (`src/formats/recording.blood`) |
 | Screensaver runtime | Native `ttfx screensaver`: alt-screen, raw-mode any-key exit, key/signal cleanup, resize restart, hot reload, hold |
-| HTML export | `ttfx export` standalone browser player with inline ANSI SGR renderer (`export.blood`) |
+| HTML export | `ttfx export` standalone browser player with inline ANSI SGR renderer (`src/formats/export.blood`) |
 | Motion controls | `--speed`, `--plain` / `--reduced-motion`, `NO_COLOR`, `TERM=dumb`, `TTFX_REDUCED_MOTION` |
 | Blood tests | **89 pass** (`blood test .`) |
 | M0 layout/render parity | **112 / 112** golden cases byte-exact (`tools/parity/m0_check.sh`) |
@@ -38,7 +38,7 @@ All 37 ttfx effects are ported and verified — the initial 11 plus the 26 Wave 
 built on the Wave 0 particle/spanning-tree/clock/event infrastructure. Host gaps still open:
 differential TTY cell writer, shell completion, random-effect include/exclude filters, and
 `--print-completion`. TTY behaviors (raw mode, any-key exit, signals, resize restart,
-alt-screen) are implemented in `host/tty_runtime.blood` but are not yet compared against
+alt-screen) are implemented in `host/src/tty_runtime.blood` but are not yet compared against
 ttfx's PTY behavior tests. See [docs/PARITY.md](docs/PARITY.md) for the exact verification
 record and [docs/EFFECTS_PLAN.md](docs/EFFECTS_PLAN.md) for the completed roadmap.
 
@@ -117,18 +117,19 @@ More posters, the film source link and the full QA record are in
 binary (default fx engine and `TTFX_FX=0` legacy engine) on small, paragraph and large
 (46×190 cells) inputs. Full numbers are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
-The v0.3.0 rerun covers **all 37 effects** (this is a personal benchmark-curiosity project,
-not a production performance claim):
-- startup is faster than ttfx (0.46 ms vs 0.93 ms);
-- small input: Blood/legacy geomean **0.68×** (36/37 at or faster than legacy), Blood/fx **0.84×**;
-- paragraph input: Blood/legacy geomean **1.02×** (18/37 at or faster), Blood/fx **2.16×**;
-- large input: Blood/legacy geomean **1.11×** (20/37 at or faster than legacy; build-heavy
-  effects such as `waves`, `decrypt`, `pour`, `sweep`, `wipe`, `slide`, `print` beat legacy;
-  some newer event-heavy effects such as `rings`, `spotlights`, and `slice` are slower and
-  are good optimization candidates); Blood/fx geomean **5.80×** (the optimized flat-SoA fx
-  engine remains faster on pure per-frame work);
+The latest rerun covers **all 37 effects** after the broad effect-local and shared-engine
+optimization pass (byte-exact parity preserved; this is a personal benchmark-curiosity
+project, not a production performance claim):
+- startup is faster than ttfx (0.47 ms vs 0.97 ms);
+- small input: Blood/legacy geomean **0.58×** (37/37 at or faster than legacy), Blood/fx **0.70×**
+  (33/37 at or faster than fx);
+- paragraph input: Blood/legacy geomean **0.81×** (29/37 at or faster), Blood/fx **1.74×**;
+- large input: Blood/legacy geomean **0.55×** (35/37 at or faster than legacy), Blood/fx
+  **2.90×** (the optimized flat-SoA fx engine remains faster on pure per-frame work);
+  build-heavy outliers such as `rings`, `spotlights`, `slice`, `waves`, `decrypt` and
+  `laseretch` are now near or below legacy;
 - frame counts agree on all 37 effects for every input size;
-- peak RSS on the large `highlight` run: Blood **34.1 MiB**, legacy **24.6 MiB**, fx **11.5 MiB**.
+- peak RSS on the large `highlight` run: Blood **34.2 MiB**, legacy **24.4 MiB**, fx **11.6 MiB**.
 
 ## Verification
 
@@ -150,26 +151,47 @@ per ttfx's parity suites.
 
 ## Layout
 
-| File | Purpose |
+```text
+.
+├── package.blood, package.lock     Pure core package (`ttfx`, `caps: []`)
+├── workspace.blood                 Workspace: core + native host
+├── src/
+│   ├── core/                       Shared pure utilities (types, RNG, geometry, graphics, …)
+│   ├── engine/                     Input parser, engine/model, particles, spanning trees, parsers
+│   ├── effects/                    All 37 effects + the `pulse` custom-effect example
+│   ├── formats/                    `.ttfx` motion-cartridge codec and HTML exporter
+│   └── tests/                      Core, format, Wave 0 and engine tests
+├── host/
+│   ├── package.blood               Capability-gated native host package (`ttfx-cli`)
+│   └── src/                        CLI/run loop, TTY runtime, host tests and per-effect parsers
+├── tools/
+│   ├── parity/                     Golden cases/hashes and differential parity scripts
+│   ├── bench/                      All-37 benchmarks and recorded results
+│   ├── demo/                       Screensaver launcher, CLI smoke suite and GIF helper
+│   └── verify.sh                   Full local verification chain
+├── docs/                           Parity, benchmarks, architecture, custom effects, roadmap, media
+├── AGENTS.md                       Contributor/agent rules and code map
+├── CHANGELOG.md
+└── README.md
+```
+
+### Key modules
+
+| Path | Purpose |
 | --- | --- |
-| `package.blood`, `workspace.blood` | Pure core package (`caps: []`) and workspace (core + host) |
-| `host/package.blood`, `host/main.blood` | Native CLI host, capability-gated I/O, manual TTFX-compatible option parsing, dispatch and run loop |
-| `host/parse_*.blood` | Per-effect option parsers for the 26 Wave 1–4 effects |
-| `types.blood`, `pycompat.blood`, `rng.blood`, `geometry.blood`, `easing.blood`, `graphics.blood`, `hexterm.blood`, `parsers.blood` | Pure utilities |
-| `particles.blood`, `spanning_tree.blood` | Wave 0 infrastructure: particle pool and spanning-tree/link algorithms |
-| `input.blood` | ANSI-aware input preprocessor (mini terminal emulator) |
-| `model.blood` | Canvas, visuals/ANSI formatting, scenes/animation, motion/path, events, characters |
-| `engine.blood` | `EngineCtx`: parse/layout/render, firing order, paths/scenes/events stepping, clock, `NoopEffect`, `Effect` trait |
-| `recording.blood` | Pure-Blood `.ttfx` motion cartridge codec (zlib + CRC-32C + validation) |
-| `export.blood` | Pure-Blood standalone HTML player exporter |
-| `host/tty_runtime.blood` | Host TTY runtime: alt-screen, raw mode, key polling, signals, resize watch |
-| `effects_basic.blood`, `effects_motion.blood`, `effects_extra.blood`, `effects_more.blood`, `effects_<name>.blood` | All 37 ported effects (11 in the 4 baseline files + 26 per-effect files) |
-| `custom_effect.blood` | `Pulse` custom effect example + test |
-| `engine_tests.blood`, `recording_tests.blood`, `export_tests.blood`, `particles_tests.blood`, `spanning_tree_tests.blood`, `wave0_tests.blood`, `host/wave0_tests.blood` | Core engine, `.ttfx` codec, HTML export, Wave 0 and host clock-bridge tests (plus per-effect tests, 89 total) |
+| `src/core/` | Pure utilities: `types`, `pycompat`, `rng`, `geometry`, `easing`, `graphics`, `hexterm` |
+| `src/engine/` | `input` ANSI preprocessor; `model` state/visuals/scenes/motion/events; `engine` stepping/render/clock; `parsers` option helpers; `particles` and `spanning_tree` Wave 0 infrastructure |
+| `src/effects/` | `basic.blood` (`highlight`, `wipe`, `colorshift`, `randomsequence`), `motion.blood` (`expand`, `scattered`), `extra.blood` (`waves`, `middleout`, `pour`), `more.blood` (`sweep`, `decrypt`), 26 per-effect files, and `pulse.blood` (custom-effect example) |
+| `src/formats/` | `recording.blood` (`.ttfx` codec) and `export.blood` (standalone HTML player exporter) |
+| `src/tests/` | Core, engine, format, particle/spanning-tree and Wave 0 tests (plus per-effect tests; 89 total) |
+| `host/src/` | `main.blood` CLI/dispatch/run loop, `tty_runtime.blood` terminal runtime, `wave0_tests.blood`, and `parsers/<name>.blood` for the 26 per-effect option parsers |
 | `tools/parity/` | Inputs, 230 cases / 460 golden rows, M0 hashes, `check.sh`, `m0_check.sh`, `compare_ref.sh`, `stdout_check.sh` |
+| `tools/bench/` | Benchmark harness (`bench.py`), inputs and `results.json` |
 | `tools/demo/` | Ravenwood screensaver launcher, non-PTY CLI smoke suite (`smoke.sh`), GIF renderer (`make_gif.py`) |
-| `tools/verify.sh` | Full local verification chain |
-| `docs/` | `PARITY.md`, `CUSTOM_EFFECTS.md`, `EFFECTS_PLAN.md`, `BENCHMARKS.md`, `screenshots/`, `media/` |
+| `docs/` | `ARCHITECTURE.md`, `PARITY.md`, `CUSTOM_EFFECTS.md`, `EFFECTS_PLAN.md`, `BENCHMARKS.md`, `screenshots/`, `media/` |
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the module boundaries, data flow and
+where to add a new effect.
 
 ## Blood effects and capability boundary
 
@@ -186,7 +208,7 @@ per ttfx's parity suites.
 
 See [docs/CUSTOM_EFFECTS.md](docs/CUSTOM_EFFECTS.md). In short: define config + state
 structs in namespace `ttfx`, implement `Effect` (and optionally `dispatch_callback` via
-`impl Effect`), then add a subcommand parser and dispatch branch in `host/main.blood`.
+`impl Effect`), then add a subcommand parser and dispatch branch in `host/src/main.blood`.
 `pulse` is a complete worked example.
 
 ## License

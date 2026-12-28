@@ -1,0 +1,923 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// errorcorrect, ported from ttfx legacy `src/effects/errorcorrect.rs` (MIT), itself
+/// ported from TerminalTextEffects (MIT).
+namespace ttfx
+
+const ERRORCORRECT_START_BLOCKS: [str; 8] = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
+const ERRORCORRECT_END_BLOCKS: [str; 7] = ["▇", "▆", "▅", "▄", "▃", "▂", "▁"]
+
+pub struct ErrorCorrectConfig {
+    pub error_pairs: f64
+    pub swap_delay: i64
+    pub error_color: Color
+    pub correct_color: Color
+    pub movement_speed: f64
+    pub final_gradient_stops: Vec<Color>
+    pub final_gradient_steps: Vec<i64>
+    pub final_gradient_direction: GradientDirection
+}
+
+pub fn ErrorCorrectConfig.default() -> ErrorCorrectConfig {
+    let stops: Vec<Color> = []
+    stops.push(hex_or("8A008A"))
+    stops.push(hex_or("00D1FF"))
+    stops.push(hex_or("FFFFFF"))
+    ErrorCorrectConfig {
+        error_pairs: 0.1,
+        swap_delay: 6i64,
+        error_color: hex_or("e74c3c"),
+        correct_color: hex_or("45bf55"),
+        movement_speed: 0.9,
+        final_gradient_stops: stops,
+        final_gradient_steps: [12i64].to_vec(),
+        final_gradient_direction: GradientDirection.Vertical,
+    }
+}
+
+pub struct ErrorCorrect {
+    pub config: ErrorCorrectConfig
+    swapped: Vec<(u32, u32)>
+    swapped_head: u64
+    swap_delay: i64
+    character_final_color_map: Vec<Option<ColorPair>>
+    error_scene_slots: Vec<u64>
+}
+
+pub fn ErrorCorrect.new(config: ErrorCorrectConfig) -> ErrorCorrect {
+    ErrorCorrect {
+        config: config.clone(),
+        swapped: [],
+        swapped_head: 0u64,
+        swap_delay: 0i64,
+        character_final_color_map: [],
+        error_scene_slots: [],
+    }
+}
+
+/// Build-time caches shared across swapped characters.
+struct ErrorBuildCache {
+    block_start_vis: Vec<u32>
+    block_end_vis: Vec<u32>
+    error_block_vis: u32
+    correcting_vis: Vec<u32>
+    error_sym_vis: Vec<(str, u32)>
+    white_sym_vis: Vec<(str, u32)>
+    final_spectra: Vec<(Color, Vec<Color>)>
+}
+
+fn errorcorrect_effective_params(
+    p_in: VisualParams, pre_override: bool, pre_colors: ColorPair, pre_bold: bool,
+) -> VisualParams {
+    let p: VisualParams = p_in
+    if pre_override {
+        p.colors = .Some(pre_colors)
+        if pre_bold { p.bold = true }
+    }
+    p
+}
+
+priv fn errorcorrect_new_scene(
+    mut ctx: EngineCtx, id: u32, is_looping: bool, sync: Option<SyncMetric>, ease: Option<Easing>,
+    move scene_id_in: str, uses_pre: bool,
+) -> u64 {
+    let idx: u64 = id.to_u64()
+    let scn_len: u64 = ctx.arena[idx].animation.scenes.len()
+    let scene_id: str = if scene_id_in.len() == 0u64 {
+        "${scn_len}"
+    } else {
+        scene_id_in
+    }
+    let no_color: bool = ctx.arena[idx].animation.no_color
+    let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+    let pre_opt: Option<ColorPair> = if ctx.arena[idx].animation.existing_color_handling is ExistingColorHandling.Always && uses_pre {
+        .Some(ColorPair.new(
+            ctx.arena[idx].animation.input_fg_color,
+            ctx.arena[idx].animation.input_bg_color,
+        ))
+    } else {
+        .None
+    }
+    let pre_bold: bool = ctx.arena[idx].animation.input_bold
+    let has_pre: bool = pre_opt is .Some(_)
+    let scene: Scene = Scene {
+        scene_id: scene_id,
+        is_looping: is_looping,
+        sync: sync,
+        ease: ease,
+        no_color: no_color,
+        use_xterm_colors: use_xterm,
+        all_frames: [],
+        frames: [],
+        frame_head: 0u64,
+        played_frames: [],
+        frame_index_map: [],
+        easing_total_steps: 0i64,
+        easing_current_step: 0i64,
+        preexisting_colors: pre_opt,
+        preexisting_bold: if has_pre { pre_bold } else { false },
+    }
+    let slot: u64 = scn_len
+    ctx.arena[idx].animation.scenes.push(scene)
+    slot
+}
+
+priv fn errorcorrect_reserve_scene(
+    mut ctx: EngineCtx, id: u32, slot: u64, frames_n: u64, map_n: u64,
+) {
+    let idx: u64 = id.to_u64()
+    ctx.arena[idx].animation.scenes[slot].all_frames.reserve(frames_n)
+    ctx.arena[idx].animation.scenes[slot].frames.reserve(frames_n)
+    let _ = map_n
+}
+
+priv fn errorcorrect_push_visual(
+    mut ctx: EngineCtx, id: u32, slot: u64, visual: u32, duration: i64,
+) {
+    let idx: u64 = id.to_u64()
+    let frame_index: u64 = ctx.arena[idx].animation.scenes[slot].all_frames.len()
+    ctx.arena[idx].animation.scenes[slot].all_frames.push(
+        Frame { visual: visual, duration: duration, ticks_elapsed: 0i64 },
+    )
+    ctx.arena[idx].animation.scenes[slot].frames.push(frame_index)
+    ctx.arena[idx].animation.scenes[slot].easing_total_steps += duration
+}
+
+/// Scene.add_frame at a known slot, applying the scene's preexisting override.
+priv fn errorcorrect_add_frame_eff(
+    mut ctx: EngineCtx, id: u32, slot: u64, symbol: str, duration: i64, params: VisualParams,
+) -> bool {
+    let idx: u64 = id.to_u64()
+    if duration < 1i64 { return false }
+    let p: VisualParams = params
+    let pre_opt: Option<ColorPair> = ctx.arena[idx].animation.scenes[slot].preexisting_colors
+    if pre_opt is .Some(pre) { p.colors = .Some(pre) }
+    if ctx.arena[idx].animation.scenes[slot].preexisting_bold { p.bold = true }
+    let no_color: bool = ctx.arena[idx].animation.scenes[slot].no_color
+    let use_xterm: bool = ctx.arena[idx].animation.scenes[slot].use_xterm_colors
+    let visual: u32 = ctx.visuals.intern(symbol, p, no_color, use_xterm)
+    errorcorrect_push_visual(mut ctx, id, slot, visual, duration)
+    true
+}
+
+/// Scene.scene_activate at a known slot (effects register no SceneActivated hooks).
+priv fn errorcorrect_activate_scene_slot(
+    mut ctx: EngineCtx, id: u32, slot: u64, scene_id: str,
+) {
+    let idx: u64 = id.to_u64()
+    let valid: bool = slot < ctx.arena[idx].animation.scenes.len()
+        && ctx.arena[idx].animation.scenes[slot].scene_id == scene_id
+    if !valid {
+        let _ = ctx.arena[idx].animation.scene_activate(scene_id)
+        return
+    }
+    let visual: Option<u32> = ctx.arena[idx].animation.scenes[slot].activate()
+    match visual {
+        .Some(vis) => {
+            ctx.arena[idx].animation.active_scene = .Some(scene_id.clone())
+            ctx.arena[idx].animation.active_scene_slot = .Some(slot)
+            ctx.arena[idx].animation.active_scene_current_step = 0i64
+            ctx.arena[idx].animation.current_character_visual = vis
+        }
+        .None => {},
+    }
+}
+
+/// Scene.apply_gradient for a single-symbol scene (used by dynamic final scenes).
+priv fn errorcorrect_apply_gradient_slot(
+    mut ctx: EngineCtx, id: u32, slot: u64, symbol: str, duration: i64,
+    fg_colors: [Color], bg_colors: [Color],
+) -> bool {
+    let fg_has: bool = fg_colors.len() > 0u64
+    let bg_has: bool = bg_colors.len() > 0u64
+    if !fg_has && !bg_has { return false }
+    if fg_has && !bg_has {
+        let i: u64 = 0u64
+        while i < fg_colors.len() {
+            let params: VisualParams = color_pair_params(ColorPair.new(.Some(fg_colors[i]), .None))
+            if !errorcorrect_add_frame_eff(mut ctx, id, slot, symbol.clone(), duration, params) {
+                return false
+            }
+            i += 1u64
+        }
+        return true
+    }
+    if bg_has && !fg_has {
+        let i: u64 = 0u64
+        while i < bg_colors.len() {
+            let params: VisualParams = color_pair_params(ColorPair.new(.None, .Some(bg_colors[i])))
+            if !errorcorrect_add_frame_eff(mut ctx, id, slot, symbol.clone(), duration, params) {
+                return false
+            }
+            i += 1u64
+        }
+        return true
+    }
+    let fg_len: u64 = fg_colors.len()
+    let bg_len: u64 = bg_colors.len()
+    let fg_larger: bool = fg_len >= bg_len
+    let larger_len: u64 = if fg_larger { fg_len } else { bg_len }
+    let smaller_len: u64 = if fg_larger { bg_len } else { fg_len }
+    let pairs: Vec<ColorPair> = Vec.with_capacity<ColorPair>(larger_len)
+    let st0 = CyclicState {
+        overflow_count: larger_len % smaller_len, overflow_used: false,
+        smaller_index: 0u64, current_repeat_factor: 0u64,
+    }
+    let i: u64 = 0u64
+    while i < larger_len {
+        let sidx: u64 = st0.next_pair(larger_len, smaller_len)
+        if fg_larger {
+            pairs.push(ColorPair.new(.Some(fg_colors[i]), .Some(bg_colors[sidx])))
+        } else {
+            pairs.push(ColorPair.new(.Some(fg_colors[sidx]), .Some(bg_colors[i])))
+        }
+        i += 1u64
+    }
+    let j: u64 = 0u64
+    while j < pairs.len() {
+        let params: VisualParams = color_pair_params(pairs[j])
+        if !errorcorrect_add_frame_eff(mut ctx, id, slot, symbol.clone(), duration, params) {
+            return false
+        }
+        j += 1u64
+    }
+    true
+}
+
+/// Activate a known non-empty scene slot (reads its stored scene_id).
+priv fn errorcorrect_activate_slot(mut ctx: EngineCtx, id: u32, slot: u64) {
+    let idx: u64 = id.to_u64()
+    if slot >= ctx.arena[idx].animation.scenes.len() { return }
+    let visual: Option<u32> = ctx.arena[idx].animation.scenes[slot].activate()
+    match visual {
+        .Some(vis) => {
+            let sid: str = ctx.arena[idx].animation.scenes[slot].scene_id.clone()
+            ctx.arena[idx].animation.active_scene = .Some(sid)
+            ctx.arena[idx].animation.active_scene_slot = .Some(slot)
+            ctx.arena[idx].animation.active_scene_current_step = 0i64
+            ctx.arena[idx].animation.current_character_visual = vis
+        }
+        .None => {},
+    }
+}
+
+/// Install the five fixed errorcorrect event entries on a fresh handler.
+priv fn errorcorrect_install_events(
+    mut ctx: EngineCtx, id: u32, first_id: str, last_id: str,
+    correcting_id: str, final_id: str,
+) -> bool {
+    let idx: u64 = id.to_u64()
+    if ctx.arena[idx].event_handler.registered_events.len() > 0u64 {
+        if !ctx.register_event(id, Event.SceneComplete, CallerKey.Scene("error"),
+            EventAction.ActivateScene(first_id.clone())) {
+            return false
+        }
+        if !ctx.register_event(id, Event.SceneComplete, CallerKey.Scene(first_id.clone()),
+            EventAction.ActivateScene(correcting_id.clone())) {
+            return false
+        }
+        if !ctx.register_event(id, Event.SceneComplete, CallerKey.Scene(first_id.clone()),
+            EventAction.ActivatePath("input_coord")) {
+            return false
+        }
+        if !ctx.register_event(id, Event.PathActivated, CallerKey.Path("input_coord"),
+            EventAction.SetLayer(1i64)) {
+            return false
+        }
+        if !ctx.register_event(id, Event.PathComplete, CallerKey.Path("input_coord"),
+            EventAction.SetLayer(0i64)) {
+            return false
+        }
+        if !ctx.register_event(id, Event.PathComplete, CallerKey.Path("input_coord"),
+            EventAction.ActivateScene(last_id.clone())) {
+            return false
+        }
+        if !ctx.register_event(id, Event.SceneComplete, CallerKey.Scene(last_id.clone()),
+            EventAction.ActivateScene(final_id.clone())) {
+            return false
+        }
+        return true
+    }
+    let e0: RegisteredEvent = RegisteredEvent {
+        event: Event.SceneComplete,
+        caller: CallerKey.Scene("error"),
+        actions: [EventAction.ActivateScene(first_id.clone())].to_vec(),
+    }
+    let e1: RegisteredEvent = RegisteredEvent {
+        event: Event.SceneComplete,
+        caller: CallerKey.Scene(first_id.clone()),
+        actions: [
+            EventAction.ActivateScene(correcting_id.clone()),
+            EventAction.ActivatePath("input_coord"),
+        ].to_vec(),
+    }
+    let e2: RegisteredEvent = RegisteredEvent {
+        event: Event.PathActivated,
+        caller: CallerKey.Path("input_coord"),
+        actions: [EventAction.SetLayer(1i64)].to_vec(),
+    }
+    let e3: RegisteredEvent = RegisteredEvent {
+        event: Event.PathComplete,
+        caller: CallerKey.Path("input_coord"),
+        actions: [
+            EventAction.SetLayer(0i64),
+            EventAction.ActivateScene(last_id.clone()),
+        ].to_vec(),
+    }
+    let e4: RegisteredEvent = RegisteredEvent {
+        event: Event.SceneComplete,
+        caller: CallerKey.Scene(last_id.clone()),
+        actions: [EventAction.ActivateScene(final_id.clone())].to_vec(),
+    }
+    ctx.arena[idx].event_handler.registered_events = [e0, e1, e2, e3, e4].to_vec()
+    ctx.arena[idx].event_handler.subscribed = 76u8
+    true
+}
+
+fn errorcorrect_configure_swapped_character(
+    mut e: ErrorCorrect, mut ctx: EngineCtx, mut cache: ErrorBuildCache, id: u32,
+    correcting_colors: [Color],
+) -> bool {
+    let error_color: Color = e.config.error_color
+    let correct_color: Color = e.config.correct_color
+    let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+    let idx: u64 = id.to_u64()
+    let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+    let input_fg: Option<Color> = ctx.arena[idx].animation.input_fg_color
+    let input_bg: Option<Color> = ctx.arena[idx].animation.input_bg_color
+    let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+    let no_color: bool = ctx.arena[idx].animation.no_color
+    let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+    let pre_override: bool =
+        ctx.arena[idx].animation.existing_color_handling is ExistingColorHandling.Always
+        && uses_pre
+    let pre_colors: ColorPair = ColorPair.new(
+        ctx.arena[idx].animation.input_fg_color,
+        ctx.arena[idx].animation.input_bg_color,
+    )
+    let pre_bold: bool = ctx.arena[idx].animation.input_bold
+    ctx.arena[idx].animation.scenes.reserve(6u64)
+    let first_slot: u64 = errorcorrect_new_scene(
+        mut ctx, id, false, .None, .None, "", uses_pre,
+    )
+    let last_slot: u64 = errorcorrect_new_scene(
+        mut ctx, id, false, .None, .None, "", uses_pre,
+    )
+
+    errorcorrect_reserve_scene(mut ctx, id, first_slot, 8u64, 24u64)
+    errorcorrect_reserve_scene(mut ctx, id, last_slot, 7u64, 21u64)
+    let err_p: VisualParams = color_pair_params(ColorPair.new(.Some(error_color), .None))
+    let corr_p: VisualParams = color_pair_params(ColorPair.new(.Some(correct_color), .None))
+
+    if pre_override {
+        let i: u64 = 0u64
+        while i < 8u64 {
+            let p: VisualParams = errorcorrect_effective_params(err_p, true, pre_colors, pre_bold)
+            let vis: u32 = ctx.visuals.intern(ERRORCORRECT_START_BLOCKS[i].clone(), p, no_color, use_xterm)
+            errorcorrect_push_visual(mut ctx, id, first_slot, vis, 3i64)
+            i += 1u64
+        }
+    } else {
+        let i: u64 = 0u64
+        while i < 8u64 {
+            errorcorrect_push_visual(mut ctx, id, first_slot, cache.block_start_vis[i], 3i64)
+            i += 1u64
+        }
+    }
+
+    let final_colors: ColorPair = match e.character_final_color_map[idx] {
+        .Some(cp) => cp,
+        .None => return false,
+    }
+    if dynamic {
+        if pre_override {
+            let i: u64 = 0u64
+            while i < 6u64 {
+                let p: VisualParams = errorcorrect_effective_params(corr_p, true, pre_colors, pre_bold)
+                let vis: u32 = ctx.visuals.intern(ERRORCORRECT_END_BLOCKS[i].clone(), p, no_color, use_xterm)
+                errorcorrect_push_visual(mut ctx, id, last_slot, vis, 3i64)
+                i += 1u64
+            }
+            let p2: VisualParams = errorcorrect_effective_params(
+                color_pair_params(final_colors), true, pre_colors, pre_bold,
+            )
+            let vis2: u32 = ctx.visuals.intern(ERRORCORRECT_END_BLOCKS[6].clone(), p2, no_color, use_xterm)
+            errorcorrect_push_visual(mut ctx, id, last_slot, vis2, 3i64)
+        } else {
+            let i: u64 = 0u64
+            while i < 6u64 {
+                errorcorrect_push_visual(mut ctx, id, last_slot, cache.block_end_vis[i], 3i64)
+                i += 1u64
+            }
+            let p2: VisualParams = color_pair_params(final_colors)
+            if !errorcorrect_add_frame_eff(
+                mut ctx, id, last_slot, ERRORCORRECT_END_BLOCKS[6].clone(), 3i64, p2,
+            ) { return false }
+        }
+    } else {
+        if pre_override {
+            let i: u64 = 0u64
+            while i < 7u64 {
+                let p: VisualParams = errorcorrect_effective_params(corr_p, true, pre_colors, pre_bold)
+                let vis: u32 = ctx.visuals.intern(ERRORCORRECT_END_BLOCKS[i].clone(), p, no_color, use_xterm)
+                errorcorrect_push_visual(mut ctx, id, last_slot, vis, 3i64)
+                i += 1u64
+            }
+        } else {
+            let i: u64 = 0u64
+            while i < 7u64 {
+                errorcorrect_push_visual(mut ctx, id, last_slot, cache.block_end_vis[i], 3i64)
+                i += 1u64
+            }
+        }
+    }
+
+    let initial_slot: u64 = errorcorrect_new_scene(
+        mut ctx, id, false, .None, .None, "", uses_pre,
+    )
+    errorcorrect_reserve_scene(mut ctx, id, initial_slot, 1u64, 1u64)
+    let initial_vis: u32 = if pre_override {
+        let p: VisualParams = errorcorrect_effective_params(err_p, true, pre_colors, pre_bold)
+        ctx.visuals.intern(input_symbol, p, no_color, use_xterm)
+    } else {
+        let cached: Option<u32> = .None
+        let q: u64 = 0u64
+        while q < cache.error_sym_vis.len() {
+            if cache.error_sym_vis[q].0 == input_symbol {
+                cached = .Some(cache.error_sym_vis[q].1)
+                break
+            }
+            q += 1u64
+        }
+        match cached {
+            .Some(v) => v,
+            .None => {
+                let v: u32 = ctx.visuals.intern(input_symbol, err_p, no_color, use_xterm)
+                cache.error_sym_vis.push((input_symbol.clone(), v))
+                v
+            }
+        }
+    }
+    errorcorrect_push_visual(mut ctx, id, initial_slot, initial_vis, 1i64)
+    errorcorrect_activate_slot(mut ctx, id, initial_slot)
+
+    let error_slot: u64 = errorcorrect_new_scene(
+        mut ctx, id, false, .None, .None, "error", uses_pre,
+    )
+    let white: Color = hex_or("ffffff")
+    let white_p: VisualParams = color_pair_params(ColorPair.new(.Some(white), .None))
+    let error_block_vis: u32 = if pre_override {
+        let p: VisualParams = errorcorrect_effective_params(err_p, true, pre_colors, pre_bold)
+        ctx.visuals.intern("▓", p, no_color, use_xterm)
+    } else {
+        cache.error_block_vis
+    }
+    let white_vis: u32 = if pre_override {
+        let p: VisualParams = errorcorrect_effective_params(white_p, true, pre_colors, pre_bold)
+        ctx.visuals.intern(input_symbol, p, no_color, use_xterm)
+    } else {
+        let cached: Option<u32> = .None
+        let q: u64 = 0u64
+        while q < cache.white_sym_vis.len() {
+            if cache.white_sym_vis[q].0 == input_symbol {
+                cached = .Some(cache.white_sym_vis[q].1)
+                break
+            }
+            q += 1u64
+        }
+        match cached {
+            .Some(v) => v,
+            .None => {
+                let v: u32 = ctx.visuals.intern(input_symbol, white_p, no_color, use_xterm)
+                cache.white_sym_vis.push((input_symbol.clone(), v))
+                v
+            }
+        }
+    }
+    errorcorrect_reserve_scene(mut ctx, id, error_slot, 20u64, 60u64)
+    let n: u64 = 0u64
+    while n < 10u64 {
+        errorcorrect_push_visual(mut ctx, id, error_slot, error_block_vis, 3i64)
+        errorcorrect_push_visual(mut ctx, id, error_slot, white_vis, 3i64)
+        n += 1u64
+    }
+    if idx < e.error_scene_slots.len() { e.error_scene_slots[idx] = error_slot }
+
+    let correcting_slot: u64 = errorcorrect_new_scene(
+        mut ctx, id, false, .Some(SyncMetric.Distance), .None, "", uses_pre,
+    )
+    let corr_n: u64 = correcting_colors.len()
+    if corr_n == 0u64 { return false }
+    errorcorrect_reserve_scene(mut ctx, id, correcting_slot, corr_n, corr_n * 3u64)
+    let corr_block_vis: u32 = if pre_override {
+        let p: VisualParams = errorcorrect_effective_params(corr_p, true, pre_colors, pre_bold)
+        ctx.visuals.intern("█", p, no_color, use_xterm)
+    } else {
+        0u32
+    }
+    let ci: u64 = 0u64
+    while ci < corr_n {
+        let vis: u32 = if pre_override {
+            corr_block_vis
+        } else {
+            cache.correcting_vis[ci]
+        }
+        errorcorrect_push_visual(mut ctx, id, correcting_slot, vis, 3i64)
+        ci += 1u64
+    }
+
+    let _final_slot: u64 = if dynamic {
+        let dyn_slot: u64 = errorcorrect_new_scene(
+            mut ctx, id, false, .None, .None, "", uses_pre,
+        )
+        let fg_colors: Vec<Color> = match input_fg {
+            .Some(fg) => match Gradient.with_steps([correct_color, fg], 10i64, false) {
+                .Some(g) => g.spectrum,
+                .None => return false,
+            },
+            .None => [],
+        }
+        let bg_colors: Vec<Color> = match input_bg {
+            .Some(bg) => match Gradient.with_steps([correct_color, bg], 10i64, false) {
+                .Some(g) => g.spectrum,
+                .None => return false,
+            },
+            .None => [],
+        }
+        if fg_colors.len() > 0u64 || bg_colors.len() > 0u64 {
+            let frames_n: u64 = if fg_colors.len() >= bg_colors.len() {
+                fg_colors.len()
+            } else {
+                bg_colors.len()
+            };
+            errorcorrect_reserve_scene(mut ctx, id, dyn_slot, frames_n, frames_n * 3u64)
+            if !errorcorrect_apply_gradient_slot(
+                mut ctx, id, dyn_slot, input_symbol.clone(), 3i64, fg_colors, bg_colors,
+            ) {
+                return false
+            }
+        } else {
+            errorcorrect_reserve_scene(mut ctx, id, dyn_slot, 1u64, 3u64)
+            let params: VisualParams = color_pair_params(ColorPair.default())
+            if !errorcorrect_add_frame_eff(
+                mut ctx, id, dyn_slot, input_symbol.clone(), 3i64, params,
+            ) { return false }
+        }
+        dyn_slot
+    } else {
+        let final_fg: Color = match final_colors.fg_color {
+            .Some(c) => c,
+            .None => return false,
+        };
+        let found_spec: Option<u64> = .None
+        let q: u64 = 0u64
+        while q < cache.final_spectra.len() {
+            if cache.final_spectra[q].0 == final_fg {
+                found_spec = .Some(q)
+                break
+            }
+            q += 1u64
+        }
+        let spec_idx: u64 = match found_spec {
+            .Some(i) => i,
+            .None => {
+                let g: Gradient = match Gradient.with_steps(
+                    [correct_color, final_fg], 10i64, false,
+                ) {
+                    .Some(gr) => gr,
+                    .None => return false,
+                };
+                cache.final_spectra.push((final_fg, g.spectrum.clone()))
+                cache.final_spectra.len() - 1u64
+            }
+        };
+        let spec_len: u64 = cache.final_spectra[spec_idx].1.len()
+        let final_slot: u64 = errorcorrect_new_scene(
+            mut ctx, id, false, .None, .None, "", uses_pre,
+        )
+        errorcorrect_reserve_scene(mut ctx, id, final_slot, spec_len, spec_len * 3u64)
+        if pre_override {
+            let p: VisualParams = errorcorrect_effective_params(
+                color_pair_params(final_colors), true, pre_colors, pre_bold,
+            )
+            let vis: u32 = ctx.visuals.intern(input_symbol, p, no_color, use_xterm)
+            let k: u64 = 0u64
+            while k < spec_len {
+                errorcorrect_push_visual(mut ctx, id, final_slot, vis, 3i64)
+                k += 1u64
+            }
+        } else {
+            let k: u64 = 0u64
+            while k < spec_len {
+                let c: Color = cache.final_spectra[spec_idx].1[k]
+                let p: VisualParams = color_pair_params(ColorPair.new(.Some(c), .None))
+                let vis: u32 = ctx.visuals.intern(input_symbol, p, no_color, use_xterm)
+                errorcorrect_push_visual(mut ctx, id, final_slot, vis, 3i64)
+                k += 1u64
+            }
+        }
+        final_slot
+    };
+    true
+}
+
+/// Order-preserving k-th remaining selection via block counts (replaces
+/// shifting Vec.remove(0..n) in the pair-draw loop).
+struct ErrorRemaining {
+    items: Vec<u32>
+    present: Vec<u8>
+    block_counts: Vec<u32>
+    block_size: u64
+}
+
+priv fn errorcorrect_remaining_take_kth(mut rem: ErrorRemaining, k_in: i64) -> u32 {
+    let bs: u64 = rem.block_size
+    let mut_rem: u64 = k_in.to_u64()
+    let bi: u64 = 0u64
+    while bi < rem.block_counts.len() {
+        let c: u64 = rem.block_counts[bi].to_u64()
+        if mut_rem < c { break }
+        mut_rem -= c
+        bi += 1u64
+    }
+    let start: u64 = bi * bs
+    let end: u64 = if start + bs < rem.present.len() { start + bs } else { rem.present.len() }
+    let i: u64 = start
+    while i < end {
+        if rem.present[i] == 1u8 {
+            if mut_rem == 0u64 {
+                rem.present[i] = 0u8
+                rem.block_counts[bi] -= 1u32
+                return rem.items[i]
+            }
+            mut_rem -= 1u64
+        }
+        i += 1u64
+    }
+    0u32
+}
+
+impl Effect for ErrorCorrect {
+    fn build(mut e: ErrorCorrect, mut ctx: EngineCtx) -> Option<EngineError> {
+        let cfg: ErrorCorrectConfig = e.config.clone()
+        let final_gradient: Gradient = match Gradient.new(
+            cfg.final_gradient_stops, cfg.final_gradient_steps, false, false,
+        ) {
+            .Some(g) => g,
+            .None => return error_other("invalid final gradient"),
+        }
+        let mapping: CoordColorMap = match final_gradient.build_coordinate_color_mapping(
+            ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left, ctx.canvas.text_right,
+            cfg.final_gradient_direction,
+        ) {
+            .Some(m) => m,
+            .None => return error_other("invalid gradient mapping"),
+        }
+        let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        let characters: Vec<u32> = ctx.get_characters(
+            CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+        )
+        e.character_final_color_map = Vec.filled<Option<ColorPair>>(ctx.arena.len(), .None)
+        e.error_scene_slots = Vec.filled<u64>(ctx.arena.len(), 0u64)
+        let ci: u64 = 0u64
+        while ci < characters.len() {
+            let id: u32 = characters[ci]
+            let idx: u64 = id.to_u64()
+            let final_colors: ColorPair = if dynamic {
+                ColorPair.new(
+                    ctx.arena[idx].animation.input_fg_color,
+                    ctx.arena[idx].animation.input_bg_color,
+                )
+            } else {
+                let input_coord: Coord = ctx.arena[idx].input_coord
+                match mapping.get(input_coord) {
+                    .Some(c) => ColorPair.new(.Some(c), .None),
+                    .None => return error_other("missing gradient coordinate"),
+                }
+            }
+            e.character_final_color_map[idx] = .Some(final_colors)
+            ci += 1u64
+        }
+        // Draw swapped pairs first (RNG-only; no other build step consumes RNG).
+        let input_chars: Vec<u32> = ctx.input_characters.clone()
+        let rem_n: u64 = input_chars.len()
+        let bs: u64 = 128u64
+        let nblocks: u64 = if rem_n == 0u64 { 0u64 } else { (rem_n + bs - 1u64) / bs }
+        let block_counts: Vec<u32> = Vec.with_capacity<u32>(nblocks)
+        let bbi: u64 = 0u64
+        while bbi < nblocks {
+            let bstart: u64 = bbi * bs
+            let bend: u64 = if bstart + bs < rem_n { bstart + bs } else { rem_n }
+            block_counts.push((bend - bstart).to_u32())
+            bbi += 1u64
+        }
+        let remaining: ErrorRemaining = ErrorRemaining {
+            items: input_chars,
+            present: Vec.filled<u8>(rem_n, 1u8),
+            block_counts: block_counts,
+            block_size: bs,
+        }
+        let swapped_flags: Vec<u8> = Vec.filled<u8>(ctx.arena.len(), 0u8)
+        let pairs: Vec<(u32, u32)> = []
+        let pair_count: i64 = (cfg.error_pairs * characters.len().to_f64()).to_i64()
+        let rem_count: u64 = rem_n
+        let p: i64 = 0i64
+        while p < pair_count {
+            if rem_count < 2u64 { break }
+            let rng1: Rng = ctx.rng
+            let index1: i64 = rng1.randrange(0i64, rem_count.to_i64())
+            ctx.rng = rng1
+            let char1: u32 = errorcorrect_remaining_take_kth(mut remaining, index1)
+            rem_count -= 1u64
+            let rng2: Rng = ctx.rng
+            let index2: i64 = rng2.randrange(0i64, rem_count.to_i64())
+            ctx.rng = rng2
+            let char2: u32 = errorcorrect_remaining_take_kth(mut remaining, index2)
+            rem_count -= 1u64
+            pairs.push((char1, char2))
+            let i1: u64 = char1.to_u64()
+            let i2: u64 = char2.to_u64()
+            if i1 < swapped_flags.len() { swapped_flags[i1] = 1u8 }
+            if i2 < swapped_flags.len() { swapped_flags[i2] = 1u8 }
+            p += 1i64
+        }
+
+        ci = 0u64
+        while ci < characters.len() {
+            let id: u32 = characters[ci]
+            let idx: u64 = id.to_u64()
+            let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+            let spawn_slot: u64 = errorcorrect_new_scene(
+                mut ctx, id, false, .None, .None, "", uses_pre,
+            )
+            if idx >= swapped_flags.len() || swapped_flags[idx] == 0u8 {
+                let spawn_colors: ColorPair = match e.character_final_color_map[idx] {
+                    .Some(cp) => cp,
+                    .None => return error_other("missing final color"),
+                }
+                let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+                errorcorrect_reserve_scene(mut ctx, id, spawn_slot, 1u64, 1u64)
+                let params: VisualParams = color_pair_params(spawn_colors)
+                if !errorcorrect_add_frame_eff(
+                    mut ctx, id, spawn_slot, input_symbol, 1i64, params,
+                ) {
+                    return error_other("add_frame failed")
+                }
+                errorcorrect_activate_slot(mut ctx, id, spawn_slot)
+            }
+            ctx.set_character_visibility(id, true)
+            ci += 1u64
+        }
+
+        let correcting_gradient: Gradient = match Gradient.with_steps(
+            [cfg.error_color, cfg.correct_color], 10i64, false,
+        ) {
+            .Some(g) => g,
+            .None => return error_other("invalid correcting gradient"),
+        };
+        let cache: ErrorBuildCache = ErrorBuildCache {
+            block_start_vis: [],
+            block_end_vis: [],
+            error_block_vis: 0u32,
+            correcting_vis: [],
+            error_sym_vis: [],
+            white_sym_vis: [],
+            final_spectra: [],
+        }
+        let no_color_cfg: bool = ctx.config.no_color
+        let use_xterm_cfg: bool = ctx.config.xterm_colors
+        let err_p0: VisualParams = color_pair_params(ColorPair.new(.Some(cfg.error_color), .None))
+        let corr_p0: VisualParams = color_pair_params(ColorPair.new(.Some(cfg.correct_color), .None))
+        let bi: u64 = 0u64
+        while bi < 8u64 {
+            cache.block_start_vis.push(
+                ctx.visuals.intern(ERRORCORRECT_START_BLOCKS[bi].clone(), err_p0, no_color_cfg, use_xterm_cfg),
+            )
+            bi += 1u64
+        }
+        bi = 0u64
+        while bi < 7u64 {
+            cache.block_end_vis.push(
+                ctx.visuals.intern(ERRORCORRECT_END_BLOCKS[bi].clone(), corr_p0, no_color_cfg, use_xterm_cfg),
+            )
+            bi += 1u64
+        }
+        cache.error_block_vis = ctx.visuals.intern("▓", err_p0, no_color_cfg, use_xterm_cfg)
+        let si: u64 = 0u64
+        while si < correcting_gradient.spectrum.len() {
+            let c: Color = correcting_gradient.spectrum[si]
+            let p2: VisualParams = color_pair_params(ColorPair.new(.Some(c), .None))
+            cache.correcting_vis.push(
+                ctx.visuals.intern("█", p2, no_color_cfg, use_xterm_cfg),
+            )
+            si += 1u64
+        }
+
+        let pi: u64 = 0u64
+        while pi < pairs.len() {
+            let pair: (u32, u32) = pairs[pi]
+            let char1: u32 = pair.0
+            let char2: u32 = pair.1
+            let char1_input_coord: Coord = ctx.arena[char1.to_u64()].input_coord
+            let char2_input_coord: Coord = ctx.arena[char2.to_u64()].input_coord
+            if cfg.movement_speed <= 0.0 { return error_other("could not create motion path") }
+            {
+                let cidx: u64 = char1.to_u64()
+                ctx.arena[cidx].motion.set_coordinate(char2_input_coord)
+                let path: Path = Path {
+                    path_id: "input_coord", waypoint_ids_dense: false, speed: cfg.movement_speed, ease: .None, layer: .None,
+                    hold_time: 0i64, loop_: false, segments: [],
+                    waypoints: [Waypoint {
+                        waypoint_id: "0", coord: char1_input_coord, bezier_control: [],
+                    }].to_vec(),
+                    total_distance: 0.0, current_step: 0i64, max_steps: 0i64,
+                    hold_time_remaining: 0i64, last_distance_reached: 0.0,
+                    origin_segment: .None, origin_waypoint: .None,
+                }
+                ctx.arena[cidx].motion.paths.push(path)
+            }
+            {
+                let cidx: u64 = char2.to_u64()
+                ctx.arena[cidx].motion.set_coordinate(char1_input_coord)
+                let path: Path = Path {
+                    path_id: "input_coord", waypoint_ids_dense: false, speed: cfg.movement_speed, ease: .None, layer: .None,
+                    hold_time: 0i64, loop_: false, segments: [],
+                    waypoints: [Waypoint {
+                        waypoint_id: "0", coord: char2_input_coord, bezier_control: [],
+                    }].to_vec(),
+                    total_distance: 0.0, current_step: 0i64, max_steps: 0i64,
+                    hold_time_remaining: 0i64, last_distance_reached: 0.0,
+                    origin_segment: .None, origin_waypoint: .None,
+                }
+                ctx.arena[cidx].motion.paths.push(path)
+            }
+            e.swapped.push((char1, char2))
+            if !errorcorrect_configure_swapped_character(
+                mut e, mut ctx, mut cache, char1, correcting_gradient.spectrum,
+            ) {
+                return error_other("configure swapped character failed")
+            }
+            if !errorcorrect_configure_swapped_character(
+                mut e, mut ctx, mut cache, char2, correcting_gradient.spectrum,
+            ) {
+                return error_other("configure swapped character failed")
+            }
+            pi += 1u64
+        }
+        .None
+    }
+
+    fn next_frame(mut e: ErrorCorrect, mut ctx: EngineCtx) -> Option<str> {
+        if e.swapped_head < e.swapped.len() && e.swap_delay == 0i64 {
+            let pair: (u32, u32) = e.swapped[e.swapped_head]
+            e.swapped_head += 1u64
+            let char1: u32 = pair.0
+            let char2: u32 = pair.1
+            let idx1: u64 = char1.to_u64()
+            if ctx.arena[idx1].event_handler.registered_events.len() == 0u64 {
+                let _ = errorcorrect_install_events(mut ctx, char1, "1", "2", "5", "6")
+            }
+            let slot1: u64 = if idx1 < e.error_scene_slots.len() { e.error_scene_slots[idx1] } else { 0u64 }
+            errorcorrect_activate_scene_slot(mut ctx, char1, slot1, "error")
+            ctx.active_insert(char1)
+            let idx2: u64 = char2.to_u64()
+            if ctx.arena[idx2].event_handler.registered_events.len() == 0u64 {
+                let _ = errorcorrect_install_events(mut ctx, char2, "1", "2", "5", "6")
+            }
+            let slot2: u64 = if idx2 < e.error_scene_slots.len() { e.error_scene_slots[idx2] } else { 0u64 }
+            errorcorrect_activate_scene_slot(mut ctx, char2, slot2, "error")
+            ctx.active_insert(char2)
+            e.swap_delay = e.config.swap_delay
+        } else if e.swap_delay != 0i64 {
+            e.swap_delay -= 1i64
+        }
+        if ctx.active_characters.len() > 0u64 {
+            EngineCtx.update<ErrorCorrect>(mut ctx, mut e)
+            return .Some(ctx.frame())
+        }
+        .None
+    }
+}
+
+test "errorcorrect defaults and first frame render" {
+    let cfg = ErrorCorrectConfig.default()
+    assert cfg.error_pairs == 0.1
+    assert cfg.swap_delay == 6i64
+    assert cfg.error_color.rgb_ints() == (231u8, 76u8, 60u8)
+    assert cfg.correct_color.rgb_ints() == (69u8, 191u8, 85u8)
+    assert cfg.movement_speed == 0.9
+    assert cfg.final_gradient_stops.len() == 3u64
+    assert cfg.final_gradient_steps.len() == 1u64 && cfg.final_gradient_steps[0] == 12i64
+    assert cfg.final_gradient_direction is GradientDirection.Vertical
+    cfg.error_pairs = 1.0
+    let tcfg = TerminalConfig.default()
+    tcfg.ignore_terminal_dimensions = true
+    let ctx_opt = EngineCtx.parse("ab", tcfg, 80i64, 24i64, Rng.seeded(42u64))
+    let ctx = match ctx_opt { .Some(c) => c, .None => return }
+    let eff = ErrorCorrect.new(cfg)
+    match eff.build(mut ctx) { .Some(_) => assert false, .None => {} }
+    match eff.next_frame(mut ctx) {
+        .Some(frame) => assert frame.contains("38;2;231;76;60"),
+        .None => assert false,
+    }
+}

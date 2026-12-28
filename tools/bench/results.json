@@ -1,790 +1,790 @@
 {
   "startup": {
     "blood": {
-      "min_ms": 0.462,
-      "median_ms": 0.596
+      "min_ms": 0.467,
+      "median_ms": 0.544
     },
     "ttfx": {
-      "min_ms": 0.933,
-      "median_ms": 1.362
+      "min_ms": 0.967,
+      "median_ms": 1.369
     }
   },
   "cases": {
     "basic.txt": {
       "beams": {
         "blood": {
-          "min_ms": 1.443,
-          "median_ms": 1.752,
+          "min_ms": 1.674,
+          "median_ms": 1.83,
           "frames": 142,
-          "ms_per_frame": 0.0102
+          "ms_per_frame": 0.0118
         },
         "ttfx": {
-          "min_ms": 1.358,
-          "median_ms": 2.203,
+          "min_ms": 1.456,
+          "median_ms": 2.099,
           "frames": 142,
-          "ms_per_frame": 0.0096
+          "ms_per_frame": 0.0103
         },
         "legacy": {
-          "min_ms": 1.978,
-          "median_ms": 2.453,
+          "min_ms": 1.884,
+          "median_ms": 2.771,
           "frames": 142,
-          "ms_per_frame": 0.0139
+          "ms_per_frame": 0.0133
         },
         "frames_agree": true
       },
       "binarypath": {
         "blood": {
-          "min_ms": 1.982,
-          "median_ms": 2.641,
+          "min_ms": 1.461,
+          "median_ms": 2.224,
+          "frames": 200,
+          "ms_per_frame": 0.0073
+        },
+        "ttfx": {
+          "min_ms": 1.98,
+          "median_ms": 2.256,
           "frames": 200,
           "ms_per_frame": 0.0099
         },
-        "ttfx": {
-          "min_ms": 1.477,
-          "median_ms": 1.865,
-          "frames": 200,
-          "ms_per_frame": 0.0074
-        },
-        "legacy": {
-          "min_ms": 2.633,
-          "median_ms": 3.035,
-          "frames": 200,
-          "ms_per_frame": 0.0132
-        },
-        "frames_agree": true
-      },
-      "blackhole": {
-        "blood": {
-          "min_ms": 1.038,
-          "median_ms": 1.523,
-          "frames": 200,
-          "ms_per_frame": 0.0052
-        },
-        "ttfx": {
-          "min_ms": 2.103,
-          "median_ms": 2.613,
-          "frames": 200,
-          "ms_per_frame": 0.0105
-        },
-        "legacy": {
-          "min_ms": 1.625,
-          "median_ms": 2.242,
-          "frames": 200,
-          "ms_per_frame": 0.0081
-        },
-        "frames_agree": true
-      },
-      "bouncyballs": {
-        "blood": {
-          "min_ms": 1.031,
-          "median_ms": 1.148,
-          "frames": 111,
-          "ms_per_frame": 0.0093
-        },
-        "ttfx": {
-          "min_ms": 1.391,
-          "median_ms": 1.816,
-          "frames": 111,
-          "ms_per_frame": 0.0125
-        },
-        "legacy": {
-          "min_ms": 1.663,
-          "median_ms": 1.912,
-          "frames": 111,
-          "ms_per_frame": 0.015
-        },
-        "frames_agree": true
-      },
-      "bubbles": {
-        "blood": {
-          "min_ms": 1.675,
-          "median_ms": 1.803,
-          "frames": 167,
-          "ms_per_frame": 0.01
-        },
-        "ttfx": {
-          "min_ms": 1.827,
-          "median_ms": 2.197,
-          "frames": 167,
-          "ms_per_frame": 0.0109
-        },
-        "legacy": {
-          "min_ms": 1.602,
-          "median_ms": 2.15,
-          "frames": 167,
-          "ms_per_frame": 0.0096
-        },
-        "frames_agree": true
-      },
-      "burn": {
-        "blood": {
-          "min_ms": 6.133,
-          "median_ms": 6.956,
-          "frames": 200,
-          "ms_per_frame": 0.0307
-        },
-        "ttfx": {
-          "min_ms": 1.918,
-          "median_ms": 2.784,
-          "frames": 200,
-          "ms_per_frame": 0.0096
-        },
-        "legacy": {
-          "min_ms": 7.848,
-          "median_ms": 8.204,
-          "frames": 200,
-          "ms_per_frame": 0.0392
-        },
-        "frames_agree": true
-      },
-      "colorshift": {
-        "blood": {
-          "min_ms": 1.64,
-          "median_ms": 2.339,
-          "frames": 200,
-          "ms_per_frame": 0.0082
-        },
-        "ttfx": {
-          "min_ms": 1.521,
-          "median_ms": 1.831,
-          "frames": 200,
-          "ms_per_frame": 0.0076
-        },
         "legacy": {
           "min_ms": 2.82,
-          "median_ms": 3.29,
+          "median_ms": 2.917,
           "frames": 200,
           "ms_per_frame": 0.0141
         },
         "frames_agree": true
       },
-      "crumble": {
+      "blackhole": {
         "blood": {
-          "min_ms": 1.457,
-          "median_ms": 1.937,
+          "min_ms": 1.045,
+          "median_ms": 1.37,
           "frames": 200,
-          "ms_per_frame": 0.0073
+          "ms_per_frame": 0.0052
         },
         "ttfx": {
-          "min_ms": 1.907,
-          "median_ms": 2.311,
+          "min_ms": 1.8,
+          "median_ms": 2.096,
           "frames": 200,
-          "ms_per_frame": 0.0095
+          "ms_per_frame": 0.009
         },
         "legacy": {
-          "min_ms": 1.952,
-          "median_ms": 2.491,
+          "min_ms": 1.57,
+          "median_ms": 2.116,
           "frames": 200,
-          "ms_per_frame": 0.0098
+          "ms_per_frame": 0.0079
+        },
+        "frames_agree": true
+      },
+      "bouncyballs": {
+        "blood": {
+          "min_ms": 1.128,
+          "median_ms": 1.486,
+          "frames": 111,
+          "ms_per_frame": 0.0102
+        },
+        "ttfx": {
+          "min_ms": 1.39,
+          "median_ms": 1.714,
+          "frames": 111,
+          "ms_per_frame": 0.0125
+        },
+        "legacy": {
+          "min_ms": 1.52,
+          "median_ms": 2.394,
+          "frames": 111,
+          "ms_per_frame": 0.0137
+        },
+        "frames_agree": true
+      },
+      "bubbles": {
+        "blood": {
+          "min_ms": 1.174,
+          "median_ms": 1.406,
+          "frames": 167,
+          "ms_per_frame": 0.007
+        },
+        "ttfx": {
+          "min_ms": 1.54,
+          "median_ms": 2.104,
+          "frames": 167,
+          "ms_per_frame": 0.0092
+        },
+        "legacy": {
+          "min_ms": 1.949,
+          "median_ms": 2.062,
+          "frames": 167,
+          "ms_per_frame": 0.0117
+        },
+        "frames_agree": true
+      },
+      "burn": {
+        "blood": {
+          "min_ms": 1.841,
+          "median_ms": 2.593,
+          "frames": 200,
+          "ms_per_frame": 0.0092
+        },
+        "ttfx": {
+          "min_ms": 2.383,
+          "median_ms": 2.52,
+          "frames": 200,
+          "ms_per_frame": 0.0119
+        },
+        "legacy": {
+          "min_ms": 7.96,
+          "median_ms": 9.193,
+          "frames": 200,
+          "ms_per_frame": 0.0398
+        },
+        "frames_agree": true
+      },
+      "colorshift": {
+        "blood": {
+          "min_ms": 1.619,
+          "median_ms": 2.298,
+          "frames": 200,
+          "ms_per_frame": 0.0081
+        },
+        "ttfx": {
+          "min_ms": 1.487,
+          "median_ms": 2.07,
+          "frames": 200,
+          "ms_per_frame": 0.0074
+        },
+        "legacy": {
+          "min_ms": 2.523,
+          "median_ms": 3.067,
+          "frames": 200,
+          "ms_per_frame": 0.0126
+        },
+        "frames_agree": true
+      },
+      "crumble": {
+        "blood": {
+          "min_ms": 2.039,
+          "median_ms": 2.22,
+          "frames": 200,
+          "ms_per_frame": 0.0102
+        },
+        "ttfx": {
+          "min_ms": 1.74,
+          "median_ms": 2.604,
+          "frames": 200,
+          "ms_per_frame": 0.0087
+        },
+        "legacy": {
+          "min_ms": 2.295,
+          "median_ms": 2.841,
+          "frames": 200,
+          "ms_per_frame": 0.0115
         },
         "frames_agree": true
       },
       "decrypt": {
         "blood": {
-          "min_ms": 1.796,
-          "median_ms": 2.282,
+          "min_ms": 1.659,
+          "median_ms": 2.057,
           "frames": 200,
-          "ms_per_frame": 0.009
+          "ms_per_frame": 0.0083
         },
         "ttfx": {
-          "min_ms": 1.518,
-          "median_ms": 2.144,
+          "min_ms": 1.852,
+          "median_ms": 2.191,
           "frames": 200,
-          "ms_per_frame": 0.0076
+          "ms_per_frame": 0.0093
         },
         "legacy": {
-          "min_ms": 2.522,
-          "median_ms": 2.898,
+          "min_ms": 2.832,
+          "median_ms": 3.362,
           "frames": 200,
-          "ms_per_frame": 0.0126
+          "ms_per_frame": 0.0142
         },
         "frames_agree": true
       },
       "errorcorrect": {
         "blood": {
-          "min_ms": 0.957,
-          "median_ms": 1.511,
+          "min_ms": 1.184,
+          "median_ms": 1.608,
           "frames": 154,
-          "ms_per_frame": 0.0062
+          "ms_per_frame": 0.0077
         },
         "ttfx": {
-          "min_ms": 1.689,
-          "median_ms": 2.061,
+          "min_ms": 1.709,
+          "median_ms": 2.133,
           "frames": 154,
-          "ms_per_frame": 0.011
+          "ms_per_frame": 0.0111
         },
         "legacy": {
-          "min_ms": 2.072,
-          "median_ms": 2.294,
+          "min_ms": 1.464,
+          "median_ms": 1.848,
           "frames": 154,
-          "ms_per_frame": 0.0135
+          "ms_per_frame": 0.0095
         },
         "frames_agree": true
       },
       "expand": {
         "blood": {
-          "min_ms": 0.884,
-          "median_ms": 1.463,
+          "min_ms": 0.861,
+          "median_ms": 1.418,
           "frames": 21,
-          "ms_per_frame": 0.0421
+          "ms_per_frame": 0.041
         },
         "ttfx": {
-          "min_ms": 1.617,
-          "median_ms": 2.107,
+          "min_ms": 1.676,
+          "median_ms": 2.368,
           "frames": 21,
-          "ms_per_frame": 0.077
+          "ms_per_frame": 0.0798
         },
         "legacy": {
-          "min_ms": 1.343,
-          "median_ms": 1.698,
+          "min_ms": 1.325,
+          "median_ms": 1.893,
           "frames": 21,
-          "ms_per_frame": 0.064
+          "ms_per_frame": 0.0631
         },
         "frames_agree": true
       },
       "fireworks": {
         "blood": {
-          "min_ms": 1.219,
-          "median_ms": 1.795,
+          "min_ms": 1.3,
+          "median_ms": 1.622,
           "frames": 200,
-          "ms_per_frame": 0.0061
+          "ms_per_frame": 0.0065
         },
         "ttfx": {
-          "min_ms": 2.147,
-          "median_ms": 2.557,
+          "min_ms": 1.849,
+          "median_ms": 2.226,
           "frames": 200,
-          "ms_per_frame": 0.0107
+          "ms_per_frame": 0.0092
         },
         "legacy": {
-          "min_ms": 1.801,
-          "median_ms": 2.279,
+          "min_ms": 2.103,
+          "median_ms": 2.448,
           "frames": 200,
-          "ms_per_frame": 0.009
+          "ms_per_frame": 0.0105
         },
         "frames_agree": true
       },
       "highlight": {
         "blood": {
-          "min_ms": 0.931,
-          "median_ms": 1.286,
+          "min_ms": 0.866,
+          "median_ms": 0.978,
           "frames": 129,
-          "ms_per_frame": 0.0072
+          "ms_per_frame": 0.0067
         },
         "ttfx": {
-          "min_ms": 1.416,
-          "median_ms": 1.85,
+          "min_ms": 1.31,
+          "median_ms": 1.373,
           "frames": 129,
-          "ms_per_frame": 0.011
+          "ms_per_frame": 0.0102
         },
         "legacy": {
-          "min_ms": 1.548,
-          "median_ms": 2.211,
+          "min_ms": 1.528,
+          "median_ms": 2.077,
           "frames": 129,
-          "ms_per_frame": 0.012
+          "ms_per_frame": 0.0118
         },
         "frames_agree": true
       },
       "laseretch": {
         "blood": {
-          "min_ms": 9.04,
-          "median_ms": 10.673,
+          "min_ms": 2.407,
+          "median_ms": 3.061,
           "frames": 200,
-          "ms_per_frame": 0.0452
+          "ms_per_frame": 0.012
         },
         "ttfx": {
-          "min_ms": 2.608,
-          "median_ms": 3.063,
+          "min_ms": 2.634,
+          "median_ms": 2.852,
           "frames": 200,
-          "ms_per_frame": 0.013
+          "ms_per_frame": 0.0132
         },
         "legacy": {
-          "min_ms": 11.063,
-          "median_ms": 11.781,
+          "min_ms": 11.244,
+          "median_ms": 12.703,
           "frames": 200,
-          "ms_per_frame": 0.0553
+          "ms_per_frame": 0.0562
         },
         "frames_agree": true
       },
       "matrix": {
         "blood": {
-          "min_ms": 1.37,
-          "median_ms": 1.679,
+          "min_ms": 1.037,
+          "median_ms": 1.061,
           "frames": 200,
-          "ms_per_frame": 0.0069
+          "ms_per_frame": 0.0052
         },
         "ttfx": {
-          "min_ms": 1.456,
-          "median_ms": 2.052,
+          "min_ms": 1.604,
+          "median_ms": 2.241,
           "frames": 200,
-          "ms_per_frame": 0.0073
+          "ms_per_frame": 0.008
         },
         "legacy": {
-          "min_ms": 1.613,
-          "median_ms": 1.91,
+          "min_ms": 1.679,
+          "median_ms": 2.199,
           "frames": 200,
-          "ms_per_frame": 0.0081
+          "ms_per_frame": 0.0084
         },
         "frames_agree": true
       },
       "middleout": {
         "blood": {
-          "min_ms": 0.917,
-          "median_ms": 1.329,
+          "min_ms": 0.899,
+          "median_ms": 1.25,
           "frames": 78,
-          "ms_per_frame": 0.0118
+          "ms_per_frame": 0.0115
         },
         "ttfx": {
-          "min_ms": 1.295,
-          "median_ms": 1.911,
+          "min_ms": 1.402,
+          "median_ms": 1.692,
           "frames": 78,
-          "ms_per_frame": 0.0166
+          "ms_per_frame": 0.018
         },
         "legacy": {
-          "min_ms": 1.449,
-          "median_ms": 2.169,
+          "min_ms": 1.662,
+          "median_ms": 2.237,
           "frames": 78,
-          "ms_per_frame": 0.0186
+          "ms_per_frame": 0.0213
         },
         "frames_agree": true
       },
       "orbittingvolley": {
         "blood": {
-          "min_ms": 0.967,
-          "median_ms": 1.388,
+          "min_ms": 0.938,
+          "median_ms": 1.367,
           "frames": 200,
-          "ms_per_frame": 0.0048
+          "ms_per_frame": 0.0047
         },
         "ttfx": {
-          "min_ms": 1.434,
-          "median_ms": 1.81,
+          "min_ms": 1.446,
+          "median_ms": 1.721,
           "frames": 200,
           "ms_per_frame": 0.0072
         },
         "legacy": {
-          "min_ms": 1.587,
-          "median_ms": 1.927,
+          "min_ms": 2.17,
+          "median_ms": 2.533,
           "frames": 200,
-          "ms_per_frame": 0.0079
+          "ms_per_frame": 0.0108
         },
         "frames_agree": true
       },
       "overflow": {
         "blood": {
-          "min_ms": 0.675,
-          "median_ms": 1.268,
+          "min_ms": 0.682,
+          "median_ms": 0.894,
           "frames": 10,
-          "ms_per_frame": 0.0675
+          "ms_per_frame": 0.0682
         },
         "ttfx": {
-          "min_ms": 1.349,
-          "median_ms": 1.895,
+          "min_ms": 1.312,
+          "median_ms": 1.667,
           "frames": 10,
-          "ms_per_frame": 0.1349
+          "ms_per_frame": 0.1312
         },
         "legacy": {
-          "min_ms": 1.366,
-          "median_ms": 1.985,
+          "min_ms": 1.377,
+          "median_ms": 1.74,
           "frames": 10,
-          "ms_per_frame": 0.1366
+          "ms_per_frame": 0.1377
         },
         "frames_agree": true
       },
       "pour": {
         "blood": {
-          "min_ms": 0.936,
-          "median_ms": 1.518,
+          "min_ms": 0.957,
+          "median_ms": 1.347,
           "frames": 112,
-          "ms_per_frame": 0.0084
+          "ms_per_frame": 0.0085
         },
         "ttfx": {
-          "min_ms": 1.352,
-          "median_ms": 1.709,
+          "min_ms": 1.439,
+          "median_ms": 2.025,
           "frames": 112,
-          "ms_per_frame": 0.0121
+          "ms_per_frame": 0.0128
         },
         "legacy": {
-          "min_ms": 1.411,
-          "median_ms": 1.555,
+          "min_ms": 1.458,
+          "median_ms": 1.949,
           "frames": 112,
-          "ms_per_frame": 0.0126
+          "ms_per_frame": 0.013
         },
         "frames_agree": true
       },
       "print": {
         "blood": {
-          "min_ms": 0.796,
-          "median_ms": 1.233,
+          "min_ms": 0.785,
+          "median_ms": 0.868,
           "frames": 54,
-          "ms_per_frame": 0.0147
+          "ms_per_frame": 0.0145
         },
         "ttfx": {
-          "min_ms": 1.313,
-          "median_ms": 1.928,
+          "min_ms": 1.712,
+          "median_ms": 2.245,
           "frames": 54,
-          "ms_per_frame": 0.0243
+          "ms_per_frame": 0.0317
         },
         "legacy": {
-          "min_ms": 1.269,
-          "median_ms": 1.568,
+          "min_ms": 1.504,
+          "median_ms": 2.015,
           "frames": 54,
-          "ms_per_frame": 0.0235
+          "ms_per_frame": 0.0278
         },
         "frames_agree": true
       },
       "rain": {
         "blood": {
-          "min_ms": 0.91,
-          "median_ms": 1.324,
+          "min_ms": 0.889,
+          "median_ms": 1.085,
           "frames": 48,
-          "ms_per_frame": 0.019
+          "ms_per_frame": 0.0185
         },
         "ttfx": {
-          "min_ms": 1.309,
-          "median_ms": 1.891,
+          "min_ms": 1.664,
+          "median_ms": 2.026,
           "frames": 48,
-          "ms_per_frame": 0.0273
+          "ms_per_frame": 0.0347
         },
         "legacy": {
-          "min_ms": 1.637,
-          "median_ms": 2.267,
+          "min_ms": 1.332,
+          "median_ms": 1.501,
           "frames": 48,
-          "ms_per_frame": 0.0341
+          "ms_per_frame": 0.0277
         },
         "frames_agree": true
       },
       "randomsequence": {
         "blood": {
-          "min_ms": 0.818,
-          "median_ms": 1.347,
+          "min_ms": 0.794,
+          "median_ms": 1.169,
           "frames": 98,
-          "ms_per_frame": 0.0083
+          "ms_per_frame": 0.0081
         },
         "ttfx": {
-          "min_ms": 1.334,
-          "median_ms": 1.649,
-          "frames": 98,
-          "ms_per_frame": 0.0136
-        },
-        "legacy": {
-          "min_ms": 1.341,
-          "median_ms": 1.686,
+          "min_ms": 1.344,
+          "median_ms": 1.801,
           "frames": 98,
           "ms_per_frame": 0.0137
+        },
+        "legacy": {
+          "min_ms": 1.646,
+          "median_ms": 1.931,
+          "frames": 98,
+          "ms_per_frame": 0.0168
         },
         "frames_agree": true
       },
       "rings": {
         "blood": {
-          "min_ms": 1.645,
-          "median_ms": 2.325,
+          "min_ms": 1.238,
+          "median_ms": 1.932,
           "frames": 200,
-          "ms_per_frame": 0.0082
+          "ms_per_frame": 0.0062
         },
         "ttfx": {
-          "min_ms": 1.505,
-          "median_ms": 2.251,
+          "min_ms": 1.651,
+          "median_ms": 2.173,
           "frames": 200,
-          "ms_per_frame": 0.0075
+          "ms_per_frame": 0.0083
         },
         "legacy": {
-          "min_ms": 2.486,
-          "median_ms": 2.937,
+          "min_ms": 2.365,
+          "median_ms": 2.829,
           "frames": 200,
-          "ms_per_frame": 0.0124
+          "ms_per_frame": 0.0118
         },
         "frames_agree": true
       },
       "scattered": {
         "blood": {
-          "min_ms": 1.318,
-          "median_ms": 1.505,
+          "min_ms": 0.908,
+          "median_ms": 1.352,
           "frames": 51,
-          "ms_per_frame": 0.0259
+          "ms_per_frame": 0.0178
         },
         "ttfx": {
-          "min_ms": 1.602,
-          "median_ms": 1.8,
+          "min_ms": 1.55,
+          "median_ms": 2.197,
           "frames": 51,
-          "ms_per_frame": 0.0314
+          "ms_per_frame": 0.0304
         },
         "legacy": {
-          "min_ms": 1.338,
-          "median_ms": 2.02,
+          "min_ms": 1.317,
+          "median_ms": 1.839,
           "frames": 51,
-          "ms_per_frame": 0.0262
+          "ms_per_frame": 0.0258
         },
         "frames_agree": true
       },
       "slice": {
         "blood": {
-          "min_ms": 0.741,
-          "median_ms": 1.375,
+          "min_ms": 0.695,
+          "median_ms": 0.74,
           "frames": 24,
-          "ms_per_frame": 0.0309
+          "ms_per_frame": 0.0289
         },
         "ttfx": {
-          "min_ms": 1.352,
-          "median_ms": 1.881,
+          "min_ms": 1.264,
+          "median_ms": 1.7,
           "frames": 24,
-          "ms_per_frame": 0.0563
+          "ms_per_frame": 0.0527
         },
         "legacy": {
-          "min_ms": 1.269,
-          "median_ms": 1.856,
+          "min_ms": 1.288,
+          "median_ms": 1.567,
           "frames": 24,
-          "ms_per_frame": 0.0529
+          "ms_per_frame": 0.0537
         },
         "frames_agree": true
       },
       "slide": {
         "blood": {
-          "min_ms": 0.888,
-          "median_ms": 1.11,
+          "min_ms": 1.158,
+          "median_ms": 1.395,
           "frames": 85,
-          "ms_per_frame": 0.0104
+          "ms_per_frame": 0.0136
         },
         "ttfx": {
-          "min_ms": 1.262,
-          "median_ms": 1.977,
+          "min_ms": 1.387,
+          "median_ms": 1.712,
           "frames": 85,
-          "ms_per_frame": 0.0148
+          "ms_per_frame": 0.0163
         },
         "legacy": {
-          "min_ms": 1.811,
-          "median_ms": 2.273,
+          "min_ms": 1.473,
+          "median_ms": 1.894,
           "frames": 85,
-          "ms_per_frame": 0.0213
+          "ms_per_frame": 0.0173
         },
         "frames_agree": true
       },
       "smoke": {
         "blood": {
-          "min_ms": 1.655,
-          "median_ms": 1.912,
+          "min_ms": 1.168,
+          "median_ms": 1.39,
           "frames": 142,
-          "ms_per_frame": 0.0117
+          "ms_per_frame": 0.0082
         },
         "ttfx": {
-          "min_ms": 1.34,
-          "median_ms": 2.028,
+          "min_ms": 1.432,
+          "median_ms": 1.803,
           "frames": 142,
-          "ms_per_frame": 0.0094
+          "ms_per_frame": 0.0101
         },
         "legacy": {
-          "min_ms": 1.813,
-          "median_ms": 2.272,
+          "min_ms": 1.852,
+          "median_ms": 2.683,
           "frames": 142,
-          "ms_per_frame": 0.0128
+          "ms_per_frame": 0.013
         },
         "frames_agree": true
       },
       "spotlights": {
         "blood": {
-          "min_ms": 1.211,
-          "median_ms": 1.759,
+          "min_ms": 1.113,
+          "median_ms": 1.355,
           "frames": 200,
-          "ms_per_frame": 0.0061
+          "ms_per_frame": 0.0056
         },
         "ttfx": {
-          "min_ms": 2.274,
-          "median_ms": 2.414,
+          "min_ms": 2.159,
+          "median_ms": 2.338,
           "frames": 200,
-          "ms_per_frame": 0.0114
+          "ms_per_frame": 0.0108
         },
         "legacy": {
-          "min_ms": 1.815,
-          "median_ms": 2.312,
+          "min_ms": 1.719,
+          "median_ms": 2.249,
           "frames": 200,
-          "ms_per_frame": 0.0091
+          "ms_per_frame": 0.0086
         },
         "frames_agree": true
       },
       "spray": {
         "blood": {
-          "min_ms": 1.152,
-          "median_ms": 1.614,
+          "min_ms": 1.184,
+          "median_ms": 1.718,
           "frames": 194,
-          "ms_per_frame": 0.0059
+          "ms_per_frame": 0.0061
         },
         "ttfx": {
-          "min_ms": 1.368,
-          "median_ms": 1.621,
+          "min_ms": 1.496,
+          "median_ms": 1.662,
           "frames": 194,
-          "ms_per_frame": 0.007
+          "ms_per_frame": 0.0077
         },
         "legacy": {
-          "min_ms": 1.635,
-          "median_ms": 2.102,
+          "min_ms": 1.587,
+          "median_ms": 1.8,
           "frames": 194,
-          "ms_per_frame": 0.0084
+          "ms_per_frame": 0.0082
         },
         "frames_agree": true
       },
       "swarm": {
         "blood": {
-          "min_ms": 1.342,
-          "median_ms": 1.641,
+          "min_ms": 1.275,
+          "median_ms": 1.724,
           "frames": 200,
-          "ms_per_frame": 0.0067
+          "ms_per_frame": 0.0064
         },
         "ttfx": {
-          "min_ms": 1.714,
-          "median_ms": 1.854,
+          "min_ms": 1.904,
+          "median_ms": 2.608,
           "frames": 200,
-          "ms_per_frame": 0.0086
+          "ms_per_frame": 0.0095
         },
         "legacy": {
-          "min_ms": 1.942,
-          "median_ms": 2.392,
+          "min_ms": 2.204,
+          "median_ms": 2.661,
           "frames": 200,
-          "ms_per_frame": 0.0097
+          "ms_per_frame": 0.011
         },
         "frames_agree": true
       },
       "sweep": {
         "blood": {
-          "min_ms": 0.994,
-          "median_ms": 1.533,
+          "min_ms": 1.028,
+          "median_ms": 1.084,
           "frames": 200,
-          "ms_per_frame": 0.005
+          "ms_per_frame": 0.0051
         },
         "ttfx": {
-          "min_ms": 1.435,
-          "median_ms": 2.008,
+          "min_ms": 1.662,
+          "median_ms": 2.106,
           "frames": 200,
-          "ms_per_frame": 0.0072
+          "ms_per_frame": 0.0083
         },
         "legacy": {
-          "min_ms": 1.579,
-          "median_ms": 2.052,
+          "min_ms": 2.05,
+          "median_ms": 2.335,
           "frames": 200,
-          "ms_per_frame": 0.0079
+          "ms_per_frame": 0.0102
         },
         "frames_agree": true
       },
       "synthgrid": {
         "blood": {
-          "min_ms": 1.134,
-          "median_ms": 1.614,
+          "min_ms": 1.103,
+          "median_ms": 1.684,
           "frames": 135,
-          "ms_per_frame": 0.0084
+          "ms_per_frame": 0.0082
         },
         "ttfx": {
-          "min_ms": 1.345,
-          "median_ms": 1.385,
+          "min_ms": 1.478,
+          "median_ms": 1.57,
           "frames": 135,
-          "ms_per_frame": 0.01
+          "ms_per_frame": 0.0109
         },
         "legacy": {
-          "min_ms": 1.521,
-          "median_ms": 2.332,
+          "min_ms": 2.119,
+          "median_ms": 2.261,
           "frames": 135,
-          "ms_per_frame": 0.0113
+          "ms_per_frame": 0.0157
         },
         "frames_agree": true
       },
       "thunderstorm": {
         "blood": {
-          "min_ms": 2.211,
-          "median_ms": 2.795,
+          "min_ms": 1.946,
+          "median_ms": 2.477,
           "frames": 200,
-          "ms_per_frame": 0.0111
+          "ms_per_frame": 0.0097
         },
         "ttfx": {
-          "min_ms": 1.646,
-          "median_ms": 2.321,
+          "min_ms": 1.607,
+          "median_ms": 1.928,
           "frames": 200,
-          "ms_per_frame": 0.0082
+          "ms_per_frame": 0.008
         },
         "legacy": {
-          "min_ms": 3.344,
-          "median_ms": 3.738,
+          "min_ms": 2.911,
+          "median_ms": 3.755,
           "frames": 200,
-          "ms_per_frame": 0.0167
+          "ms_per_frame": 0.0146
         },
         "frames_agree": true
       },
       "unstable": {
         "blood": {
-          "min_ms": 1.277,
-          "median_ms": 1.736,
+          "min_ms": 1.169,
+          "median_ms": 1.339,
           "frames": 200,
-          "ms_per_frame": 0.0064
+          "ms_per_frame": 0.0058
         },
         "ttfx": {
-          "min_ms": 1.457,
-          "median_ms": 2.016,
+          "min_ms": 1.868,
+          "median_ms": 2.114,
           "frames": 200,
-          "ms_per_frame": 0.0073
+          "ms_per_frame": 0.0093
         },
         "legacy": {
-          "min_ms": 1.812,
-          "median_ms": 2.201,
+          "min_ms": 1.932,
+          "median_ms": 2.416,
           "frames": 200,
-          "ms_per_frame": 0.0091
+          "ms_per_frame": 0.0097
         },
         "frames_agree": true
       },
       "vhstape": {
         "blood": {
-          "min_ms": 1.943,
-          "median_ms": 2.407,
+          "min_ms": 1.561,
+          "median_ms": 2.149,
           "frames": 200,
-          "ms_per_frame": 0.0097
+          "ms_per_frame": 0.0078
         },
         "ttfx": {
-          "min_ms": 2.417,
-          "median_ms": 2.77,
+          "min_ms": 2.318,
+          "median_ms": 2.473,
           "frames": 200,
-          "ms_per_frame": 0.0121
+          "ms_per_frame": 0.0116
         },
         "legacy": {
-          "min_ms": 2.608,
-          "median_ms": 3.144,
+          "min_ms": 2.562,
+          "median_ms": 2.956,
           "frames": 200,
-          "ms_per_frame": 0.013
+          "ms_per_frame": 0.0128
         },
         "frames_agree": true
       },
       "waves": {
         "blood": {
-          "min_ms": 1.846,
-          "median_ms": 2.532,
+          "min_ms": 1.007,
+          "median_ms": 1.328,
           "frames": 200,
-          "ms_per_frame": 0.0092
+          "ms_per_frame": 0.005
         },
         "ttfx": {
-          "min_ms": 1.57,
-          "median_ms": 2.044,
+          "min_ms": 1.612,
+          "median_ms": 2.128,
           "frames": 200,
-          "ms_per_frame": 0.0079
+          "ms_per_frame": 0.0081
         },
         "legacy": {
-          "min_ms": 2.588,
-          "median_ms": 3.412,
+          "min_ms": 2.536,
+          "median_ms": 2.869,
           "frames": 200,
-          "ms_per_frame": 0.0129
+          "ms_per_frame": 0.0127
         },
         "frames_agree": true
       },
       "wipe": {
         "blood": {
-          "min_ms": 0.931,
-          "median_ms": 1.457,
+          "min_ms": 0.88,
+          "median_ms": 1.302,
           "frames": 138,
-          "ms_per_frame": 0.0067
+          "ms_per_frame": 0.0064
         },
         "ttfx": {
-          "min_ms": 1.602,
-          "median_ms": 2.029,
+          "min_ms": 1.339,
+          "median_ms": 1.903,
           "frames": 138,
-          "ms_per_frame": 0.0116
+          "ms_per_frame": 0.0097
         },
         "legacy": {
-          "min_ms": 1.394,
-          "median_ms": 2.029,
+          "min_ms": 1.522,
+          "median_ms": 2.095,
           "frames": 138,
-          "ms_per_frame": 0.0101
+          "ms_per_frame": 0.011
         },
         "frames_agree": true
       }
@@ -792,419 +792,419 @@
     "paragraph.txt": {
       "beams": {
         "blood": {
-          "min_ms": 7.308,
-          "median_ms": 8.082,
+          "min_ms": 7.301,
+          "median_ms": 7.642,
           "frames": 200,
           "ms_per_frame": 0.0365
         },
         "ttfx": {
-          "min_ms": 2.403,
-          "median_ms": 3.028,
+          "min_ms": 2.51,
+          "median_ms": 2.756,
           "frames": 200,
-          "ms_per_frame": 0.012
+          "ms_per_frame": 0.0126
         },
         "legacy": {
-          "min_ms": 7.513,
-          "median_ms": 8.327,
+          "min_ms": 7.72,
+          "median_ms": 8.941,
           "frames": 200,
-          "ms_per_frame": 0.0376
+          "ms_per_frame": 0.0386
         },
         "frames_agree": true
       },
       "binarypath": {
         "blood": {
-          "min_ms": 13.096,
-          "median_ms": 14.024,
+          "min_ms": 8.519,
+          "median_ms": 9.034,
           "frames": 200,
-          "ms_per_frame": 0.0655
+          "ms_per_frame": 0.0426
         },
         "ttfx": {
-          "min_ms": 3.576,
-          "median_ms": 3.649,
+          "min_ms": 3.08,
+          "median_ms": 3.491,
           "frames": 200,
-          "ms_per_frame": 0.0179
+          "ms_per_frame": 0.0154
         },
         "legacy": {
-          "min_ms": 10.593,
-          "median_ms": 10.997,
+          "min_ms": 11.443,
+          "median_ms": 12.115,
           "frames": 200,
-          "ms_per_frame": 0.053
+          "ms_per_frame": 0.0572
         },
         "frames_agree": true
       },
       "blackhole": {
         "blood": {
-          "min_ms": 4.673,
-          "median_ms": 5.428,
+          "min_ms": 3.579,
+          "median_ms": 4.332,
           "frames": 200,
-          "ms_per_frame": 0.0234
+          "ms_per_frame": 0.0179
         },
         "ttfx": {
-          "min_ms": 2.417,
-          "median_ms": 3.207,
+          "min_ms": 2.397,
+          "median_ms": 2.928,
           "frames": 200,
-          "ms_per_frame": 0.0121
+          "ms_per_frame": 0.012
         },
         "legacy": {
-          "min_ms": 3.727,
-          "median_ms": 4.217,
+          "min_ms": 4.161,
+          "median_ms": 4.369,
           "frames": 200,
-          "ms_per_frame": 0.0186
+          "ms_per_frame": 0.0208
         },
         "frames_agree": true
       },
       "bouncyballs": {
         "blood": {
-          "min_ms": 3.639,
-          "median_ms": 4.0,
+          "min_ms": 3.489,
+          "median_ms": 4.036,
           "frames": 200,
-          "ms_per_frame": 0.0182
+          "ms_per_frame": 0.0174
         },
         "ttfx": {
-          "min_ms": 2.332,
-          "median_ms": 2.416,
+          "min_ms": 2.379,
+          "median_ms": 2.483,
           "frames": 200,
-          "ms_per_frame": 0.0117
+          "ms_per_frame": 0.0119
         },
         "legacy": {
-          "min_ms": 3.996,
-          "median_ms": 4.151,
+          "min_ms": 4.251,
+          "median_ms": 4.826,
           "frames": 200,
-          "ms_per_frame": 0.02
+          "ms_per_frame": 0.0213
         },
         "frames_agree": true
       },
       "bubbles": {
         "blood": {
-          "min_ms": 3.356,
-          "median_ms": 4.151,
+          "min_ms": 3.04,
+          "median_ms": 3.724,
           "frames": 200,
-          "ms_per_frame": 0.0168
+          "ms_per_frame": 0.0152
         },
         "ttfx": {
-          "min_ms": 1.988,
-          "median_ms": 2.498,
+          "min_ms": 2.467,
+          "median_ms": 2.7,
           "frames": 200,
-          "ms_per_frame": 0.0099
+          "ms_per_frame": 0.0123
         },
         "legacy": {
-          "min_ms": 4.45,
-          "median_ms": 4.648,
+          "min_ms": 4.724,
+          "median_ms": 4.833,
           "frames": 200,
-          "ms_per_frame": 0.0222
+          "ms_per_frame": 0.0236
         },
         "frames_agree": true
       },
       "burn": {
         "blood": {
-          "min_ms": 11.301,
-          "median_ms": 12.184,
+          "min_ms": 6.678,
+          "median_ms": 6.841,
           "frames": 200,
-          "ms_per_frame": 0.0565
+          "ms_per_frame": 0.0334
         },
         "ttfx": {
-          "min_ms": 2.731,
-          "median_ms": 3.157,
+          "min_ms": 2.89,
+          "median_ms": 3.121,
           "frames": 200,
-          "ms_per_frame": 0.0137
+          "ms_per_frame": 0.0144
         },
         "legacy": {
-          "min_ms": 12.012,
-          "median_ms": 12.118,
+          "min_ms": 12.683,
+          "median_ms": 13.721,
           "frames": 200,
-          "ms_per_frame": 0.0601
+          "ms_per_frame": 0.0634
         },
         "frames_agree": true
       },
       "colorshift": {
         "blood": {
-          "min_ms": 7.735,
-          "median_ms": 8.277,
+          "min_ms": 6.952,
+          "median_ms": 7.481,
           "frames": 200,
-          "ms_per_frame": 0.0387
+          "ms_per_frame": 0.0348
         },
         "ttfx": {
-          "min_ms": 2.655,
-          "median_ms": 2.905,
+          "min_ms": 2.684,
+          "median_ms": 2.898,
           "frames": 200,
-          "ms_per_frame": 0.0133
+          "ms_per_frame": 0.0134
         },
         "legacy": {
-          "min_ms": 8.824,
-          "median_ms": 10.087,
+          "min_ms": 8.663,
+          "median_ms": 9.876,
           "frames": 200,
-          "ms_per_frame": 0.0441
+          "ms_per_frame": 0.0433
         },
         "frames_agree": true
       },
       "crumble": {
         "blood": {
-          "min_ms": 6.368,
-          "median_ms": 6.762,
+          "min_ms": 5.952,
+          "median_ms": 7.35,
           "frames": 200,
-          "ms_per_frame": 0.0318
+          "ms_per_frame": 0.0298
         },
         "ttfx": {
-          "min_ms": 2.822,
-          "median_ms": 3.125,
+          "min_ms": 2.714,
+          "median_ms": 3.07,
           "frames": 200,
-          "ms_per_frame": 0.0141
+          "ms_per_frame": 0.0136
         },
         "legacy": {
-          "min_ms": 5.609,
-          "median_ms": 6.63,
+          "min_ms": 6.2,
+          "median_ms": 7.1,
           "frames": 200,
-          "ms_per_frame": 0.028
+          "ms_per_frame": 0.031
         },
         "frames_agree": true
       },
       "decrypt": {
         "blood": {
-          "min_ms": 6.288,
-          "median_ms": 6.818,
+          "min_ms": 3.88,
+          "median_ms": 4.456,
           "frames": 200,
-          "ms_per_frame": 0.0314
+          "ms_per_frame": 0.0194
         },
         "ttfx": {
-          "min_ms": 1.943,
-          "median_ms": 2.499,
+          "min_ms": 2.481,
+          "median_ms": 2.682,
           "frames": 200,
-          "ms_per_frame": 0.0097
+          "ms_per_frame": 0.0124
         },
         "legacy": {
-          "min_ms": 7.913,
-          "median_ms": 9.602,
+          "min_ms": 7.947,
+          "median_ms": 8.946,
           "frames": 200,
-          "ms_per_frame": 0.0396
+          "ms_per_frame": 0.0397
         },
         "frames_agree": true
       },
       "errorcorrect": {
         "blood": {
-          "min_ms": 3.965,
-          "median_ms": 4.856,
+          "min_ms": 3.837,
+          "median_ms": 4.237,
           "frames": 200,
-          "ms_per_frame": 0.0198
+          "ms_per_frame": 0.0192
         },
         "ttfx": {
-          "min_ms": 2.169,
-          "median_ms": 2.511,
+          "min_ms": 2.191,
+          "median_ms": 2.59,
           "frames": 200,
-          "ms_per_frame": 0.0108
+          "ms_per_frame": 0.011
         },
         "legacy": {
-          "min_ms": 2.963,
-          "median_ms": 3.067,
+          "min_ms": 3.32,
+          "median_ms": 3.797,
           "frames": 200,
-          "ms_per_frame": 0.0148
+          "ms_per_frame": 0.0166
         },
         "frames_agree": true
       },
       "expand": {
         "blood": {
-          "min_ms": 3.569,
-          "median_ms": 3.786,
+          "min_ms": 3.985,
+          "median_ms": 4.613,
           "frames": 67,
-          "ms_per_frame": 0.0533
+          "ms_per_frame": 0.0595
         },
         "ttfx": {
-          "min_ms": 2.162,
-          "median_ms": 2.552,
+          "min_ms": 2.682,
+          "median_ms": 2.856,
           "frames": 67,
-          "ms_per_frame": 0.0323
+          "ms_per_frame": 0.04
         },
         "legacy": {
-          "min_ms": 3.69,
-          "median_ms": 4.204,
+          "min_ms": 3.806,
+          "median_ms": 4.323,
           "frames": 67,
-          "ms_per_frame": 0.0551
+          "ms_per_frame": 0.0568
         },
         "frames_agree": true
       },
       "fireworks": {
         "blood": {
-          "min_ms": 4.093,
-          "median_ms": 4.666,
+          "min_ms": 4.633,
+          "median_ms": 5.479,
           "frames": 200,
-          "ms_per_frame": 0.0205
+          "ms_per_frame": 0.0232
         },
         "ttfx": {
-          "min_ms": 2.977,
-          "median_ms": 3.466,
+          "min_ms": 3.274,
+          "median_ms": 3.433,
           "frames": 200,
-          "ms_per_frame": 0.0149
+          "ms_per_frame": 0.0164
         },
         "legacy": {
-          "min_ms": 4.84,
-          "median_ms": 5.455,
+          "min_ms": 5.279,
+          "median_ms": 5.432,
           "frames": 200,
-          "ms_per_frame": 0.0242
+          "ms_per_frame": 0.0264
         },
         "frames_agree": true
       },
       "highlight": {
         "blood": {
-          "min_ms": 3.243,
-          "median_ms": 3.692,
+          "min_ms": 3.127,
+          "median_ms": 3.42,
           "frames": 129,
-          "ms_per_frame": 0.0251
+          "ms_per_frame": 0.0242
         },
         "ttfx": {
-          "min_ms": 1.782,
-          "median_ms": 2.059,
+          "min_ms": 1.696,
+          "median_ms": 2.333,
           "frames": 129,
-          "ms_per_frame": 0.0138
+          "ms_per_frame": 0.0131
         },
         "legacy": {
-          "min_ms": 3.447,
-          "median_ms": 3.59,
+          "min_ms": 3.358,
+          "median_ms": 3.593,
           "frames": 129,
-          "ms_per_frame": 0.0267
+          "ms_per_frame": 0.026
         },
         "frames_agree": true
       },
       "laseretch": {
         "blood": {
-          "min_ms": 11.861,
-          "median_ms": 12.95,
+          "min_ms": 3.753,
+          "median_ms": 4.134,
           "frames": 200,
-          "ms_per_frame": 0.0593
+          "ms_per_frame": 0.0188
         },
         "ttfx": {
-          "min_ms": 2.873,
-          "median_ms": 3.118,
+          "min_ms": 2.976,
+          "median_ms": 3.803,
           "frames": 200,
-          "ms_per_frame": 0.0144
+          "ms_per_frame": 0.0149
         },
         "legacy": {
-          "min_ms": 13.048,
-          "median_ms": 13.842,
+          "min_ms": 14.376,
+          "median_ms": 14.979,
           "frames": 200,
-          "ms_per_frame": 0.0652
+          "ms_per_frame": 0.0719
         },
         "frames_agree": true
       },
       "matrix": {
         "blood": {
-          "min_ms": 2.97,
-          "median_ms": 3.512,
+          "min_ms": 2.429,
+          "median_ms": 2.616,
           "frames": 200,
-          "ms_per_frame": 0.0148
+          "ms_per_frame": 0.0121
         },
         "ttfx": {
-          "min_ms": 1.549,
-          "median_ms": 2.295,
+          "min_ms": 1.642,
+          "median_ms": 2.038,
           "frames": 200,
-          "ms_per_frame": 0.0077
+          "ms_per_frame": 0.0082
         },
         "legacy": {
-          "min_ms": 2.728,
-          "median_ms": 3.425,
+          "min_ms": 2.81,
+          "median_ms": 2.939,
           "frames": 200,
-          "ms_per_frame": 0.0136
+          "ms_per_frame": 0.0141
         },
         "frames_agree": true
       },
       "middleout": {
         "blood": {
-          "min_ms": 3.408,
-          "median_ms": 3.719,
+          "min_ms": 3.394,
+          "median_ms": 4.166,
           "frames": 103,
-          "ms_per_frame": 0.0331
+          "ms_per_frame": 0.033
         },
         "ttfx": {
-          "min_ms": 1.74,
-          "median_ms": 2.584,
+          "min_ms": 1.826,
+          "median_ms": 2.388,
           "frames": 103,
-          "ms_per_frame": 0.0169
+          "ms_per_frame": 0.0177
         },
         "legacy": {
-          "min_ms": 3.664,
-          "median_ms": 4.031,
+          "min_ms": 3.692,
+          "median_ms": 4.823,
           "frames": 103,
-          "ms_per_frame": 0.0356
+          "ms_per_frame": 0.0358
         },
         "frames_agree": true
       },
       "orbittingvolley": {
         "blood": {
-          "min_ms": 2.114,
-          "median_ms": 2.39,
+          "min_ms": 1.416,
+          "median_ms": 2.11,
           "frames": 200,
-          "ms_per_frame": 0.0106
+          "ms_per_frame": 0.0071
         },
         "ttfx": {
-          "min_ms": 1.775,
-          "median_ms": 2.152,
+          "min_ms": 1.664,
+          "median_ms": 2.213,
           "frames": 200,
-          "ms_per_frame": 0.0089
+          "ms_per_frame": 0.0083
         },
         "legacy": {
-          "min_ms": 2.513,
-          "median_ms": 2.668,
+          "min_ms": 2.21,
+          "median_ms": 2.881,
           "frames": 200,
-          "ms_per_frame": 0.0126
+          "ms_per_frame": 0.011
         },
         "frames_agree": true
       },
       "overflow": {
         "blood": {
-          "min_ms": 1.745,
-          "median_ms": 2.356,
+          "min_ms": 2.022,
+          "median_ms": 2.361,
           "frames": 36,
-          "ms_per_frame": 0.0485
+          "ms_per_frame": 0.0562
         },
         "ttfx": {
-          "min_ms": 1.573,
-          "median_ms": 2.245,
+          "min_ms": 1.622,
+          "median_ms": 2.377,
           "frames": 36,
-          "ms_per_frame": 0.0437
+          "ms_per_frame": 0.0451
         },
         "legacy": {
-          "min_ms": 2.503,
-          "median_ms": 2.729,
+          "min_ms": 2.162,
+          "median_ms": 2.892,
           "frames": 36,
-          "ms_per_frame": 0.0695
+          "ms_per_frame": 0.0601
         },
         "frames_agree": true
       },
       "pour": {
         "blood": {
-          "min_ms": 3.788,
-          "median_ms": 4.229,
+          "min_ms": 3.437,
+          "median_ms": 4.097,
           "frames": 200,
-          "ms_per_frame": 0.0189
+          "ms_per_frame": 0.0172
         },
         "ttfx": {
-          "min_ms": 1.885,
-          "median_ms": 2.465,
+          "min_ms": 2.148,
+          "median_ms": 2.419,
           "frames": 200,
-          "ms_per_frame": 0.0094
+          "ms_per_frame": 0.0107
         },
         "legacy": {
-          "min_ms": 3.555,
-          "median_ms": 4.113,
+          "min_ms": 3.807,
+          "median_ms": 4.275,
           "frames": 200,
-          "ms_per_frame": 0.0178
+          "ms_per_frame": 0.019
         },
         "frames_agree": true
       },
       "print": {
         "blood": {
-          "min_ms": 2.306,
-          "median_ms": 2.691,
+          "min_ms": 2.699,
+          "median_ms": 2.902,
           "frames": 200,
-          "ms_per_frame": 0.0115
+          "ms_per_frame": 0.0135
         },
         "ttfx": {
-          "min_ms": 1.485,
-          "median_ms": 2.354,
+          "min_ms": 1.609,
+          "median_ms": 2.008,
           "frames": 200,
-          "ms_per_frame": 0.0074
+          "ms_per_frame": 0.008
         },
         "legacy": {
-          "min_ms": 2.698,
-          "median_ms": 3.12,
+          "min_ms": 2.706,
+          "median_ms": 3.072,
           "frames": 200,
           "ms_per_frame": 0.0135
         },
@@ -1212,358 +1212,358 @@
       },
       "rain": {
         "blood": {
-          "min_ms": 3.601,
-          "median_ms": 5.115,
+          "min_ms": 4.155,
+          "median_ms": 4.858,
           "frames": 200,
-          "ms_per_frame": 0.018
+          "ms_per_frame": 0.0208
         },
         "ttfx": {
-          "min_ms": 2.3,
-          "median_ms": 2.306,
+          "min_ms": 1.925,
+          "median_ms": 2.605,
           "frames": 200,
-          "ms_per_frame": 0.0115
+          "ms_per_frame": 0.0096
         },
         "legacy": {
-          "min_ms": 3.526,
-          "median_ms": 3.894,
+          "min_ms": 4.568,
+          "median_ms": 4.778,
           "frames": 200,
-          "ms_per_frame": 0.0176
+          "ms_per_frame": 0.0228
         },
         "frames_agree": true
       },
       "randomsequence": {
         "blood": {
-          "min_ms": 3.234,
-          "median_ms": 3.934,
+          "min_ms": 2.932,
+          "median_ms": 3.724,
           "frames": 200,
-          "ms_per_frame": 0.0162
+          "ms_per_frame": 0.0147
         },
         "ttfx": {
-          "min_ms": 1.79,
-          "median_ms": 2.317,
+          "min_ms": 2.269,
+          "median_ms": 2.398,
           "frames": 200,
-          "ms_per_frame": 0.0089
+          "ms_per_frame": 0.0113
         },
         "legacy": {
-          "min_ms": 2.988,
-          "median_ms": 3.448,
+          "min_ms": 3.001,
+          "median_ms": 3.781,
           "frames": 200,
-          "ms_per_frame": 0.0149
+          "ms_per_frame": 0.015
         },
         "frames_agree": true
       },
       "rings": {
         "blood": {
-          "min_ms": 15.833,
-          "median_ms": 16.221,
+          "min_ms": 5.577,
+          "median_ms": 5.831,
           "frames": 200,
-          "ms_per_frame": 0.0792
+          "ms_per_frame": 0.0279
         },
         "ttfx": {
-          "min_ms": 3.543,
-          "median_ms": 3.879,
+          "min_ms": 3.363,
+          "median_ms": 4.483,
           "frames": 200,
-          "ms_per_frame": 0.0177
+          "ms_per_frame": 0.0168
         },
         "legacy": {
-          "min_ms": 13.79,
-          "median_ms": 13.968,
+          "min_ms": 14.098,
+          "median_ms": 15.287,
           "frames": 200,
-          "ms_per_frame": 0.069
+          "ms_per_frame": 0.0705
         },
         "frames_agree": true
       },
       "scattered": {
         "blood": {
-          "min_ms": 4.446,
-          "median_ms": 5.314,
+          "min_ms": 4.298,
+          "median_ms": 4.637,
           "frames": 111,
-          "ms_per_frame": 0.0401
+          "ms_per_frame": 0.0387
         },
         "ttfx": {
-          "min_ms": 2.398,
-          "median_ms": 2.944,
+          "min_ms": 2.462,
+          "median_ms": 2.582,
           "frames": 111,
-          "ms_per_frame": 0.0216
+          "ms_per_frame": 0.0222
         },
         "legacy": {
-          "min_ms": 3.528,
-          "median_ms": 4.291,
+          "min_ms": 3.793,
+          "median_ms": 4.366,
           "frames": 111,
-          "ms_per_frame": 0.0318
+          "ms_per_frame": 0.0342
         },
         "frames_agree": true
       },
       "slice": {
         "blood": {
-          "min_ms": 2.259,
-          "median_ms": 2.614,
+          "min_ms": 2.062,
+          "median_ms": 2.399,
           "frames": 64,
-          "ms_per_frame": 0.0353
+          "ms_per_frame": 0.0322
         },
         "ttfx": {
-          "min_ms": 2.039,
-          "median_ms": 2.302,
+          "min_ms": 1.412,
+          "median_ms": 1.707,
           "frames": 64,
-          "ms_per_frame": 0.0319
+          "ms_per_frame": 0.0221
         },
         "legacy": {
-          "min_ms": 2.014,
-          "median_ms": 2.616,
+          "min_ms": 2.052,
+          "median_ms": 2.62,
           "frames": 64,
-          "ms_per_frame": 0.0315
+          "ms_per_frame": 0.0321
         },
         "frames_agree": true
       },
       "slide": {
         "blood": {
-          "min_ms": 3.642,
-          "median_ms": 4.213,
+          "min_ms": 3.796,
+          "median_ms": 4.264,
           "frames": 124,
-          "ms_per_frame": 0.0294
+          "ms_per_frame": 0.0306
         },
         "ttfx": {
-          "min_ms": 2.259,
-          "median_ms": 2.463,
+          "min_ms": 1.917,
+          "median_ms": 2.416,
           "frames": 124,
-          "ms_per_frame": 0.0182
+          "ms_per_frame": 0.0155
         },
         "legacy": {
-          "min_ms": 4.127,
-          "median_ms": 4.512,
+          "min_ms": 4.037,
+          "median_ms": 4.5,
           "frames": 124,
-          "ms_per_frame": 0.0333
+          "ms_per_frame": 0.0326
         },
         "frames_agree": true
       },
       "smoke": {
         "blood": {
-          "min_ms": 6.672,
-          "median_ms": 6.719,
+          "min_ms": 5.094,
+          "median_ms": 5.546,
           "frames": 176,
-          "ms_per_frame": 0.0379
+          "ms_per_frame": 0.0289
         },
         "ttfx": {
-          "min_ms": 2.024,
-          "median_ms": 2.297,
+          "min_ms": 2.167,
+          "median_ms": 2.54,
           "frames": 176,
-          "ms_per_frame": 0.0115
+          "ms_per_frame": 0.0123
         },
         "legacy": {
-          "min_ms": 5.491,
-          "median_ms": 6.021,
+          "min_ms": 5.816,
+          "median_ms": 6.278,
           "frames": 176,
-          "ms_per_frame": 0.0312
+          "ms_per_frame": 0.033
         },
         "frames_agree": true
       },
       "spotlights": {
         "blood": {
-          "min_ms": 6.392,
-          "median_ms": 7.2,
+          "min_ms": 3.898,
+          "median_ms": 4.347,
           "frames": 200,
-          "ms_per_frame": 0.032
+          "ms_per_frame": 0.0195
         },
         "ttfx": {
-          "min_ms": 2.7,
-          "median_ms": 3.171,
+          "min_ms": 2.366,
+          "median_ms": 2.781,
           "frames": 200,
-          "ms_per_frame": 0.0135
+          "ms_per_frame": 0.0118
         },
         "legacy": {
-          "min_ms": 3.613,
-          "median_ms": 4.251,
+          "min_ms": 3.891,
+          "median_ms": 4.08,
           "frames": 200,
-          "ms_per_frame": 0.0181
+          "ms_per_frame": 0.0195
         },
         "frames_agree": true
       },
       "spray": {
         "blood": {
-          "min_ms": 3.958,
-          "median_ms": 4.519,
+          "min_ms": 4.299,
+          "median_ms": 4.379,
           "frames": 200,
-          "ms_per_frame": 0.0198
+          "ms_per_frame": 0.0215
         },
         "ttfx": {
-          "min_ms": 2.367,
-          "median_ms": 2.601,
+          "min_ms": 2.611,
+          "median_ms": 2.877,
           "frames": 200,
-          "ms_per_frame": 0.0118
+          "ms_per_frame": 0.0131
         },
         "legacy": {
-          "min_ms": 3.688,
-          "median_ms": 4.95,
+          "min_ms": 3.83,
+          "median_ms": 5.11,
           "frames": 200,
-          "ms_per_frame": 0.0184
+          "ms_per_frame": 0.0192
         },
         "frames_agree": true
       },
       "swarm": {
         "blood": {
-          "min_ms": 6.198,
-          "median_ms": 6.442,
+          "min_ms": 4.553,
+          "median_ms": 4.945,
           "frames": 200,
-          "ms_per_frame": 0.031
+          "ms_per_frame": 0.0228
         },
         "ttfx": {
-          "min_ms": 3.575,
-          "median_ms": 3.817,
+          "min_ms": 3.424,
+          "median_ms": 3.966,
           "frames": 200,
-          "ms_per_frame": 0.0179
+          "ms_per_frame": 0.0171
         },
         "legacy": {
-          "min_ms": 6.654,
-          "median_ms": 6.96,
+          "min_ms": 7.062,
+          "median_ms": 7.954,
           "frames": 200,
-          "ms_per_frame": 0.0333
+          "ms_per_frame": 0.0353
         },
         "frames_agree": true
       },
       "sweep": {
         "blood": {
-          "min_ms": 3.87,
-          "median_ms": 4.513,
+          "min_ms": 3.974,
+          "median_ms": 4.754,
           "frames": 200,
-          "ms_per_frame": 0.0193
+          "ms_per_frame": 0.0199
         },
         "ttfx": {
-          "min_ms": 1.607,
-          "median_ms": 2.314,
+          "min_ms": 2.014,
+          "median_ms": 2.135,
           "frames": 200,
-          "ms_per_frame": 0.008
+          "ms_per_frame": 0.0101
         },
         "legacy": {
-          "min_ms": 3.479,
-          "median_ms": 3.725,
+          "min_ms": 3.345,
+          "median_ms": 3.693,
           "frames": 200,
-          "ms_per_frame": 0.0174
+          "ms_per_frame": 0.0167
         },
         "frames_agree": true
       },
       "synthgrid": {
         "blood": {
-          "min_ms": 4.057,
-          "median_ms": 4.302,
+          "min_ms": 3.711,
+          "median_ms": 4.405,
           "frames": 200,
-          "ms_per_frame": 0.0203
+          "ms_per_frame": 0.0186
         },
         "ttfx": {
-          "min_ms": 2.168,
-          "median_ms": 2.259,
+          "min_ms": 1.754,
+          "median_ms": 2.254,
           "frames": 200,
-          "ms_per_frame": 0.0108
+          "ms_per_frame": 0.0088
         },
         "legacy": {
-          "min_ms": 4.036,
-          "median_ms": 4.347,
+          "min_ms": 4.237,
+          "median_ms": 4.867,
           "frames": 200,
-          "ms_per_frame": 0.0202
+          "ms_per_frame": 0.0212
         },
         "frames_agree": true
       },
       "thunderstorm": {
         "blood": {
-          "min_ms": 9.253,
-          "median_ms": 10.067,
+          "min_ms": 7.808,
+          "median_ms": 8.674,
           "frames": 200,
-          "ms_per_frame": 0.0463
+          "ms_per_frame": 0.039
         },
         "ttfx": {
-          "min_ms": 2.413,
-          "median_ms": 3.039,
+          "min_ms": 2.512,
+          "median_ms": 3.336,
           "frames": 200,
-          "ms_per_frame": 0.0121
+          "ms_per_frame": 0.0126
         },
         "legacy": {
-          "min_ms": 7.856,
-          "median_ms": 8.181,
+          "min_ms": 7.805,
+          "median_ms": 8.831,
           "frames": 200,
-          "ms_per_frame": 0.0393
+          "ms_per_frame": 0.039
         },
         "frames_agree": true
       },
       "unstable": {
         "blood": {
-          "min_ms": 6.357,
-          "median_ms": 6.558,
+          "min_ms": 5.279,
+          "median_ms": 5.747,
           "frames": 200,
-          "ms_per_frame": 0.0318
+          "ms_per_frame": 0.0264
         },
         "ttfx": {
-          "min_ms": 2.46,
-          "median_ms": 3.221,
+          "min_ms": 2.962,
+          "median_ms": 3.178,
           "frames": 200,
-          "ms_per_frame": 0.0123
+          "ms_per_frame": 0.0148
         },
         "legacy": {
-          "min_ms": 5.949,
-          "median_ms": 6.41,
+          "min_ms": 5.471,
+          "median_ms": 7.109,
           "frames": 200,
-          "ms_per_frame": 0.0297
+          "ms_per_frame": 0.0274
         },
         "frames_agree": true
       },
       "vhstape": {
         "blood": {
-          "min_ms": 12.033,
-          "median_ms": 13.04,
+          "min_ms": 7.958,
+          "median_ms": 9.038,
           "frames": 200,
-          "ms_per_frame": 0.0602
+          "ms_per_frame": 0.0398
         },
         "ttfx": {
-          "min_ms": 3.468,
-          "median_ms": 4.04,
+          "min_ms": 3.886,
+          "median_ms": 4.595,
           "frames": 200,
-          "ms_per_frame": 0.0173
+          "ms_per_frame": 0.0194
         },
         "legacy": {
-          "min_ms": 8.031,
-          "median_ms": 9.049,
+          "min_ms": 8.248,
+          "median_ms": 9.382,
           "frames": 200,
-          "ms_per_frame": 0.0402
+          "ms_per_frame": 0.0412
         },
         "frames_agree": true
       },
       "waves": {
         "blood": {
-          "min_ms": 10.903,
-          "median_ms": 11.544,
+          "min_ms": 3.52,
+          "median_ms": 3.645,
           "frames": 200,
-          "ms_per_frame": 0.0545
+          "ms_per_frame": 0.0176
         },
         "ttfx": {
-          "min_ms": 2.143,
-          "median_ms": 2.553,
+          "min_ms": 2.362,
+          "median_ms": 2.4,
           "frames": 200,
-          "ms_per_frame": 0.0107
+          "ms_per_frame": 0.0118
         },
         "legacy": {
-          "min_ms": 11.048,
-          "median_ms": 11.615,
+          "min_ms": 11.599,
+          "median_ms": 11.995,
           "frames": 200,
-          "ms_per_frame": 0.0552
+          "ms_per_frame": 0.058
         },
         "frames_agree": true
       },
       "wipe": {
         "blood": {
-          "min_ms": 2.894,
-          "median_ms": 3.681,
+          "min_ms": 3.518,
+          "median_ms": 4.024,
           "frames": 138,
-          "ms_per_frame": 0.021
+          "ms_per_frame": 0.0255
         },
         "ttfx": {
-          "min_ms": 2.085,
-          "median_ms": 2.194,
+          "min_ms": 1.667,
+          "median_ms": 2.064,
           "frames": 138,
-          "ms_per_frame": 0.0151
+          "ms_per_frame": 0.0121
         },
         "legacy": {
-          "min_ms": 3.728,
-          "median_ms": 4.207,
+          "min_ms": 3.65,
+          "median_ms": 4.017,
           "frames": 138,
-          "ms_per_frame": 0.027
+          "ms_per_frame": 0.0264
         },
         "frames_agree": true
       }
@@ -1571,786 +1571,786 @@
     "big.txt": {
       "beams": {
         "blood": {
-          "min_ms": 61.266,
-          "median_ms": 62.96,
+          "min_ms": 57.944,
+          "median_ms": 59.009,
           "frames": 30,
-          "ms_per_frame": 2.0422
+          "ms_per_frame": 1.9315
         },
         "ttfx": {
-          "min_ms": 7.28,
-          "median_ms": 7.471,
+          "min_ms": 8.6,
+          "median_ms": 9.585,
           "frames": 30,
-          "ms_per_frame": 0.2427
+          "ms_per_frame": 0.2867
         },
         "legacy": {
-          "min_ms": 83.784,
-          "median_ms": 84.415,
+          "min_ms": 84.622,
+          "median_ms": 84.799,
           "frames": 30,
-          "ms_per_frame": 2.7928
+          "ms_per_frame": 2.8207
         },
         "frames_agree": true
       },
       "binarypath": {
         "blood": {
-          "min_ms": 282.017,
-          "median_ms": 287.93,
+          "min_ms": 130.312,
+          "median_ms": 132.764,
           "frames": 30,
-          "ms_per_frame": 9.4006
+          "ms_per_frame": 4.3437
         },
         "ttfx": {
-          "min_ms": 20.788,
-          "median_ms": 20.864,
+          "min_ms": 21.391,
+          "median_ms": 21.7,
           "frames": 30,
-          "ms_per_frame": 0.6929
+          "ms_per_frame": 0.713
         },
         "legacy": {
-          "min_ms": 190.128,
-          "median_ms": 193.485,
+          "min_ms": 206.029,
+          "median_ms": 206.691,
           "frames": 30,
-          "ms_per_frame": 6.3376
+          "ms_per_frame": 6.8676
         },
         "frames_agree": true
       },
       "blackhole": {
         "blood": {
-          "min_ms": 32.681,
-          "median_ms": 33.641,
+          "min_ms": 13.722,
+          "median_ms": 15.615,
           "frames": 30,
-          "ms_per_frame": 1.0894
+          "ms_per_frame": 0.4574
         },
         "ttfx": {
-          "min_ms": 6.951,
-          "median_ms": 7.039,
+          "min_ms": 8.021,
+          "median_ms": 8.045,
           "frames": 30,
-          "ms_per_frame": 0.2317
+          "ms_per_frame": 0.2674
         },
         "legacy": {
-          "min_ms": 29.254,
-          "median_ms": 31.361,
+          "min_ms": 30.051,
+          "median_ms": 30.483,
           "frames": 30,
-          "ms_per_frame": 0.9751
+          "ms_per_frame": 1.0017
         },
         "frames_agree": true
       },
       "bouncyballs": {
         "blood": {
-          "min_ms": 34.962,
-          "median_ms": 35.448,
+          "min_ms": 35.496,
+          "median_ms": 37.592,
           "frames": 30,
-          "ms_per_frame": 1.1654
+          "ms_per_frame": 1.1832
         },
         "ttfx": {
-          "min_ms": 7.475,
-          "median_ms": 8.65,
+          "min_ms": 7.4,
+          "median_ms": 8.779,
           "frames": 30,
-          "ms_per_frame": 0.2492
+          "ms_per_frame": 0.2467
         },
         "legacy": {
-          "min_ms": 38.654,
-          "median_ms": 38.939,
+          "min_ms": 38.642,
+          "median_ms": 38.788,
           "frames": 30,
-          "ms_per_frame": 1.2885
+          "ms_per_frame": 1.2881
         },
         "frames_agree": true
       },
       "bubbles": {
         "blood": {
-          "min_ms": 51.519,
-          "median_ms": 52.386,
+          "min_ms": 29.578,
+          "median_ms": 31.162,
           "frames": 30,
-          "ms_per_frame": 1.7173
+          "ms_per_frame": 0.9859
         },
         "ttfx": {
-          "min_ms": 10.307,
-          "median_ms": 10.63,
+          "min_ms": 8.787,
+          "median_ms": 10.217,
           "frames": 30,
-          "ms_per_frame": 0.3436
+          "ms_per_frame": 0.2929
         },
         "legacy": {
-          "min_ms": 39.748,
-          "median_ms": 40.45,
+          "min_ms": 41.161,
+          "median_ms": 42.773,
           "frames": 30,
-          "ms_per_frame": 1.3249
+          "ms_per_frame": 1.372
         },
         "frames_agree": true
       },
       "burn": {
         "blood": {
-          "min_ms": 59.943,
-          "median_ms": 60.336,
+          "min_ms": 14.027,
+          "median_ms": 15.374,
           "frames": 30,
-          "ms_per_frame": 1.9981
+          "ms_per_frame": 0.4676
         },
         "ttfx": {
-          "min_ms": 6.887,
-          "median_ms": 7.21,
+          "min_ms": 8.16,
+          "median_ms": 8.794,
           "frames": 30,
-          "ms_per_frame": 0.2296
+          "ms_per_frame": 0.272
         },
         "legacy": {
-          "min_ms": 75.394,
-          "median_ms": 75.669,
+          "min_ms": 75.921,
+          "median_ms": 76.586,
           "frames": 30,
-          "ms_per_frame": 2.5131
+          "ms_per_frame": 2.5307
         },
         "frames_agree": true
       },
       "colorshift": {
         "blood": {
-          "min_ms": 107.893,
-          "median_ms": 109.694,
+          "min_ms": 67.499,
+          "median_ms": 69.475,
           "frames": 30,
-          "ms_per_frame": 3.5964
+          "ms_per_frame": 2.25
         },
         "ttfx": {
-          "min_ms": 15.468,
-          "median_ms": 16.642,
+          "min_ms": 16.104,
+          "median_ms": 17.276,
           "frames": 30,
-          "ms_per_frame": 0.5156
+          "ms_per_frame": 0.5368
         },
         "legacy": {
-          "min_ms": 123.133,
-          "median_ms": 124.29,
+          "min_ms": 130.784,
+          "median_ms": 130.931,
           "frames": 30,
-          "ms_per_frame": 4.1044
+          "ms_per_frame": 4.3595
         },
         "frames_agree": true
       },
       "crumble": {
         "blood": {
-          "min_ms": 69.693,
-          "median_ms": 69.893,
+          "min_ms": 68.286,
+          "median_ms": 68.781,
           "frames": 30,
-          "ms_per_frame": 2.3231
+          "ms_per_frame": 2.2762
         },
         "ttfx": {
-          "min_ms": 12.816,
-          "median_ms": 13.146,
+          "min_ms": 13.705,
+          "median_ms": 13.751,
           "frames": 30,
-          "ms_per_frame": 0.4272
+          "ms_per_frame": 0.4568
         },
         "legacy": {
-          "min_ms": 70.209,
-          "median_ms": 71.296,
+          "min_ms": 74.218,
+          "median_ms": 74.713,
           "frames": 30,
-          "ms_per_frame": 2.3403
+          "ms_per_frame": 2.4739
         },
         "frames_agree": true
       },
       "decrypt": {
         "blood": {
-          "min_ms": 96.282,
-          "median_ms": 97.569,
+          "min_ms": 13.232,
+          "median_ms": 13.336,
           "frames": 30,
-          "ms_per_frame": 3.2094
+          "ms_per_frame": 0.4411
         },
         "ttfx": {
-          "min_ms": 11.63,
-          "median_ms": 11.842,
+          "min_ms": 11.724,
+          "median_ms": 12.107,
           "frames": 30,
-          "ms_per_frame": 0.3877
+          "ms_per_frame": 0.3908
         },
         "legacy": {
-          "min_ms": 128.607,
-          "median_ms": 129.689,
+          "min_ms": 133.276,
+          "median_ms": 135.201,
           "frames": 30,
-          "ms_per_frame": 4.2869
+          "ms_per_frame": 4.4425
         },
         "frames_agree": true
       },
       "errorcorrect": {
         "blood": {
-          "min_ms": 34.343,
-          "median_ms": 34.634,
+          "min_ms": 25.298,
+          "median_ms": 25.357,
           "frames": 30,
-          "ms_per_frame": 1.1448
+          "ms_per_frame": 0.8433
         },
         "ttfx": {
-          "min_ms": 7.486,
-          "median_ms": 7.927,
+          "min_ms": 7.103,
+          "median_ms": 7.308,
           "frames": 30,
-          "ms_per_frame": 0.2495
+          "ms_per_frame": 0.2368
         },
         "legacy": {
-          "min_ms": 30.217,
-          "median_ms": 30.373,
+          "min_ms": 32.046,
+          "median_ms": 32.247,
           "frames": 30,
-          "ms_per_frame": 1.0072
+          "ms_per_frame": 1.0682
         },
         "frames_agree": true
       },
       "expand": {
         "blood": {
-          "min_ms": 54.965,
-          "median_ms": 55.552,
+          "min_ms": 40.31,
+          "median_ms": 41.26,
           "frames": 30,
-          "ms_per_frame": 1.8322
+          "ms_per_frame": 1.3437
         },
         "ttfx": {
-          "min_ms": 10.897,
-          "median_ms": 11.37,
+          "min_ms": 9.95,
+          "median_ms": 11.39,
           "frames": 30,
-          "ms_per_frame": 0.3632
+          "ms_per_frame": 0.3317
         },
         "legacy": {
-          "min_ms": 44.572,
-          "median_ms": 46.133,
+          "min_ms": 46.901,
+          "median_ms": 50.072,
           "frames": 30,
-          "ms_per_frame": 1.4857
+          "ms_per_frame": 1.5634
         },
         "frames_agree": true
       },
       "fireworks": {
         "blood": {
-          "min_ms": 59.184,
-          "median_ms": 59.327,
+          "min_ms": 61.759,
+          "median_ms": 63.465,
           "frames": 30,
-          "ms_per_frame": 1.9728
+          "ms_per_frame": 2.0586
         },
         "ttfx": {
-          "min_ms": 13.372,
-          "median_ms": 13.968,
+          "min_ms": 14.629,
+          "median_ms": 14.959,
           "frames": 30,
-          "ms_per_frame": 0.4457
+          "ms_per_frame": 0.4876
         },
         "legacy": {
-          "min_ms": 64.89,
-          "median_ms": 65.335,
+          "min_ms": 67.562,
+          "median_ms": 67.721,
           "frames": 30,
-          "ms_per_frame": 2.163
+          "ms_per_frame": 2.2521
         },
         "frames_agree": true
       },
       "highlight": {
         "blood": {
-          "min_ms": 26.777,
-          "median_ms": 27.746,
+          "min_ms": 24.012,
+          "median_ms": 24.513,
           "frames": 30,
-          "ms_per_frame": 0.8926
+          "ms_per_frame": 0.8004
         },
         "ttfx": {
-          "min_ms": 5.437,
-          "median_ms": 6.175,
+          "min_ms": 6.494,
+          "median_ms": 6.873,
           "frames": 30,
-          "ms_per_frame": 0.1812
+          "ms_per_frame": 0.2165
         },
         "legacy": {
-          "min_ms": 24.645,
-          "median_ms": 24.71,
+          "min_ms": 26.065,
+          "median_ms": 27.436,
           "frames": 30,
-          "ms_per_frame": 0.8215
+          "ms_per_frame": 0.8688
         },
         "frames_agree": true
       },
       "laseretch": {
         "blood": {
-          "min_ms": 33.872,
-          "median_ms": 34.75,
+          "min_ms": 7.007,
+          "median_ms": 7.101,
           "frames": 30,
-          "ms_per_frame": 1.1291
+          "ms_per_frame": 0.2336
         },
         "ttfx": {
-          "min_ms": 7.091,
-          "median_ms": 7.109,
+          "min_ms": 6.914,
+          "median_ms": 7.896,
           "frames": 30,
-          "ms_per_frame": 0.2364
+          "ms_per_frame": 0.2305
         },
         "legacy": {
-          "min_ms": 39.784,
-          "median_ms": 40.605,
+          "min_ms": 42.194,
+          "median_ms": 42.539,
           "frames": 30,
-          "ms_per_frame": 1.3261
+          "ms_per_frame": 1.4065
         },
         "frames_agree": true
       },
       "matrix": {
         "blood": {
-          "min_ms": 18.251,
-          "median_ms": 18.589,
+          "min_ms": 7.426,
+          "median_ms": 7.615,
           "frames": 30,
-          "ms_per_frame": 0.6084
+          "ms_per_frame": 0.2475
         },
         "ttfx": {
-          "min_ms": 4.4,
-          "median_ms": 4.941,
+          "min_ms": 4.455,
+          "median_ms": 5.128,
           "frames": 30,
-          "ms_per_frame": 0.1467
+          "ms_per_frame": 0.1485
         },
         "legacy": {
-          "min_ms": 20.734,
-          "median_ms": 21.164,
+          "min_ms": 21.593,
+          "median_ms": 23.064,
           "frames": 30,
-          "ms_per_frame": 0.6911
+          "ms_per_frame": 0.7198
         },
         "frames_agree": true
       },
       "middleout": {
         "blood": {
-          "min_ms": 46.775,
-          "median_ms": 46.994,
+          "min_ms": 39.108,
+          "median_ms": 39.8,
           "frames": 30,
-          "ms_per_frame": 1.5592
+          "ms_per_frame": 1.3036
         },
         "ttfx": {
-          "min_ms": 8.737,
-          "median_ms": 10.019,
+          "min_ms": 9.199,
+          "median_ms": 10.478,
           "frames": 30,
-          "ms_per_frame": 0.2912
+          "ms_per_frame": 0.3066
         },
         "legacy": {
-          "min_ms": 45.472,
-          "median_ms": 45.875,
+          "min_ms": 45.964,
+          "median_ms": 48.336,
           "frames": 30,
-          "ms_per_frame": 1.5157
+          "ms_per_frame": 1.5321
         },
         "frames_agree": true
       },
       "orbittingvolley": {
         "blood": {
-          "min_ms": 19.935,
-          "median_ms": 20.331,
+          "min_ms": 9.248,
+          "median_ms": 9.81,
           "frames": 30,
-          "ms_per_frame": 0.6645
+          "ms_per_frame": 0.3083
         },
         "ttfx": {
-          "min_ms": 6.578,
-          "median_ms": 6.616,
+          "min_ms": 6.164,
+          "median_ms": 6.853,
           "frames": 30,
-          "ms_per_frame": 0.2193
+          "ms_per_frame": 0.2055
         },
         "legacy": {
-          "min_ms": 14.763,
-          "median_ms": 14.883,
+          "min_ms": 15.273,
+          "median_ms": 15.515,
           "frames": 30,
-          "ms_per_frame": 0.4921
+          "ms_per_frame": 0.5091
         },
         "frames_agree": true
       },
       "overflow": {
         "blood": {
-          "min_ms": 16.291,
-          "median_ms": 17.651,
+          "min_ms": 17.083,
+          "median_ms": 17.169,
           "frames": 30,
-          "ms_per_frame": 0.543
+          "ms_per_frame": 0.5694
         },
         "ttfx": {
-          "min_ms": 9.568,
-          "median_ms": 9.94,
+          "min_ms": 9.329,
+          "median_ms": 10.05,
           "frames": 30,
-          "ms_per_frame": 0.3189
+          "ms_per_frame": 0.311
         },
         "legacy": {
-          "min_ms": 16.301,
-          "median_ms": 17.737,
+          "min_ms": 18.178,
+          "median_ms": 18.913,
           "frames": 30,
-          "ms_per_frame": 0.5434
+          "ms_per_frame": 0.6059
         },
         "frames_agree": true
       },
       "pour": {
         "blood": {
-          "min_ms": 29.01,
-          "median_ms": 30.326,
+          "min_ms": 29.974,
+          "median_ms": 29.988,
           "frames": 30,
-          "ms_per_frame": 0.967
+          "ms_per_frame": 0.9991
         },
         "ttfx": {
-          "min_ms": 6.204,
-          "median_ms": 7.508,
+          "min_ms": 6.379,
+          "median_ms": 7.917,
           "frames": 30,
-          "ms_per_frame": 0.2068
+          "ms_per_frame": 0.2126
         },
         "legacy": {
-          "min_ms": 33.89,
-          "median_ms": 34.614,
+          "min_ms": 36.619,
+          "median_ms": 37.428,
           "frames": 30,
-          "ms_per_frame": 1.1297
+          "ms_per_frame": 1.2206
         },
         "frames_agree": true
       },
       "print": {
         "blood": {
-          "min_ms": 17.328,
-          "median_ms": 18.586,
+          "min_ms": 18.591,
+          "median_ms": 19.139,
           "frames": 30,
-          "ms_per_frame": 0.5776
+          "ms_per_frame": 0.6197
         },
         "ttfx": {
-          "min_ms": 5.67,
-          "median_ms": 6.491,
+          "min_ms": 7.019,
+          "median_ms": 7.132,
           "frames": 30,
-          "ms_per_frame": 0.189
+          "ms_per_frame": 0.234
         },
         "legacy": {
-          "min_ms": 21.358,
-          "median_ms": 22.109,
+          "min_ms": 22.483,
+          "median_ms": 22.645,
           "frames": 30,
-          "ms_per_frame": 0.7119
+          "ms_per_frame": 0.7494
         },
         "frames_agree": true
       },
       "rain": {
         "blood": {
-          "min_ms": 33.933,
-          "median_ms": 34.175,
+          "min_ms": 35.094,
+          "median_ms": 36.411,
           "frames": 30,
-          "ms_per_frame": 1.1311
+          "ms_per_frame": 1.1698
         },
         "ttfx": {
-          "min_ms": 11.01,
-          "median_ms": 11.09,
+          "min_ms": 10.177,
+          "median_ms": 10.217,
           "frames": 30,
-          "ms_per_frame": 0.367
+          "ms_per_frame": 0.3392
         },
         "legacy": {
-          "min_ms": 34.719,
-          "median_ms": 35.479,
+          "min_ms": 37.501,
+          "median_ms": 37.799,
           "frames": 30,
-          "ms_per_frame": 1.1573
+          "ms_per_frame": 1.25
         },
         "frames_agree": true
       },
       "randomsequence": {
         "blood": {
-          "min_ms": 21.083,
-          "median_ms": 23.955,
+          "min_ms": 19.162,
+          "median_ms": 20.512,
           "frames": 30,
-          "ms_per_frame": 0.7028
+          "ms_per_frame": 0.6387
         },
         "ttfx": {
-          "min_ms": 6.454,
-          "median_ms": 6.595,
+          "min_ms": 5.323,
+          "median_ms": 5.596,
           "frames": 30,
-          "ms_per_frame": 0.2151
+          "ms_per_frame": 0.1774
         },
         "legacy": {
-          "min_ms": 22.723,
-          "median_ms": 23.201,
+          "min_ms": 22.303,
+          "median_ms": 22.749,
           "frames": 30,
-          "ms_per_frame": 0.7574
+          "ms_per_frame": 0.7434
         },
         "frames_agree": true
       },
       "rings": {
         "blood": {
-          "min_ms": 529.254,
-          "median_ms": 549.586,
+          "min_ms": 28.588,
+          "median_ms": 31.964,
           "frames": 30,
-          "ms_per_frame": 17.6418
+          "ms_per_frame": 0.9529
         },
         "ttfx": {
-          "min_ms": 11.76,
-          "median_ms": 12.304,
+          "min_ms": 11.581,
+          "median_ms": 11.711,
           "frames": 30,
-          "ms_per_frame": 0.392
+          "ms_per_frame": 0.386
         },
         "legacy": {
-          "min_ms": 249.629,
-          "median_ms": 251.575,
+          "min_ms": 261.495,
+          "median_ms": 271.473,
           "frames": 30,
-          "ms_per_frame": 8.321
+          "ms_per_frame": 8.7165
         },
         "frames_agree": true
       },
       "scattered": {
         "blood": {
-          "min_ms": 48.1,
-          "median_ms": 49.224,
+          "min_ms": 35.326,
+          "median_ms": 35.64,
           "frames": 30,
-          "ms_per_frame": 1.6033
+          "ms_per_frame": 1.1775
         },
         "ttfx": {
-          "min_ms": 9.229,
-          "median_ms": 10.039,
+          "min_ms": 10.107,
+          "median_ms": 10.189,
           "frames": 30,
-          "ms_per_frame": 0.3076
+          "ms_per_frame": 0.3369
         },
         "legacy": {
-          "min_ms": 38.471,
-          "median_ms": 40.558,
+          "min_ms": 38.405,
+          "median_ms": 40.985,
           "frames": 30,
-          "ms_per_frame": 1.2824
+          "ms_per_frame": 1.2802
         },
         "frames_agree": true
       },
       "slice": {
         "blood": {
-          "min_ms": 82.275,
-          "median_ms": 82.522,
+          "min_ms": 12.989,
+          "median_ms": 14.246,
           "frames": 30,
-          "ms_per_frame": 2.7425
+          "ms_per_frame": 0.433
         },
         "ttfx": {
-          "min_ms": 6.106,
-          "median_ms": 6.521,
+          "min_ms": 5.329,
+          "median_ms": 5.997,
           "frames": 30,
-          "ms_per_frame": 0.2035
+          "ms_per_frame": 0.1776
         },
         "legacy": {
-          "min_ms": 19.061,
-          "median_ms": 19.63,
+          "min_ms": 18.044,
+          "median_ms": 18.064,
           "frames": 30,
-          "ms_per_frame": 0.6354
+          "ms_per_frame": 0.6015
         },
         "frames_agree": true
       },
       "slide": {
         "blood": {
-          "min_ms": 26.803,
-          "median_ms": 26.985,
+          "min_ms": 27.962,
+          "median_ms": 28.147,
           "frames": 30,
-          "ms_per_frame": 0.8934
+          "ms_per_frame": 0.9321
         },
         "ttfx": {
-          "min_ms": 6.416,
-          "median_ms": 7.837,
+          "min_ms": 6.825,
+          "median_ms": 8.081,
           "frames": 30,
-          "ms_per_frame": 0.2139
+          "ms_per_frame": 0.2275
         },
         "legacy": {
-          "min_ms": 31.454,
-          "median_ms": 32.582,
+          "min_ms": 31.514,
+          "median_ms": 31.663,
           "frames": 30,
-          "ms_per_frame": 1.0485
+          "ms_per_frame": 1.0505
         },
         "frames_agree": true
       },
       "smoke": {
         "blood": {
-          "min_ms": 55.011,
-          "median_ms": 57.233,
+          "min_ms": 17.618,
+          "median_ms": 18.604,
           "frames": 30,
-          "ms_per_frame": 1.8337
+          "ms_per_frame": 0.5873
         },
         "ttfx": {
-          "min_ms": 9.033,
-          "median_ms": 9.221,
+          "min_ms": 7.572,
+          "median_ms": 7.802,
           "frames": 30,
-          "ms_per_frame": 0.3011
+          "ms_per_frame": 0.2524
         },
         "legacy": {
-          "min_ms": 63.143,
-          "median_ms": 65.739,
+          "min_ms": 62.157,
+          "median_ms": 65.077,
           "frames": 30,
-          "ms_per_frame": 2.1048
+          "ms_per_frame": 2.0719
         },
         "frames_agree": true
       },
       "spotlights": {
         "blood": {
-          "min_ms": 177.874,
-          "median_ms": 180.031,
+          "min_ms": 15.675,
+          "median_ms": 16.586,
           "frames": 30,
-          "ms_per_frame": 5.9291
+          "ms_per_frame": 0.5225
         },
         "ttfx": {
-          "min_ms": 7.117,
-          "median_ms": 7.122,
+          "min_ms": 7.992,
+          "median_ms": 8.181,
           "frames": 30,
-          "ms_per_frame": 0.2372
+          "ms_per_frame": 0.2664
         },
         "legacy": {
-          "min_ms": 13.808,
-          "median_ms": 14.968,
+          "min_ms": 13.605,
+          "median_ms": 15.419,
           "frames": 30,
-          "ms_per_frame": 0.4603
+          "ms_per_frame": 0.4535
         },
         "frames_agree": true
       },
       "spray": {
         "blood": {
-          "min_ms": 39.833,
-          "median_ms": 42.098,
+          "min_ms": 41.582,
+          "median_ms": 42.001,
           "frames": 30,
-          "ms_per_frame": 1.3278
+          "ms_per_frame": 1.3861
         },
         "ttfx": {
-          "min_ms": 11.646,
-          "median_ms": 11.673,
+          "min_ms": 11.056,
+          "median_ms": 11.348,
           "frames": 30,
-          "ms_per_frame": 0.3882
+          "ms_per_frame": 0.3685
         },
         "legacy": {
-          "min_ms": 45.207,
-          "median_ms": 49.827,
+          "min_ms": 43.365,
+          "median_ms": 44.124,
           "frames": 30,
-          "ms_per_frame": 1.5069
+          "ms_per_frame": 1.4455
         },
         "frames_agree": true
       },
       "swarm": {
         "blood": {
-          "min_ms": 110.606,
-          "median_ms": 110.796,
+          "min_ms": 71.163,
+          "median_ms": 71.71,
           "frames": 30,
-          "ms_per_frame": 3.6869
+          "ms_per_frame": 2.3721
         },
         "ttfx": {
-          "min_ms": 30.836,
-          "median_ms": 32.45,
+          "min_ms": 30.111,
+          "median_ms": 32.601,
           "frames": 30,
-          "ms_per_frame": 1.0279
+          "ms_per_frame": 1.0037
         },
         "legacy": {
-          "min_ms": 107.408,
-          "median_ms": 112.025,
+          "min_ms": 104.968,
+          "median_ms": 109.023,
           "frames": 30,
-          "ms_per_frame": 3.5803
+          "ms_per_frame": 3.4989
         },
         "frames_agree": true
       },
       "sweep": {
         "blood": {
-          "min_ms": 28.089,
-          "median_ms": 28.766,
+          "min_ms": 28.575,
+          "median_ms": 29.933,
           "frames": 30,
-          "ms_per_frame": 0.9363
+          "ms_per_frame": 0.9525
         },
         "ttfx": {
-          "min_ms": 5.667,
-          "median_ms": 6.142,
+          "min_ms": 6.414,
+          "median_ms": 6.428,
           "frames": 30,
-          "ms_per_frame": 0.1889
+          "ms_per_frame": 0.2138
         },
         "legacy": {
-          "min_ms": 28.119,
-          "median_ms": 28.929,
+          "min_ms": 27.117,
+          "median_ms": 28.692,
           "frames": 30,
-          "ms_per_frame": 0.9373
+          "ms_per_frame": 0.9039
         },
         "frames_agree": true
       },
       "synthgrid": {
         "blood": {
-          "min_ms": 47.751,
-          "median_ms": 48.625,
+          "min_ms": 25.948,
+          "median_ms": 26.278,
           "frames": 30,
-          "ms_per_frame": 1.5917
+          "ms_per_frame": 0.8649
         },
         "ttfx": {
-          "min_ms": 9.167,
-          "median_ms": 10.167,
+          "min_ms": 8.631,
+          "median_ms": 9.911,
           "frames": 30,
-          "ms_per_frame": 0.3056
+          "ms_per_frame": 0.2877
         },
         "legacy": {
-          "min_ms": 43.456,
-          "median_ms": 43.732,
+          "min_ms": 45.084,
+          "median_ms": 45.956,
           "frames": 30,
-          "ms_per_frame": 1.4485
+          "ms_per_frame": 1.5028
         },
         "frames_agree": true
       },
       "thunderstorm": {
         "blood": {
-          "min_ms": 78.019,
-          "median_ms": 84.128,
+          "min_ms": 26.108,
+          "median_ms": 27.324,
           "frames": 30,
-          "ms_per_frame": 2.6006
+          "ms_per_frame": 0.8703
         },
         "ttfx": {
-          "min_ms": 9.052,
-          "median_ms": 9.462,
+          "min_ms": 10.053,
+          "median_ms": 10.871,
           "frames": 30,
-          "ms_per_frame": 0.3017
+          "ms_per_frame": 0.3351
         },
         "legacy": {
-          "min_ms": 74.592,
-          "median_ms": 77.582,
+          "min_ms": 76.966,
+          "median_ms": 78.678,
           "frames": 30,
-          "ms_per_frame": 2.4864
+          "ms_per_frame": 2.5655
         },
         "frames_agree": true
       },
       "unstable": {
         "blood": {
-          "min_ms": 77.519,
-          "median_ms": 80.673,
+          "min_ms": 35.023,
+          "median_ms": 38.179,
           "frames": 30,
-          "ms_per_frame": 2.584
+          "ms_per_frame": 1.1674
         },
         "ttfx": {
-          "min_ms": 10.548,
-          "median_ms": 11.278,
+          "min_ms": 12.114,
+          "median_ms": 12.779,
           "frames": 30,
-          "ms_per_frame": 0.3516
+          "ms_per_frame": 0.4038
         },
         "legacy": {
-          "min_ms": 64.169,
-          "median_ms": 65.609,
+          "min_ms": 66.836,
+          "median_ms": 69.283,
           "frames": 30,
-          "ms_per_frame": 2.139
+          "ms_per_frame": 2.2279
         },
         "frames_agree": true
       },
       "vhstape": {
         "blood": {
-          "min_ms": 100.839,
-          "median_ms": 105.755,
+          "min_ms": 53.312,
+          "median_ms": 55.232,
           "frames": 30,
-          "ms_per_frame": 3.3613
+          "ms_per_frame": 1.7771
         },
         "ttfx": {
-          "min_ms": 17.0,
-          "median_ms": 17.462,
+          "min_ms": 16.806,
+          "median_ms": 17.976,
           "frames": 30,
-          "ms_per_frame": 0.5667
+          "ms_per_frame": 0.5602
         },
         "legacy": {
-          "min_ms": 100.126,
-          "median_ms": 100.154,
+          "min_ms": 97.969,
+          "median_ms": 100.453,
           "frames": 30,
-          "ms_per_frame": 3.3375
+          "ms_per_frame": 3.2656
         },
         "frames_agree": true
       },
       "waves": {
         "blood": {
-          "min_ms": 138.157,
-          "median_ms": 142.586,
+          "min_ms": 7.033,
+          "median_ms": 7.369,
           "frames": 30,
-          "ms_per_frame": 4.6052
+          "ms_per_frame": 0.2344
         },
         "ttfx": {
-          "min_ms": 7.318,
-          "median_ms": 7.743,
+          "min_ms": 7.258,
+          "median_ms": 7.49,
           "frames": 30,
-          "ms_per_frame": 0.2439
+          "ms_per_frame": 0.2419
         },
         "legacy": {
-          "min_ms": 186.182,
-          "median_ms": 187.725,
+          "min_ms": 184.412,
+          "median_ms": 187.309,
           "frames": 30,
-          "ms_per_frame": 6.2061
+          "ms_per_frame": 6.1471
         },
         "frames_agree": true
       },
       "wipe": {
         "blood": {
-          "min_ms": 19.614,
-          "median_ms": 19.995,
+          "min_ms": 20.293,
+          "median_ms": 20.359,
           "frames": 30,
-          "ms_per_frame": 0.6538
+          "ms_per_frame": 0.6764
         },
         "ttfx": {
-          "min_ms": 6.794,
-          "median_ms": 6.835,
+          "min_ms": 5.3,
+          "median_ms": 5.539,
           "frames": 30,
-          "ms_per_frame": 0.2265
+          "ms_per_frame": 0.1767
         },
         "legacy": {
-          "min_ms": 26.21,
-          "median_ms": 27.389,
+          "min_ms": 28.122,
+          "median_ms": 28.204,
           "frames": 30,
-          "ms_per_frame": 0.8737
+          "ms_per_frame": 0.9374
         },
         "frames_agree": true
       }
     }
   },
   "rss_mb": {
-    "blood": 34.1,
-    "ttfx": 11.5,
-    "legacy": 24.6
+    "blood": 34.2,
+    "ttfx": 11.6,
+    "legacy": 24.4
   }
 }

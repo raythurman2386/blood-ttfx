@@ -205,24 +205,27 @@ pub fn Gradient.new(stops: [Color], steps: [i64], steps_was_int: bool, do_loop: 
             si += 1u64
         }
     }
-    let spectrum: Vec<Color> = []
     if stops.len() == 1u64 {
         let count: i64 = steps[0]
         if count < 1i64 { return .None }
-        let i: i64 = 0i64
-        while i < count {
-            spectrum.push(stops[0])
-            i += 1i64
-        }
-        return .Some(Gradient { spectrum })
+        return .Some(Gradient { spectrum: Vec.filled<Color>(count.to_u64(), stops[0]) })
     }
     let total_stops: u64 = if do_loop { stops.len() + 1u64 } else { stops.len() }
     let pair_count: u64 = total_stops - 1u64
+    let planned: u64 = 1u64
+    let pi: u64 = 0u64
+    while pi < pair_count {
+        let step_idx: u64 = if pi < steps.len() { pi } else { steps.len() - 1u64 }
+        let step_count: i64 = steps[step_idx]
+        if step_count < 1i64 { return .None }
+        planned += step_count.to_u64()
+        pi += 1u64
+    }
+    let spectrum: Vec<Color> = Vec.with_capacity<Color>(planned)
     let pair_index: u64 = 0u64
     while pair_index < pair_count {
         let step_idx: u64 = if pair_index < steps.len() { pair_index } else { steps.len() - 1u64 }
         let step_count: i64 = steps[step_idx]
-        if step_count < 1i64 { return .None }
         let start: Color = stops[pair_index]
         let end_idx: u64 = pair_index + 1u64
         let end: Color = if end_idx < stops.len() { stops[end_idx] } else { stops[0] }

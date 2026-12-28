@@ -80,7 +80,7 @@ _XTERM = None
 def xterm_hex(n: int) -> str:
     global _XTERM
     if _XTERM is None:
-        table = ROOT / "hexterm.blood"
+        table = ROOT / "src/core/hexterm.blood"
         _XTERM = re.findall(r'"([0-9a-f]{6})"', table.read_text())
     return "#" + _XTERM[n] if n < len(_XTERM) else "#000000"
 

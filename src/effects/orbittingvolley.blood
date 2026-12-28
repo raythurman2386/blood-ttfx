@@ -51,15 +51,29 @@ pub fn OrbittingVolleyConfig.default() -> OrbittingVolleyConfig {
     }
 }
 
+priv fn orb_cmp_u32(a: u32, b: u32) -> std.Ordering {
+    if a < b { .Less } else if a > b { .Greater } else { .Equal }
+}
+
+@derive(std.Eq, std.Hash)
+struct OrbAppearanceKey {
+    symbol: str
+    colors: ColorPair
+}
+
 /// OrbittingVolleyIterator.Launcher.
 struct Launcher {
     character: u32
     magazine: Vec<u32>
+    /// FIFO cursor into magazine (avoids O(n) remove(0) per launched char).
+    magazine_cursor: u64
+    /// Per-launcher visual cache keyed by current launcher gradient color.
+    cached_colors: Vec<Color>
+    cached_visuals: Vec<u32>
 }
 
 pub struct OrbittingVolley {
     pub config: OrbittingVolleyConfig
-    character_final_color_map: Vec<Option<ColorPair>>
     launcher_gradient_coordinate_map: CoordColorMap
     final_gradient_last_color: Option<Color>
     launchers: Vec<Launcher>
@@ -70,7 +84,6 @@ pub struct OrbittingVolley {
 pub fn OrbittingVolley.new(config: OrbittingVolleyConfig) -> OrbittingVolley {
     OrbittingVolley {
         config: config.clone(),
-        character_final_color_map: [],
         launcher_gradient_coordinate_map: CoordColorMap.default(),
         final_gradient_last_color: .None,
         launchers: [],
@@ -128,21 +141,113 @@ priv fn orbittingvolley_build_launcher_paths(
 priv fn orbittingvolley_launch(
     mut e: OrbittingVolley, mut ctx: EngineCtx, launcher_index: u64,
 ) -> Option<u32> {
-    if e.launchers[launcher_index].magazine.len() == 0u64 {
+    if e.launchers[launcher_index].magazine_cursor >= e.launchers[launcher_index].magazine.len() {
         return .None
     }
-    let next_char: u32 = e.launchers[launcher_index].magazine.remove(0u64) ?? 0u32
+    let next_char: u32 = e.launchers[launcher_index].magazine[e.launchers[launcher_index].magazine_cursor]
+    e.launchers[launcher_index].magazine_cursor += 1u64
+    let nidx: u64 = next_char.to_u64()
+    // Input paths/events are only observable once a character launches;
+    // create them lazily on first launch (one-waypoint eased "input_path",
+    // waypoint auto id "0", PathComplete -> SetLayer(0)).
+    if ctx.arena[nidx].motion.paths.len() == 0u64 {
+        let input_coord: Coord = ctx.arena[nidx].input_coord
+        ctx.arena[nidx].motion.paths.push(Path {
+            path_id: "input_path",
+            waypoint_ids_dense: false,
+            speed: e.config.character_movement_speed,
+            ease: .Some(e.config.character_easing),
+            layer: .Some(1i64),
+            hold_time: 0i64,
+            loop_: false,
+            segments: [],
+            waypoints: [Waypoint {
+                waypoint_id: "0", coord: input_coord, bezier_control: [],
+            }].to_vec(),
+            total_distance: 0.0,
+            current_step: 0i64,
+            max_steps: 0i64,
+            hold_time_remaining: 0i64,
+            last_distance_reached: 0.0,
+            origin_segment: .None,
+            origin_waypoint: .None,
+        })
+        if ctx.arena[nidx].event_handler.registered_events.len() == 0u64 {
+            ctx.arena[nidx].event_handler.registered_events.push(RegisteredEvent {
+                event: Event.PathComplete,
+                caller: CallerKey.Path("input_path"),
+                actions: [EventAction.SetLayer(0i64)].to_vec(),
+            })
+            ctx.arena[nidx].event_handler.subscribed |= event_bit(Event.PathComplete)
+        } else if !ctx.register_event(
+            next_char,
+            Event.PathComplete,
+            CallerKey.Path("input_path".clone()),
+            EventAction.SetLayer(0i64),
+        ) {
+            return .None
+        }
+    }
     let launcher_character: u32 = e.launchers[launcher_index].character
     let launcher_coord: Coord = ctx.arena[launcher_character.to_u64()].motion.current_coord
-    ctx.arena[next_char.to_u64()].motion.set_coordinate(launcher_coord)
-    EngineCtx.activate_path<OrbittingVolley>(mut ctx, mut e, next_char, "input_path")
+    ctx.arena[nidx].motion.set_coordinate(launcher_coord)
+    // activate_path("input_path"): freshly created single-waypoint path at
+    // slot 0; inline the exact activation bookkeeping (no PathActivated
+    // subscribers).
+    let target_coord: Coord = ctx.arena[nidx].motion.paths[0u64].waypoints[0u64].coord
+    let distance_to_first: f64 = find_length_of_line(launcher_coord, target_coord, true)
+    let new_origin_segment: Segment = Segment.new(PATH_ORIGIN, 0u32, distance_to_first)
+    let origin_wp: Waypoint = Waypoint.new("origin", launcher_coord, [])
+    ctx.arena[nidx].motion.active_path = .Some("input_path")
+    ctx.arena[nidx].motion.active_path_slot = .Some(0u64)
+    ctx.arena[nidx].motion.paths[0u64].origin_waypoint = .Some(origin_wp)
+    ctx.arena[nidx].motion.paths[0u64].total_distance += distance_to_first
+    ctx.arena[nidx].motion.paths[0u64].segments.push(new_origin_segment)
+    ctx.arena[nidx].motion.paths[0u64].origin_segment = .Some(new_origin_segment)
+    ctx.arena[nidx].motion.paths[0u64].current_step = 0i64
+    ctx.arena[nidx].motion.paths[0u64].hold_time_remaining = 0i64
+    ctx.arena[nidx].motion.paths[0u64].max_steps =
+        round_half_even(distance_to_first / e.config.character_movement_speed)
+    ctx.arena[nidx].layer = 1i64
     ctx.set_character_visibility(next_char, true)
     .Some(next_char)
 }
 
+/// Apply/update one launcher's appearance. Launchers always use
+/// uses_input_preexisting_colors=false, so the appearance depends only on
+/// (fixed symbol, launcher gradient color); cache the interned visual id.
+priv fn orbittingvolley_apply_launcher_appearance(
+    mut e: OrbittingVolley, mut ctx: EngineCtx, launcher_index: u64, symbol: str, color: Color,
+) {
+    let li: u64 = launcher_index
+    let character: u32 = e.launchers[li].character
+    let cache_len: u64 = e.launchers[li].cached_colors.len()
+    let ci: u64 = 0u64
+    while ci < cache_len {
+        if e.launchers[li].cached_colors[ci] == color {
+            ctx.arena[character.to_u64()].animation.current_character_visual =
+                e.launchers[li].cached_visuals[ci]
+            return
+        }
+        ci += 1u64
+    }
+    let input_symbol: str = ctx.arena[character.to_u64()].input_symbol.clone()
+    let uses_pre: bool = ctx.arena[character.to_u64()].uses_input_preexisting_colors
+    ctx.set_appearance(
+        character,
+        input_symbol.clone(),
+        uses_pre,
+        .Some(symbol.clone()),
+        .Some(ColorPair.new(.Some(color), .None)),
+    )
+    let vis: u32 = ctx.arena[character.to_u64()].animation.current_character_visual
+    e.launchers[li].cached_colors.push(color)
+    e.launchers[li].cached_visuals.push(vis)
+}
+
 /// OrbittingVolleyIterator._set_launcher_coordinates.
 priv fn orbittingvolley_set_launcher_coordinates(
-    e: OrbittingVolley, mut ctx: EngineCtx, parent_index: u64, child_index: u64,
+    mut e: OrbittingVolley, mut ctx: EngineCtx, parent_index: u64, child_index: u64,
 ) {
     let canvas_top: i64 = ctx.canvas.top
     let canvas_bottom: i64 = ctx.canvas.bottom
@@ -174,15 +279,8 @@ priv fn orbittingvolley_set_launcher_coordinates(
         .Some(c) => c,
         .None => orbittingvolley_hex_or("000000"),
     }
-    let input_symbol: str = ctx.arena[child_char.to_u64()].input_symbol.clone()
-    let uses_pre: bool = ctx.arena[child_char.to_u64()].uses_input_preexisting_colors
-    ctx.set_appearance(
-        child_char,
-        input_symbol.clone(),
-        uses_pre,
-        .Some(input_symbol),
-        .Some(ColorPair.new(.Some(color), .None)),
-    )
+    let symbol: str = ctx.arena[child_char.to_u64()].input_symbol.clone()
+    orbittingvolley_apply_launcher_appearance(mut e, mut ctx, child_index, symbol, color)
 }
 
 impl Effect for OrbittingVolley {
@@ -216,18 +314,20 @@ impl Effect for OrbittingVolley {
         e.final_gradient_last_color = .Some(last_color)
 
         let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        let always_colors: bool = ctx.config.existing_color_handling is ExistingColorHandling.Always
         let characters: Vec<u32> = ctx.get_characters(
             CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
         )
-        e.character_final_color_map = Vec.filled<Option<ColorPair>>(ctx.arena.len(), .None)
+        let appearance_cache: Map<OrbAppearanceKey, u32> = Map.new<OrbAppearanceKey, u32>()
         let i: u64 = 0u64
         while i < characters.len() {
             let id: u32 = characters[i]
-            let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
-            let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
-            let input_fg: Option<Color> = ctx.arena[id.to_u64()].animation.input_fg_color
-            let input_bg: Option<Color> = ctx.arena[id.to_u64()].animation.input_bg_color
-            let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+            let idx: u64 = id.to_u64()
+            let input_coord: Coord = ctx.arena[idx].input_coord
+            let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+            let input_fg: Option<Color> = ctx.arena[idx].animation.input_fg_color
+            let input_bg: Option<Color> = ctx.arena[idx].animation.input_bg_color
+            let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
             let final_colors: ColorPair = if dynamic {
                 ColorPair.new(input_fg, input_bg)
             } else {
@@ -236,43 +336,35 @@ impl Effect for OrbittingVolley {
                     .None => return orbittingvolley_error_other("missing gradient coordinate"),
                 }
             }
-            e.character_final_color_map[id.to_u64()] = .Some(final_colors)
-            let path_id: str = match ctx.arena[id.to_u64()].motion.new_path(
-                cfg.character_movement_speed,
-                .Some(cfg.character_easing),
-                .Some(1i64),
-                0i64,
-                false,
-                "input_path",
-            ) {
-                .Some(p) => p,
-                .None => return orbittingvolley_error_other("could not create input path"),
+            if always_colors && uses_pre {
+                ctx.set_appearance(
+                    id,
+                    input_symbol.clone(),
+                    uses_pre,
+                    .Some(input_symbol),
+                    .Some(final_colors),
+                )
+            } else {
+                let key: OrbAppearanceKey = OrbAppearanceKey {
+                    symbol: input_symbol.clone(), colors: final_colors,
+                }
+                match appearance_cache.lookup(key.clone()) {
+                    .Some(vis) => {
+                        ctx.arena[idx].animation.current_character_visual = vis
+                    }
+                    .None => {
+                        ctx.set_appearance(
+                            id,
+                            input_symbol.clone(),
+                            uses_pre,
+                            .Some(input_symbol),
+                            .Some(final_colors),
+                        )
+                        let vis: u32 = ctx.arena[idx].animation.current_character_visual
+                        appearance_cache.insert(key, vis)
+                    }
+                }
             }
-            let pidx: u64 = match ctx.arena[id.to_u64()].motion.path_index(path_id) {
-                .Some(v) => v,
-                .None => return orbittingvolley_error_other("input path missing"),
-            }
-            let wp_opt: Option<Waypoint> = ctx.arena[id.to_u64()].motion.paths[pidx].new_waypoint(
-                input_coord, [], "",
-            )
-            if wp_opt is .None {
-                return orbittingvolley_error_other("could not create input waypoint")
-            }
-            if !ctx.register_event(
-                id,
-                Event.PathComplete,
-                CallerKey.Path("input_path".clone()),
-                EventAction.SetLayer(0i64),
-            ) {
-                return orbittingvolley_error_other("register_event failed")
-            }
-            ctx.set_appearance(
-                id,
-                input_symbol.clone(),
-                uses_pre,
-                .Some(input_symbol),
-                .Some(final_colors),
-            )
             i += 1u64
         }
 
@@ -294,7 +386,10 @@ impl Effect for OrbittingVolley {
             ctx.arena[character.to_u64()].layer = 2i64
             ctx.set_character_visibility(character, true)
             ctx.active_insert(character)
-            e.launchers.push(Launcher { character: character, magazine: [] })
+            e.launchers.push(Launcher {
+                character: character, magazine: [], magazine_cursor: 0u64,
+                cached_colors: [], cached_visuals: [],
+            })
             li += 1u64
         }
         let main_character: u32 = e.launchers[0].character
@@ -326,10 +421,9 @@ impl Effect for OrbittingVolley {
         )
         let gi: u64 = 0u64
         while gi < groups.len() {
-            let group: Vec<u32> = groups[gi].clone()
             let ci: u64 = 0u64
-            while ci < group.len() {
-                sorted_chars.push(group[ci])
+            while ci < groups[gi].len() {
+                sorted_chars.push(groups[gi][ci])
                 ci += 1u64
             }
             gi += 1u64
@@ -349,7 +443,7 @@ impl Effect for OrbittingVolley {
         let any_magazine: bool = false
         let mi: u64 = 0u64
         while mi < e.launchers.len() {
-            if e.launchers[mi].magazine.len() > 0u64 {
+            if e.launchers[mi].magazine_cursor < e.launchers[mi].magazine.len() {
                 any_magazine = true
                 break
             }
@@ -374,34 +468,61 @@ impl Effect for OrbittingVolley {
                 .None => orbittingvolley_hex_or("000000"),
             }
             let symbol: str = e.config.top_launcher_symbol.clone()
-            let input_symbol: str = ctx.arena[main_character.to_u64()].input_symbol.clone()
-            let uses_pre: bool = ctx.arena[main_character.to_u64()].uses_input_preexisting_colors
-            ctx.set_appearance(
-                main_character,
-                input_symbol.clone(),
-                uses_pre,
-                .Some(symbol),
-                .Some(ColorPair.new(.Some(color), .None)),
-            )
+            orbittingvolley_apply_launcher_appearance(mut e, mut ctx, 0u64, symbol, color)
             let child_index: u64 = 1u64
             while child_index < e.launchers.len() {
-                orbittingvolley_set_launcher_coordinates(e, mut ctx, 0u64, child_index)
+                orbittingvolley_set_launcher_coordinates(mut e, mut ctx, 0u64, child_index)
                 child_index += 1u64
             }
             if e.delay == 0i64 {
+                let raw_count: f64 = (e.config.volley_size * ctx.input_characters.len().to_f64()) / 4.0
+                let characters_to_launch: i64 = std.num.max(raw_count.to_i64(), 1i64)
+                let new_active: Vec<u32> = []
                 let launcher_index: u64 = 0u64
                 while launcher_index < e.launchers.len() {
-                    let raw_count: f64 = (e.config.volley_size * ctx.input_characters.len().to_f64()) / 4.0
-                    let characters_to_launch: i64 = std.num.max(raw_count.to_i64(), 1i64)
                     let n: i64 = 0i64
                     while n < characters_to_launch {
                         match orbittingvolley_launch(mut e, mut ctx, launcher_index) {
-                            .Some(next_char) => { ctx.active_insert(next_char) }
+                            .Some(next_char) => { new_active.push(next_char) }
                             .None => {},
                         }
                         n += 1i64
                     }
                     launcher_index += 1u64
+                }
+                // Batch-merge into the canonical ascending active set instead
+                // of repeated O(n) active_insert scans per launched char.
+                if new_active.len() > 0u64 {
+                    new_active.sort_by { a, b => orb_cmp_u32(a, b) }
+                    let merged: Vec<u32> = Vec.with_capacity<u32>(
+                        ctx.active_characters.len() + new_active.len(),
+                    )
+                    let ai: u64 = 0u64
+                    let ni: u64 = 0u64
+                    while ai < ctx.active_characters.len() && ni < new_active.len() {
+                        let a_id: u32 = ctx.active_characters[ai]
+                        let n_id: u32 = new_active[ni]
+                        if a_id < n_id {
+                            merged.push(a_id)
+                            ai += 1u64
+                        } else if a_id > n_id {
+                            merged.push(n_id)
+                            ni += 1u64
+                        } else {
+                            merged.push(a_id)
+                            ai += 1u64
+                            ni += 1u64
+                        }
+                    }
+                    while ai < ctx.active_characters.len() {
+                        merged.push(ctx.active_characters[ai])
+                        ai += 1u64
+                    }
+                    while ni < new_active.len() {
+                        merged.push(new_active[ni])
+                        ni += 1u64
+                    }
+                    ctx.active_characters = merged
                 }
                 e.delay = e.config.launch_delay
             } else {

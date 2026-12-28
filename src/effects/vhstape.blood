@@ -1,0 +1,1023 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// vhstape, ported from ttfx legacy `src/effects/vhstape.rs` (MIT, itself ported
+/// from TerminalTextEffects).
+namespace ttfx
+
+pub struct VhsTapeConfig {
+    pub glitch_line_colors: Vec<Color>
+    pub glitch_wave_colors: Vec<Color>
+    pub noise_colors: Vec<Color>
+    pub glitch_line_chance: f64
+    pub noise_chance: f64
+    pub total_glitch_time: i64
+    pub final_gradient_stops: Vec<Color>
+    pub final_gradient_steps: Vec<i64>
+    pub final_gradient_direction: GradientDirection
+}
+
+pub fn VhsTapeConfig.default() -> VhsTapeConfig {
+    let glitch_line_colors: Vec<Color> = [
+        vhstape_hex_or("ffffff"), vhstape_hex_or("ff0000"), vhstape_hex_or("00ff00"),
+        vhstape_hex_or("0000ff"), vhstape_hex_or("ffffff"),
+    ].to_vec()
+    let glitch_wave_colors: Vec<Color> = [
+        vhstape_hex_or("ffffff"), vhstape_hex_or("ff0000"), vhstape_hex_or("00ff00"),
+        vhstape_hex_or("0000ff"), vhstape_hex_or("ffffff"),
+    ].to_vec()
+    let noise_colors: Vec<Color> = [
+        vhstape_hex_or("1e1e1f"), vhstape_hex_or("3c3b3d"), vhstape_hex_or("6d6c70"),
+        vhstape_hex_or("a2a1a6"), vhstape_hex_or("cbc9cf"), vhstape_hex_or("ffffff"),
+    ].to_vec()
+    let final_gradient_stops: Vec<Color> = [
+        vhstape_hex_or("ab48ff"), vhstape_hex_or("e7b2b2"), vhstape_hex_or("fffebd"),
+    ].to_vec()
+    VhsTapeConfig {
+        glitch_line_colors: glitch_line_colors,
+        glitch_wave_colors: glitch_wave_colors,
+        noise_colors: noise_colors,
+        glitch_line_chance: 0.05,
+        noise_chance: 0.004,
+        total_glitch_time: 600i64,
+        final_gradient_stops: final_gradient_stops,
+        final_gradient_steps: [12i64].to_vec(),
+        final_gradient_direction: GradientDirection.Vertical,
+    }
+}
+
+priv fn vhstape_hex_or(hex: str) -> Color {
+    Color.from_hex(hex) ?? Color.from_rgb(0u8, 0u8, 0u8)
+}
+
+priv fn vhstape_error_other(msg: str) -> Option<EngineError> {
+    .Some(EngineError.Other(msg.clone()))
+}
+
+priv fn vhstape_params(colors: ColorPair) -> VisualParams {
+    let p: VisualParams = VisualParams.default()
+    p.colors = .Some(colors)
+    p
+}
+
+/// Apply a scene's preexisting-color override before interning a visual.
+priv fn vhstape_effective_params(
+    p_in: VisualParams, pre_override: bool, pre_colors: ColorPair, pre_bold: bool,
+) -> VisualParams {
+    let p: VisualParams = p_in
+    if pre_override {
+        p.colors = .Some(pre_colors)
+        if pre_bold { p.bold = true }
+    }
+    p
+}
+
+/// Append a uniquely-named scene directly (fresh character animation has no
+/// existing scenes), avoiding the linear scene_index string scans in build.
+priv fn vhstape_new_scene(
+    mut ctx: EngineCtx, id: u32, is_looping: bool, sync: Option<SyncMetric>, ease: Option<Easing>,
+    move scene_id: str, uses_pre: bool,
+) -> u64 {
+    let idx: u64 = id.to_u64()
+    let no_color: bool = ctx.arena[idx].animation.no_color
+    let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+    let pre_opt: Option<ColorPair> = if ctx.arena[idx].animation.existing_color_handling is ExistingColorHandling.Always && uses_pre {
+        .Some(ColorPair.new(
+            ctx.arena[idx].animation.input_fg_color,
+            ctx.arena[idx].animation.input_bg_color,
+        ))
+    } else {
+        .None
+    }
+    let pre_bold: bool = ctx.arena[idx].animation.input_bold
+    let has_pre: bool = pre_opt is .Some(_)
+    let scene: Scene = Scene {
+        scene_id: scene_id,
+        is_looping: is_looping,
+        sync: sync,
+        ease: ease,
+        no_color: no_color,
+        use_xterm_colors: use_xterm,
+        all_frames: [],
+        frames: [],
+        frame_head: 0u64,
+        played_frames: [],
+        frame_index_map: [],
+        easing_total_steps: 0i64,
+        easing_current_step: 0i64,
+        preexisting_colors: pre_opt,
+        preexisting_bold: if has_pre { pre_bold } else { false },
+    }
+    let slot: u64 = ctx.arena[idx].animation.scenes.len()
+    ctx.arena[idx].animation.scenes.push(scene)
+    slot
+}
+
+priv fn vhstape_reserve_scene(
+    mut ctx: EngineCtx, id: u32, slot: u64, frames_n: u64, map_n: u64,
+) {
+    let idx: u64 = id.to_u64()
+    ctx.arena[idx].animation.scenes[slot].all_frames.reserve(frames_n)
+    ctx.arena[idx].animation.scenes[slot].frames.reserve(frames_n)
+    let _ = map_n
+}
+
+priv fn vhstape_push_visual(
+    mut ctx: EngineCtx, id: u32, slot: u64, visual: u32, duration: i64,
+) {
+    let idx: u64 = id.to_u64()
+    let frame_index: u64 = ctx.arena[idx].animation.scenes[slot].all_frames.len()
+    ctx.arena[idx].animation.scenes[slot].all_frames.push(
+        Frame { visual: visual, duration: duration, ticks_elapsed: 0i64 },
+    )
+    ctx.arena[idx].animation.scenes[slot].frames.push(frame_index)
+    ctx.arena[idx].animation.scenes[slot].easing_total_steps += duration
+}
+
+/// Scene.scene_activate at a known slot (effects register no SceneActivated hooks).
+priv fn vhstape_activate_scene_slot(
+    mut ctx: EngineCtx, id: u32, slot: u64, scene_id: str,
+) {
+    let idx: u64 = id.to_u64()
+    let valid: bool = slot < ctx.arena[idx].animation.scenes.len()
+        && ctx.arena[idx].animation.scenes[slot].scene_id == scene_id
+    if !valid {
+        let _ = ctx.arena[idx].animation.scene_activate(scene_id)
+        return
+    }
+    let visual: Option<u32> = ctx.arena[idx].animation.scenes[slot].activate()
+    match visual {
+        .Some(vis) => {
+            ctx.arena[idx].animation.active_scene = .Some(scene_id.clone())
+            ctx.arena[idx].animation.active_scene_slot = .Some(slot)
+            ctx.arena[idx].animation.active_scene_current_step = 0i64
+            ctx.arena[idx].animation.current_character_visual = vis
+        }
+        .None => {},
+    }
+}
+
+/// Install the six fixed vhstape events directly on a fresh handler.
+priv fn vhstape_install_events(mut ctx: EngineCtx, id: u32) -> bool {
+    let idx: u64 = id.to_u64()
+    if ctx.arena[idx].event_handler.registered_events.len() > 0u64 {
+        if !ctx.register_event(id, Event.PathComplete, CallerKey.Path("glitch"),
+            EventAction.ActivatePath("restore")) {
+            return false
+        }
+        if !ctx.register_event(id, Event.PathActivated, CallerKey.Path("glitch"),
+            EventAction.ActivateScene("rgb_glitch_fwd")) {
+            return false
+        }
+        if !ctx.register_event(id, Event.PathActivated, CallerKey.Path("restore"),
+            EventAction.ActivateScene("rgb_glitch_bwd")) {
+            return false
+        }
+        if !ctx.register_event(id, Event.PathActivated, CallerKey.Path("glitch_wave_mid"),
+            EventAction.ActivateScene("rgb_glitch_fwd")) {
+            return false
+        }
+        if !ctx.register_event(id, Event.PathActivated, CallerKey.Path("glitch_wave_end"),
+            EventAction.ActivateScene("rgb_glitch_fwd")) {
+            return false
+        }
+        if !ctx.register_event(id, Event.SceneComplete, CallerKey.Scene("rgb_glitch_bwd"),
+            EventAction.ActivateScene("base")) {
+            return false
+        }
+        return true
+    }
+    let e0: RegisteredEvent = RegisteredEvent {
+        event: Event.PathComplete,
+        caller: CallerKey.Path("glitch"),
+        actions: [EventAction.ActivatePath("restore")].to_vec(),
+    }
+    let e1: RegisteredEvent = RegisteredEvent {
+        event: Event.PathActivated,
+        caller: CallerKey.Path("glitch"),
+        actions: [EventAction.ActivateScene("rgb_glitch_fwd")].to_vec(),
+    }
+    let e2: RegisteredEvent = RegisteredEvent {
+        event: Event.PathActivated,
+        caller: CallerKey.Path("restore"),
+        actions: [EventAction.ActivateScene("rgb_glitch_bwd")].to_vec(),
+    }
+    let e3: RegisteredEvent = RegisteredEvent {
+        event: Event.PathActivated,
+        caller: CallerKey.Path("glitch_wave_mid"),
+        actions: [EventAction.ActivateScene("rgb_glitch_fwd")].to_vec(),
+    }
+    let e4: RegisteredEvent = RegisteredEvent {
+        event: Event.PathActivated,
+        caller: CallerKey.Path("glitch_wave_end"),
+        actions: [EventAction.ActivateScene("rgb_glitch_fwd")].to_vec(),
+    }
+    let e5: RegisteredEvent = RegisteredEvent {
+        event: Event.SceneComplete,
+        caller: CallerKey.Scene("rgb_glitch_bwd"),
+        actions: [EventAction.ActivateScene("base")].to_vec(),
+    }
+    ctx.arena[idx].event_handler.registered_events = [e0, e1, e2, e3, e4, e5].to_vec()
+    ctx.arena[idx].event_handler.subscribed = 76u8
+    true
+}
+
+@derive(Copy, std.Eq, std.Show)
+enum VhstapePhase { Glitching, Noise, Redraw, Complete }
+
+struct VhstapeLine {
+    characters: Vec<u32>
+    snow_slot: u64
+    final_snow_slot: u64
+    final_redraw_slot: u64
+}
+
+pub struct VhsTape {
+    pub config: VhsTapeConfig
+    lines: Vec<VhstapeLine>
+    active_glitch_wave_top: Option<i64>
+    active_glitch_wave_lines: Vec<u64>
+    active_glitch_lines: Vec<u64>
+    character_stable_color_map: Vec<ColorPair>
+    character_final_color_map: Vec<ColorPair>
+    final_snow_slots: Vec<u64>
+    glitching_steps_elapsed: i64
+    phase: VhstapePhase
+    to_redraw: Vec<u64>
+    redrawing: bool
+}
+
+pub fn VhsTape.new(config: VhsTapeConfig) -> VhsTape {
+    VhsTape {
+        config: config.clone(),
+        lines: [],
+        active_glitch_wave_top: .None,
+        active_glitch_wave_lines: [],
+        active_glitch_lines: [],
+        character_stable_color_map: [],
+        character_final_color_map: [],
+        final_snow_slots: [],
+        glitching_steps_elapsed: 0i64,
+        phase: VhstapePhase.Glitching,
+        to_redraw: [],
+        redrawing: false,
+    }
+}
+
+/// Line.build_line_effects: one offset/direction/hold_time draw per line, then
+/// paths, scenes (snow draws 25x2, final_snow 30x2), and events per character.
+priv fn vhstape_build_line_effects(
+    mut e: VhsTape, mut ctx: EngineCtx, characters: Vec<u32>,
+) -> Option<EngineError> {
+    let glitch_line_colors: Vec<Color> = e.config.glitch_line_colors.clone()
+    let snow_chars: Vec<str> = ["#", "*", ".", ":"].to_vec()
+    let noise_colors: Vec<Color> = e.config.noise_colors.clone()
+    let glitch_count: u64 = glitch_line_colors.len()
+    let snow_count: u64 = snow_chars.len()
+    let noise_count: u64 = noise_colors.len()
+    let no_color_cfg: bool = ctx.config.no_color
+    let use_xterm_cfg: bool = ctx.config.xterm_colors
+    let rng_offset: Rng = ctx.rng
+    let offset: i64 = rng_offset.randint(4i64, 25i64)
+    ctx.rng = rng_offset
+    let rng_dir: Rng = ctx.rng
+    let dir_index: u64 = rng_dir.choice_index(2u64)
+    ctx.rng = rng_dir
+    let direction: i64 = if dir_index == 0u64 { -1i64 } else { 1i64 }
+    let rng_hold: Rng = ctx.rng
+    let hold_time: i64 = rng_hold.randint(1i64, 50i64)
+    ctx.rng = rng_hold
+
+    // Shared visuals for the non-preexisting-color path (constant config colors).
+    let white: Color = vhstape_hex_or("ffffff")
+    let block_params_shared: VisualParams = vhstape_params(ColorPair.new(.Some(white), .None))
+    let block_visual_shared: u32 = ctx.visuals.intern("█", block_params_shared, no_color_cfg, use_xterm_cfg)
+    let snow_shared: Vec<u32> = Vec.with_capacity<u32>(snow_count * noise_count)
+    let ssi: u64 = 0u64
+    while ssi < snow_count {
+        let sci: u64 = 0u64
+        while sci < noise_count {
+            let p: VisualParams = vhstape_params(ColorPair.new(.Some(noise_colors[sci]), .None))
+            snow_shared.push(ctx.visuals.intern(snow_chars[ssi].clone(), p, no_color_cfg, use_xterm_cfg))
+            sci += 1u64
+        }
+        ssi += 1u64
+    }
+
+    let line_snow_slot: u64 = 0u64
+    let line_final_snow_slot: u64 = 0u64
+    let line_redraw_slot: u64 = 0u64
+    let glitch_vis: Vec<u32> = Vec.with_capacity<u32>(glitch_count)
+    let pre_snow_vis: Vec<u32> = Vec.with_capacity<u32>(snow_count)
+    let dynamic_mode: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+    let use_line_cache: bool = !dynamic_mode
+        && (e.config.final_gradient_direction is GradientDirection.Vertical)
+    let line_cache: Vec<(str, u32, Vec<u32>)> = []
+    let ci: u64 = 0u64
+    while ci < characters.len() {
+        let id: u32 = characters[ci]
+        let idx: u64 = id.to_u64()
+        let input_coord: Coord = ctx.arena[idx].input_coord
+        let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+        let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+        let stable_colors: ColorPair = e.character_stable_color_map[idx]
+        let final_colors: ColorPair = e.character_final_color_map[idx]
+        let pre_override: bool =
+            ctx.arena[idx].animation.existing_color_handling is ExistingColorHandling.Always
+            && uses_pre
+        let pre_colors: ColorPair = ColorPair.new(
+            ctx.arena[idx].animation.input_fg_color,
+            ctx.arena[idx].animation.input_bg_color,
+        )
+        let pre_bold: bool = ctx.arena[idx].animation.input_bold
+        let no_color: bool = ctx.arena[idx].animation.no_color
+        let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+
+        let stable_vis: u32 = 0u32
+        let final_vis: u32 = 0u32
+        let block_vis: u32 = 0u32
+        glitch_vis.clear()
+        pre_snow_vis.clear()
+        if pre_override {
+            let ep: VisualParams = vhstape_effective_params(
+                vhstape_params(stable_colors), true, pre_colors, pre_bold,
+            )
+            stable_vis = ctx.visuals.intern(input_symbol, ep, no_color, use_xterm)
+            final_vis = stable_vis
+            let gi: u64 = 0u64
+            while gi < glitch_count {
+                glitch_vis.push(stable_vis)
+                gi += 1u64
+            }
+            let si: u64 = 0u64
+            while si < snow_count {
+                pre_snow_vis.push(ctx.visuals.intern(snow_chars[si].clone(), ep, no_color, use_xterm))
+                si += 1u64
+            }
+            block_vis = ctx.visuals.intern("█", ep, no_color, use_xterm)
+        } else {
+            let hit: Option<u64> = .None
+            if use_line_cache {
+                let qi: u64 = 0u64
+                while qi < line_cache.len() {
+                    if line_cache[qi].0 == input_symbol {
+                        hit = .Some(qi)
+                        break
+                    }
+                    qi += 1u64
+                }
+            }
+            match hit {
+                .Some(qi) => {
+                    stable_vis = line_cache[qi].1
+                    final_vis = stable_vis
+                    let gi: u64 = 0u64
+                    while gi < glitch_count {
+                        glitch_vis.push(line_cache[qi].2[gi])
+                        gi += 1u64
+                    }
+                }
+                .None => {
+                    stable_vis = ctx.visuals.intern(
+                        input_symbol, vhstape_params(stable_colors), no_color, use_xterm,
+                    )
+                    if !dynamic_mode {
+                        final_vis = stable_vis
+                    } else {
+                        final_vis = ctx.visuals.intern(
+                            input_symbol, vhstape_params(final_colors), no_color, use_xterm,
+                        )
+                    }
+                    let gi: u64 = 0u64
+                    while gi < glitch_count {
+                        let p: VisualParams = vhstape_params(ColorPair.new(.Some(glitch_line_colors[gi]), .None))
+                        glitch_vis.push(ctx.visuals.intern(input_symbol, p, no_color, use_xterm))
+                        gi += 1u64
+                    }
+                    if use_line_cache {
+                        line_cache.push((input_symbol.clone(), stable_vis, glitch_vis.clone()))
+                    }
+                }
+            }
+            block_vis = block_visual_shared
+        }
+
+        ctx.arena[idx].animation.scenes.reserve(6u64)
+        ctx.arena[idx].motion.paths.reserve(4u64)
+        // Glitch/restore/glitch-wave paths (fixed slots 0..4 on a fresh character).
+        let glitch_path: Path = Path {
+            path_id: "glitch", waypoint_ids_dense: false, speed: 2.0, ease: .None, layer: .None, hold_time: hold_time,
+            loop_: false, segments: [],
+            waypoints: [Waypoint {
+                waypoint_id: "glitch",
+                coord: Coord.new(input_coord.column + offset * direction, input_coord.row),
+                bezier_control: [],
+            }].to_vec(),
+            total_distance: 0.0, current_step: 0i64, max_steps: 0i64,
+            hold_time_remaining: hold_time, last_distance_reached: 0.0,
+            origin_segment: .None, origin_waypoint: .None,
+        }
+        ctx.arena[idx].motion.paths.push(glitch_path)
+        let restore_path: Path = Path {
+            path_id: "restore", waypoint_ids_dense: false, speed: 2.0, ease: .None, layer: .None, hold_time: 0i64,
+            loop_: false, segments: [],
+            waypoints: [Waypoint {
+                waypoint_id: "restore", coord: input_coord, bezier_control: [],
+            }].to_vec(),
+            total_distance: 0.0, current_step: 0i64, max_steps: 0i64,
+            hold_time_remaining: 0i64, last_distance_reached: 0.0,
+            origin_segment: .None, origin_waypoint: .None,
+        }
+        ctx.arena[idx].motion.paths.push(restore_path)
+        let mid_path: Path = Path {
+            path_id: "glitch_wave_mid", waypoint_ids_dense: false, speed: 2.0, ease: .None, layer: .None, hold_time: 0i64,
+            loop_: false, segments: [],
+            waypoints: [Waypoint {
+                waypoint_id: "glitch_wave_mid",
+                coord: Coord.new(input_coord.column + 8i64, input_coord.row),
+                bezier_control: [],
+            }].to_vec(),
+            total_distance: 0.0, current_step: 0i64, max_steps: 0i64,
+            hold_time_remaining: 0i64, last_distance_reached: 0.0,
+            origin_segment: .None, origin_waypoint: .None,
+        }
+        ctx.arena[idx].motion.paths.push(mid_path)
+        let end_path: Path = Path {
+            path_id: "glitch_wave_end", waypoint_ids_dense: false, speed: 2.0, ease: .None, layer: .None, hold_time: 0i64,
+            loop_: false, segments: [],
+            waypoints: [Waypoint {
+                waypoint_id: "glitch_wave_end",
+                coord: Coord.new(input_coord.column + 14i64, input_coord.row),
+                bezier_control: [],
+            }].to_vec(),
+            total_distance: 0.0, current_step: 0i64, max_steps: 0i64,
+            hold_time_remaining: 0i64, last_distance_reached: 0.0,
+            origin_segment: .None, origin_waypoint: .None,
+        }
+        ctx.arena[idx].motion.paths.push(end_path)
+
+        // glitch scenes
+        let base_slot: u64 = vhstape_new_scene(
+            mut ctx, id, false, .None, .None, "base", uses_pre,
+        )
+        vhstape_reserve_scene(mut ctx, id, base_slot, 1u64, 1u64)
+        vhstape_push_visual(mut ctx, id, base_slot, stable_vis, 1i64)
+
+        let fwd_slot: u64 = vhstape_new_scene(
+            mut ctx, id, false, .Some(SyncMetric.Step), .None, "rgb_glitch_fwd", uses_pre,
+        )
+        vhstape_reserve_scene(mut ctx, id, fwd_slot, glitch_count, glitch_count)
+        let fi: u64 = 0u64
+        while fi < glitch_count {
+            vhstape_push_visual(mut ctx, id, fwd_slot, glitch_vis[fi], 1i64)
+            fi += 1u64
+        }
+
+        let bwd_slot: u64 = vhstape_new_scene(
+            mut ctx, id, false, .Some(SyncMetric.Step), .None, "rgb_glitch_bwd", uses_pre,
+        )
+        vhstape_reserve_scene(mut ctx, id, bwd_slot, glitch_count, glitch_count)
+        let bi: u64 = 0u64
+        while bi < glitch_count {
+            vhstape_push_visual(mut ctx, id, bwd_slot, glitch_vis[glitch_count - 1u64 - bi], 1i64)
+            bi += 1u64
+        }
+
+        let snow_slot: u64 = vhstape_new_scene(
+            mut ctx, id, false, .None, .None, "snow", uses_pre,
+        )
+        vhstape_reserve_scene(mut ctx, id, snow_slot, 26u64, 51u64)
+        let si: u64 = 0u64
+        while si < 25u64 {
+            let rng_sym: Rng = ctx.rng
+            let sym_idx: u64 = rng_sym.choice_index(snow_count)
+            ctx.rng = rng_sym
+            let rng_col: Rng = ctx.rng
+            let col_idx: u64 = rng_col.choice_index(noise_count)
+            ctx.rng = rng_col
+            let visual: u32 = if pre_override {
+                pre_snow_vis[sym_idx]
+            } else {
+                snow_shared[sym_idx * noise_count + col_idx]
+            }
+            vhstape_push_visual(mut ctx, id, snow_slot, visual, 2i64)
+            si += 1u64
+        }
+        vhstape_push_visual(mut ctx, id, snow_slot, stable_vis, 1i64)
+
+        let final_snow_slot: u64 = vhstape_new_scene(
+            mut ctx, id, false, .None, .None, "final_snow", uses_pre,
+        )
+        let redraw_slot: u64 = vhstape_new_scene(
+            mut ctx, id, false, .None, .None, "final_redraw", uses_pre,
+        )
+        vhstape_reserve_scene(mut ctx, id, final_snow_slot, 30u64, 60u64)
+        vhstape_reserve_scene(mut ctx, id, redraw_slot, 2u64, 7u64)
+        vhstape_push_visual(mut ctx, id, redraw_slot, block_vis, 6i64)
+        vhstape_push_visual(mut ctx, id, redraw_slot, final_vis, 1i64)
+        let fsi: u64 = 0u64
+        while fsi < 30u64 {
+            let rng_sym: Rng = ctx.rng
+            let sym_idx: u64 = rng_sym.choice_index(snow_count)
+            ctx.rng = rng_sym
+            let rng_col: Rng = ctx.rng
+            let col_idx: u64 = rng_col.choice_index(noise_count)
+            ctx.rng = rng_col
+            let visual: u32 = if pre_override {
+                pre_snow_vis[sym_idx]
+            } else {
+                snow_shared[sym_idx * noise_count + col_idx]
+            }
+            vhstape_push_visual(mut ctx, id, final_snow_slot, visual, 2i64)
+            fsi += 1u64
+        }
+
+        if idx < e.final_snow_slots.len() { e.final_snow_slots[idx] = final_snow_slot }
+        line_snow_slot = snow_slot
+        line_final_snow_slot = final_snow_slot
+        line_redraw_slot = redraw_slot
+        ci += 1u64
+    }
+    e.lines.push(VhstapeLine {
+        characters: characters.clone(),
+        snow_slot: line_snow_slot,
+        final_snow_slot: line_final_snow_slot,
+        final_redraw_slot: line_redraw_slot,
+    })
+    .None
+}
+
+/// Install the fixed vhstape events for a line's characters on first use.
+/// Only lines that glitch/restore/wave ever need the event graph.
+priv fn vhstape_ensure_line_events(mut ctx: EngineCtx, e: VhsTape, idx: u64) {
+    let count: u64 = e.lines[idx].characters.len()
+    if count == 0u64 { return }
+    let first_id: u32 = e.lines[idx].characters[0]
+    if ctx.arena[first_id.to_u64()].event_handler.registered_events.len() > 0u64 { return }
+    let i: u64 = 0u64
+    while i < count {
+        let id: u32 = e.lines[idx].characters[i]
+        let _ = vhstape_install_events(mut ctx, id)
+        i += 1u64
+    }
+}
+
+/// Line.snow.
+priv fn vhstape_line_snow(mut e: VhsTape, mut ctx: EngineCtx, idx: u64) {
+    let count: u64 = e.lines[idx].characters.len()
+    let slot: u64 = e.lines[idx].snow_slot
+    let i: u64 = 0u64
+    while i < count {
+        let id: u32 = e.lines[idx].characters[i]
+        vhstape_activate_scene_slot(mut ctx, id, slot, "snow")
+        i += 1u64
+    }
+}
+
+/// Line.set_hold_time.
+priv fn vhstape_line_set_hold_time(
+    mut e: VhsTape, mut ctx: EngineCtx, idx: u64, hold_time: i64,
+) {
+    let count: u64 = e.lines[idx].characters.len()
+    let i: u64 = 0u64
+    while i < count {
+        let id: u32 = e.lines[idx].characters[i]
+        let cidx: u64 = id.to_u64()
+        if ctx.arena[cidx].motion.paths.len() > 0u64
+            && ctx.arena[cidx].motion.paths[0].path_id == "glitch" {
+            ctx.arena[cidx].motion.paths[0].hold_time = hold_time
+        }
+        i += 1u64
+    }
+}
+
+/// Line.glitch.
+priv fn vhstape_line_glitch(
+    mut e: VhsTape, mut ctx: EngineCtx, idx: u64, final_: bool,
+) {
+    vhstape_ensure_line_events(mut ctx, e, idx)
+    let count: u64 = e.lines[idx].characters.len()
+    let i: u64 = 0u64
+    while i < count {
+        let id: u32 = e.lines[idx].characters[i]
+        let cidx: u64 = id.to_u64()
+        if final_ {
+            if ctx.arena[cidx].motion.paths.len() > 0u64 {
+                ctx.arena[cidx].motion.paths[0].hold_time = 0i64
+            }
+            if ctx.arena[cidx].motion.paths.len() > 1u64 {
+                ctx.arena[cidx].motion.paths[1].hold_time = 0i64
+            }
+        }
+        let rng_g: Rng = ctx.rng
+        let g_div: i64 = rng_g.randint(20i64, 40i64)
+        ctx.rng = rng_g
+        let glitch_speed: f64 = 40.0 / g_div.to_f64()
+        let rng_r: Rng = ctx.rng
+        let r_div: i64 = rng_r.randint(20i64, 40i64)
+        ctx.rng = rng_r
+        let restore_speed: f64 = 40.0 / r_div.to_f64()
+        if ctx.arena[cidx].motion.paths.len() > 0u64 {
+            ctx.arena[cidx].motion.paths[0].speed = glitch_speed
+        }
+        if ctx.arena[cidx].motion.paths.len() > 1u64 {
+            ctx.arena[cidx].motion.paths[1].speed = restore_speed
+        }
+        EngineCtx.activate_path<VhsTape>(mut ctx, mut e, id, "glitch")
+        i += 1u64
+    }
+}
+
+/// Line.restore.
+priv fn vhstape_line_restore(mut e: VhsTape, mut ctx: EngineCtx, idx: u64) {
+    vhstape_ensure_line_events(mut ctx, e, idx)
+    let count: u64 = e.lines[idx].characters.len()
+    let i: u64 = 0u64
+    while i < count {
+        let id: u32 = e.lines[idx].characters[i]
+        let cidx: u64 = id.to_u64()
+        let rng_r: Rng = ctx.rng
+        let r_div: i64 = rng_r.randint(20i64, 40i64)
+        ctx.rng = rng_r
+        let restore_speed: f64 = 40.0 / r_div.to_f64()
+        if ctx.arena[cidx].motion.paths.len() > 1u64 {
+            ctx.arena[cidx].motion.paths[1].speed = restore_speed
+        }
+        EngineCtx.activate_path<VhsTape>(mut ctx, mut e, id, "restore")
+        i += 1u64
+    }
+}
+
+/// Line.activate_path.
+priv fn vhstape_line_activate_path(
+    mut e: VhsTape, mut ctx: EngineCtx, idx: u64, path_id: str,
+) {
+    vhstape_ensure_line_events(mut ctx, e, idx)
+    let count: u64 = e.lines[idx].characters.len()
+    let i: u64 = 0u64
+    while i < count {
+        let id: u32 = e.lines[idx].characters[i]
+        EngineCtx.activate_path<VhsTape>(mut ctx, mut e, id, path_id.clone())
+        i += 1u64
+    }
+}
+
+/// Line.line_movement_complete.
+priv fn vhstape_line_movement_complete(e: VhsTape, ctx: EngineCtx, idx: u64) -> bool {
+    let count: u64 = e.lines[idx].characters.len()
+    let i: u64 = 0u64
+    while i < count {
+        let id: u32 = e.lines[idx].characters[i]
+        if !ctx.arena[id.to_u64()].motion.movement_is_complete() {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+priv fn vhstape_insert_line_characters(e: VhsTape, mut ctx: EngineCtx, idx: u64) {
+    let count: u64 = e.lines[idx].characters.len()
+    let i: u64 = 0u64
+    while i < count {
+        let id: u32 = e.lines[idx].characters[i]
+        ctx.active_insert(id)
+        i += 1u64
+    }
+}
+
+priv fn vhstape_all_wave_complete(e: VhsTape, ctx: EngineCtx) -> bool {
+    let i: u64 = 0u64
+    while i < e.active_glitch_wave_lines.len() {
+        let idx: u64 = e.active_glitch_wave_lines[i]
+        if !vhstape_line_movement_complete(e, ctx, idx) {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+/// VHSTapeIterator.glitch_wave.
+priv fn vhstape_glitch_wave(mut e: VhsTape, mut ctx: EngineCtx) {
+    let wave_top_unset: bool = match e.active_glitch_wave_top {
+        .None => true,
+        .Some(t) => t == 0i64,
+    }
+    if wave_top_unset {
+        if ctx.canvas.text_height >= 3i64 {
+            let lower: i64 = std.num.max(
+                3i64, round_half_even(ctx.canvas.text_height.to_f64() * 0.5),
+            )
+            let rng_top: Rng = ctx.rng
+            let drawn: i64 = rng_top.randint(lower, ctx.canvas.text_height)
+            ctx.rng = rng_top
+            e.active_glitch_wave_top = .Some(ctx.canvas.text_bottom + drawn)
+        } else {
+            return
+        }
+    }
+
+    let all_complete: bool = vhstape_all_wave_complete(e, ctx)
+    if all_complete {
+        if e.active_glitch_wave_lines.len() > 0u64 {
+            let rng_move: Rng = ctx.rng
+            let should_move: bool = rng_move.random() < 0.3
+            ctx.rng = rng_move
+            let wave_top_delta: i64 = if should_move {
+                let rng_delta: Rng = ctx.rng
+                let positive: bool = rng_delta.random() < 0.3
+                ctx.rng = rng_delta
+                if positive { 1i64 } else { -1i64 }
+            } else {
+                0i64
+            }
+            let current_top: i64 = e.active_glitch_wave_top ?? 0i64
+            let moved_top: i64 = current_top + wave_top_delta
+            let clamped: i64 = std.num.max(2i64, std.num.min(moved_top, ctx.canvas.text_top))
+            e.active_glitch_wave_top = .Some(clamped)
+        }
+        let wave_top: i64 = e.active_glitch_wave_top ?? 0i64
+        let new_wave_lines: Vec<u64> = []
+        let line_index: i64 = wave_top - 2i64
+        while line_index <= wave_top {
+            let adjusted: i64 = line_index - (ctx.canvas.text_bottom - 1i64)
+            if adjusted >= 0i64 && adjusted.to_u64() < e.lines.len() {
+                new_wave_lines.push(adjusted.to_u64())
+            }
+            line_index += 1i64
+        }
+
+        let old_wave_lines: Vec<u64> = e.active_glitch_wave_lines.clone()
+        e.active_glitch_wave_lines.clear()
+        let oi: u64 = 0u64
+        while oi < old_wave_lines.len() {
+            let idx: u64 = old_wave_lines[oi]
+            if !new_wave_lines.contains(idx) {
+                vhstape_line_restore(mut e, mut ctx, idx)
+                vhstape_insert_line_characters(e, mut ctx, idx)
+            }
+            oi += 1u64
+        }
+        e.active_glitch_wave_lines = new_wave_lines
+
+        if wave_top < ctx.canvas.text_bottom + 2i64 {
+            let wave_lines: Vec<u64> = e.active_glitch_wave_lines.clone()
+            e.active_glitch_wave_lines.clear()
+            let wi: u64 = 0u64
+            while wi < wave_lines.len() {
+                let idx: u64 = wave_lines[wi]
+                vhstape_line_restore(mut e, mut ctx, idx)
+                vhstape_insert_line_characters(e, mut ctx, idx)
+                wi += 1u64
+            }
+            e.active_glitch_wave_top = .None
+        } else {
+            let wave_lines: Vec<u64> = e.active_glitch_wave_lines.clone()
+            let wi: u64 = 0u64
+            while wi < wave_lines.len() && wi < 3u64 {
+                let idx: u64 = wave_lines[wi]
+                if wi == 0u64 || wi == 2u64 {
+                    vhstape_line_activate_path(mut e, mut ctx, idx, "glitch_wave_mid")
+                } else {
+                    vhstape_line_activate_path(mut e, mut ctx, idx, "glitch_wave_end")
+                }
+                vhstape_insert_line_characters(e, mut ctx, idx)
+                wi += 1u64
+            }
+        }
+    }
+}
+
+impl Effect for VhsTape {
+    fn build(mut e: VhsTape, mut ctx: EngineCtx) -> Option<EngineError> {
+        let cfg: VhsTapeConfig = e.config.clone()
+        let final_gradient: Gradient = match Gradient.new(
+            cfg.final_gradient_stops.clone(), cfg.final_gradient_steps.clone(), false, false,
+        ) {
+            .Some(g) => g,
+            .None => return vhstape_error_other("invalid final gradient"),
+        }
+        let final_gradient_mapping: CoordColorMap = match final_gradient
+            .build_coordinate_color_mapping(
+                ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left,
+                ctx.canvas.text_right, cfg.final_gradient_direction,
+            ) {
+            .Some(m) => m,
+            .None => return vhstape_error_other("invalid gradient mapping"),
+        }
+        let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        let characters: Vec<u32> = ctx.get_characters(
+            CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+        )
+        e.character_stable_color_map = Vec.filled<ColorPair>(ctx.arena.len(), ColorPair.default())
+        e.character_final_color_map = Vec.filled<ColorPair>(ctx.arena.len(), ColorPair.default())
+        e.final_snow_slots = Vec.filled<u64>(ctx.arena.len(), 0u64)
+        let ci: u64 = 0u64
+        while ci < characters.len() {
+            let id: u32 = characters[ci]
+            let idx: u64 = id.to_u64()
+            let input_fg: Option<Color> = ctx.arena[idx].animation.input_fg_color
+            let input_bg: Option<Color> = ctx.arena[idx].animation.input_bg_color
+            let stable_colors: ColorPair = ColorPair.default()
+            let final_colors: ColorPair = ColorPair.default()
+            if dynamic {
+                let stable_fg: Option<Color> = match input_fg {
+                    .Some(c) => .Some(c),
+                    .None => .Some(vhstape_hex_or("808080")),
+                }
+                stable_colors = ColorPair.new(stable_fg, input_bg)
+                final_colors = ColorPair.new(input_fg, input_bg)
+            } else {
+                let input_coord: Coord = ctx.arena[idx].input_coord
+                let gradient_color: Color = match final_gradient_mapping.get(input_coord) {
+                    .Some(c) => c,
+                    .None => return vhstape_error_other("missing gradient coordinate"),
+                }
+                let pair: ColorPair = ColorPair.new(.Some(gradient_color), .None)
+                stable_colors = pair
+                final_colors = pair
+            }
+            e.character_stable_color_map[idx] = stable_colors
+            e.character_final_color_map[idx] = final_colors
+            ci += 1u64
+        }
+        let rows: Vec<Vec<u32>> = ctx.get_characters_grouped(
+            CharacterFilter.default(), CharacterGroup.RowBottomToTop,
+        )
+        let ri: u64 = 0u64
+        while ri < rows.len() {
+            let row_chars: Vec<u32> = rows[ri].clone()
+            match vhstape_build_line_effects(mut e, mut ctx, row_chars) {
+                .Some(err) => return .Some(err),
+                .None => {},
+            }
+            ri += 1u64
+        }
+        let characters_again: Vec<u32> = ctx.get_characters(
+            CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+        )
+        let ci2: u64 = 0u64
+        while ci2 < characters_again.len() {
+            let id: u32 = characters_again[ci2]
+            ctx.set_character_visibility(id, true)
+            vhstape_activate_scene_slot(mut ctx, id, 0u64, "base")
+            ci2 += 1u64
+        }
+        e.glitching_steps_elapsed = 0i64
+        e.phase = VhstapePhase.Glitching
+        e.to_redraw = []
+        let li: u64 = 0u64
+        while li < e.lines.len() {
+            e.to_redraw.push(li)
+            li += 1u64
+        }
+        e.redrawing = false
+        .None
+    }
+
+    fn next_frame(mut e: VhsTape, mut ctx: EngineCtx) -> Option<str> {
+        if e.phase is VhstapePhase.Complete && ctx.active_characters.len() == 0u64 {
+            return .None
+        }
+        match e.phase {
+            VhstapePhase.Glitching => {
+                if e.active_glitch_wave_lines.len() == 0u64
+                    || vhstape_all_wave_complete(e, ctx)
+                {
+                    vhstape_glitch_wave(mut e, mut ctx)
+                }
+                let glitch_len: u64 = e.active_glitch_lines.len()
+                let write: u64 = 0u64
+                let gi: u64 = 0u64
+                while gi < glitch_len {
+                    let idx: u64 = e.active_glitch_lines[gi]
+                    if !vhstape_line_movement_complete(e, ctx, idx) {
+                        if write != gi {
+                            e.active_glitch_lines[write] = idx
+                        }
+                        write += 1u64
+                    }
+                    gi += 1u64
+                }
+                e.active_glitch_lines.truncate(write)
+                let rng_chance: Rng = ctx.rng
+                let hit_glitch: bool = rng_chance.random() < e.config.glitch_line_chance
+                ctx.rng = rng_chance
+                if hit_glitch && e.active_glitch_lines.len() < 3u64 {
+                    let rng_pick: Rng = ctx.rng
+                    let glitch_line: u64 = rng_pick.choice_index(e.lines.len())
+                    ctx.rng = rng_pick
+                    if !e.active_glitch_wave_lines.contains(glitch_line)
+                        && !e.active_glitch_lines.contains(glitch_line)
+                    {
+                        let rng_line: Rng = ctx.rng
+                        let hold_time: i64 = rng_line.randint(20i64, 75i64)
+                        ctx.rng = rng_line
+                        vhstape_line_set_hold_time(mut e, mut ctx, glitch_line, hold_time)
+                        e.active_glitch_lines.push(glitch_line)
+                        vhstape_line_glitch(mut e, mut ctx, glitch_line, false)
+                        vhstape_insert_line_characters(e, mut ctx, glitch_line)
+                    }
+                }
+                let rng_noise: Rng = ctx.rng
+                let hit_noise: bool = rng_noise.random() < e.config.noise_chance
+                ctx.rng = rng_noise
+                if hit_noise {
+                    let ni: u64 = 0u64
+                    while ni < e.lines.len() {
+                        vhstape_line_snow(mut e, mut ctx, ni)
+                        if !e.active_glitch_wave_lines.contains(ni)
+                            && !e.active_glitch_lines.contains(ni)
+                        {
+                            vhstape_insert_line_characters(e, mut ctx, ni)
+                        }
+                        ni += 1u64
+                    }
+                }
+                e.glitching_steps_elapsed += 1i64
+                if e.glitching_steps_elapsed >= e.config.total_glitch_time {
+                    let wave_lines: Vec<u64> = e.active_glitch_wave_lines.clone()
+                    let wi: u64 = 0u64
+                    while wi < wave_lines.len() {
+                        let idx: u64 = wave_lines[wi]
+                        vhstape_line_restore(mut e, mut ctx, idx)
+                        wi += 1u64
+                    }
+                    let glitch_lines2: Vec<u64> = e.active_glitch_lines.clone()
+                    let gi2: u64 = 0u64
+                    while gi2 < glitch_lines2.len() {
+                        let idx: u64 = glitch_lines2[gi2]
+                        vhstape_line_restore(mut e, mut ctx, idx)
+                        gi2 += 1u64
+                    }
+                    e.phase = VhstapePhase.Noise
+                }
+            }
+            VhstapePhase.Noise => {
+                if ctx.active_characters.len() == 0u64 {
+                    let characters: Vec<u32> = ctx.get_characters(
+                        CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+                    )
+                    let ci: u64 = 0u64
+                    while ci < characters.len() {
+                        let id: u32 = characters[ci]
+                        let cidx: u64 = id.to_u64()
+                        if cidx < e.final_snow_slots.len() {
+                            vhstape_activate_scene_slot(
+                                mut ctx, id, e.final_snow_slots[cidx], "final_snow",
+                            )
+                        }
+                        ctx.active_insert(id)
+                        ci += 1u64
+                    }
+                    e.phase = VhstapePhase.Redraw
+                }
+            }
+            VhstapePhase.Redraw => {
+                if e.redrawing || ctx.active_characters.len() == 0u64 {
+                    e.redrawing = true
+                    match e.to_redraw.try_pop() {
+                        .Some(next_line) => {
+                            let count: u64 = e.lines[next_line].characters.len()
+                            let slot: u64 = e.lines[next_line].final_redraw_slot
+                            let ci: u64 = 0u64
+                            while ci < count {
+                                let id: u32 = e.lines[next_line].characters[ci]
+                                vhstape_activate_scene_slot(mut ctx, id, slot, "final_redraw")
+                                ctx.active_insert(id)
+                                ci += 1u64
+                            }
+                        }
+                        .None => { e.phase = VhstapePhase.Complete }
+                    }
+                }
+            }
+            VhstapePhase.Complete => {}
+        }
+        EngineCtx.update<VhsTape>(mut ctx, mut e)
+        .Some(ctx.frame())
+    }
+}
+
+test "vhstape defaults and first frame render" {
+    let cfg = VhsTapeConfig.default()
+    assert cfg.glitch_line_colors.len() == 5u64
+    assert cfg.glitch_wave_colors.len() == 5u64
+    assert cfg.noise_colors.len() == 6u64
+    assert cfg.glitch_line_chance == 0.05
+    assert cfg.noise_chance == 0.004
+    assert cfg.total_glitch_time == 600i64
+    assert cfg.final_gradient_stops.len() == 3u64
+    assert cfg.final_gradient_steps.len() == 1u64 && cfg.final_gradient_steps[0] == 12i64
+    assert cfg.final_gradient_direction is GradientDirection.Vertical
+    let tcfg = TerminalConfig.default()
+    tcfg.ignore_terminal_dimensions = true
+    let ctx_opt = EngineCtx.parse("hi", tcfg, 80i64, 24i64, Rng.seeded(42u64))
+    let ctx = match ctx_opt { .Some(c) => c, .None => return }
+    let eff = VhsTape.new(cfg)
+    match eff.build(mut ctx) { .Some(_) => assert false, .None => {} }
+    match eff.next_frame(mut ctx) {
+        .Some(frame) => assert frame.contains("38;2;"),
+        .None => assert false,
+    }
+}

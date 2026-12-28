@@ -18,6 +18,105 @@ fn synthgrid_params(colors: ColorPair) -> VisualParams {
     p
 }
 
+priv fn synthgrid_pre_fields(ctx: EngineCtx, id: u32, uses_pre: bool) -> (Option<ColorPair>, bool) {
+    let idx: u64 = id.to_u64()
+    if ctx.arena[idx].animation.existing_color_handling is ExistingColorHandling.Always && uses_pre {
+        (
+            .Some(ColorPair.new(
+                ctx.arena[idx].animation.input_fg_color,
+                ctx.arena[idx].animation.input_bg_color,
+            )),
+            ctx.arena[idx].animation.input_bold,
+        )
+    } else {
+        (.None, false)
+    }
+}
+
+priv fn synthgrid_effective_params(p_in: VisualParams, pre: Option<ColorPair>, pre_bold: bool) -> VisualParams {
+    let p: VisualParams = p_in
+    match pre {
+        .Some(cp) => { p.colors = .Some(cp) }
+        .None => {},
+    }
+    if pre_bold { p.bold = true }
+    p
+}
+
+priv fn synthgrid_visual_cached(
+    mut cache: Map<VisualKey, u32>, mut ctx: EngineCtx, symbol: str, p: VisualParams,
+    no_color: bool, use_xterm: bool,
+) -> u32 {
+    let flags: u8 = (if no_color { 1u8 } else { 0u8 }) | (if use_xterm { 2u8 } else { 0u8 })
+    let key = VisualKey { symbol: symbol.clone(), params: p, flags: flags }
+    match cache.lookup(key.clone()) {
+        .Some(v) => v,
+        .None => {
+            let v: u32 = ctx.visuals.intern(symbol, p, no_color, use_xterm)
+            cache.insert(key, v)
+            v
+        }
+    }
+}
+
+priv fn synthgrid_scene_id(slot: u64) -> str {
+    if slot == 0u64 { "0" } else if slot == 1u64 { "1" } else { "${slot}" }
+}
+
+priv fn synthgrid_add_char(mut ctx: EngineCtx, symbol: str, init_vis: u32) -> u32 {
+    let added_id: u32 = ctx.next_character_id
+    let ch: Char = Char {
+        character_id: added_id,
+        input_symbol: symbol.clone(),
+        input_coord: Coord.new(0i64, 0i64),
+        input_ansi_fg_sequence: .None,
+        input_ansi_bg_sequence: .None,
+        is_visible: false,
+        animation: Animation {
+            scenes: [], active_scene: .None, active_scene_slot: .None,
+            use_xterm_colors: ctx.config.xterm_colors,
+            no_color: ctx.config.no_color,
+            existing_color_handling: ctx.config.existing_color_handling,
+            input_fg_color: .None, input_bg_color: .None, input_bold: false,
+            active_scene_current_step: 0i64,
+            current_character_visual: init_vis,
+        },
+        motion: Motion.new(Coord.new(0i64, 0i64)),
+        event_handler: EventHandler.new(),
+        layer: 0i64, is_fill_character: false, uses_input_preexisting_colors: false,
+        links: [],
+        neighbors: Neighbors.default(),
+    }
+    ctx.next_character_id += 1u32
+    let added: u32 = ctx.arena.len().to_u32()
+    ctx.arena.push(ch)
+    ctx.visible_positions.push(0xFFFF_FFFF_FFFF_FFFFu64)
+    ctx.event_lookup_slot.push(0xFFFF_FFFF_FFFF_FFFFu64)
+    ctx.added_characters.push(added)
+    added
+}
+
+priv fn synthgrid_push_scene(
+    mut ctx: EngineCtx, id: u32, sync: Option<SyncMetric>,
+    pre: Option<ColorPair>, pre_bold: bool,
+) -> u64 {
+    let idx: u64 = id.to_u64()
+    let slot: u64 = ctx.arena[idx].animation.scenes.len()
+    let scene_id: str = synthgrid_scene_id(slot)
+    let no_color: bool = ctx.arena[idx].animation.no_color
+    let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+    let has_pre: bool = pre is .Some(_)
+    let sc = Scene {
+        scene_id: scene_id, is_looping: false, sync: sync, ease: .None,
+        no_color: no_color, use_xterm_colors: use_xterm,
+        all_frames: [], frames: [], frame_head: 0u64, played_frames: [],
+        frame_index_map: [], easing_total_steps: 0i64, easing_current_step: 0i64,
+        preexisting_colors: pre, preexisting_bold: if has_pre { pre_bold } else { false },
+    }
+    ctx.arena[idx].animation.scenes.push(sc)
+    slot
+}
+
 pub struct SynthGridConfig {
     pub grid_gradient_stops: Vec<Color>
     pub grid_gradient_steps: Vec<i64>
@@ -128,6 +227,7 @@ fn synthgrid_find_even_gap(dimension_in: i64) -> i64 {
 pub struct SynthGrid {
     pub config: SynthGridConfig
     pending_groups: Vec<(i64, Vec<u32>)>
+    pending_head: u64
     grid_lines: Vec<SynthGridLine>
     group_tracker: Vec<i64>
     character_final_color_map: Vec<Option<ColorPair>>
@@ -140,6 +240,7 @@ pub fn SynthGrid.new(config: SynthGridConfig) -> SynthGrid {
     SynthGrid {
         config: config.clone(),
         pending_groups: [],
+        pending_head: 0u64,
         grid_lines: [],
         group_tracker: [],
         character_final_color_map: [],
@@ -153,47 +254,53 @@ fn synthgrid_make_line(
     mut e: SynthGrid, mut ctx: EngineCtx, origin: Coord, direction: SynthGridDirection,
     grid_gradient_mapping: CoordColorMap,
 ) -> Option<SynthGridLine> {
-    let cfg: SynthGridConfig = e.config.clone()
     let grid_symbol: str = if direction is SynthGridDirection.Horizontal {
-        cfg.grid_row_symbol.clone()
+        e.config.grid_row_symbol.clone()
     } else {
-        cfg.grid_column_symbol.clone()
+        e.config.grid_column_symbol.clone()
     }
-    let coords: Vec<Coord> = []
-    if direction is SynthGridDirection.Horizontal {
-        let column: i64 = ctx.canvas.left
-        while column <= ctx.canvas.right {
-            coords.push(Coord.new(column, origin.row))
-            column += 1i64
-        }
-    } else {
-        // Legacy GridLine.__init__ iterates bottom..top (top-row excluded) while
-        // horizontal lines use left..=right (right column included).
-        let row: i64 = ctx.canvas.bottom
-        while row < ctx.canvas.top {
-            coords.push(Coord.new(origin.column, row))
-            row += 1i64
-        }
-    }
+    let init_vis: u32 = ctx.visuals.intern(grid_symbol.clone(), VisualParams.default(), false, false)
+    let vis_cache: Map<VisualKey, u32> = Map.new<VisualKey, u32>()
     let collapsed: Vec<u32> = []
-    let ci: u64 = 0u64
-    while ci < coords.len() {
-        let coord: Coord = coords[ci]
-        let effect_char: u32 = ctx.add_character(grid_symbol.clone(), Coord.new(0i64, 0i64))
-        let uses_pre: bool = ctx.arena[effect_char.to_u64()].uses_input_preexisting_colors
-        let grid_scn: str = ctx.new_scene(effect_char, false, .None, .None, "", uses_pre)
+    let horizontal: bool = direction is SynthGridDirection.Horizontal
+    let start: i64 = if horizontal { ctx.canvas.left } else { ctx.canvas.bottom }
+    let end: i64 = if horizontal { ctx.canvas.right + 1i64 } else { ctx.canvas.top }
+    let step: i64 = 1i64
+    let mut_pos: i64 = start
+    while mut_pos < end {
+        let coord: Coord = if horizontal { Coord.new(mut_pos, origin.row) } else { Coord.new(origin.column, mut_pos) }
+        let effect_char: u32 = synthgrid_add_char(mut ctx, grid_symbol.clone(), init_vis)
         let fg: Color = match grid_gradient_mapping.get(coord) {
             .Some(c) => c,
             .None => return .None,
         }
-        let params: VisualParams = synthgrid_params(ColorPair.new(.Some(fg), .None))
-        let ok: bool = ctx.add_frame(effect_char, grid_scn.clone(), grid_symbol.clone(), 1i64, params)
-        if !ok { return .None }
-        EngineCtx.activate_scene<SynthGrid>(mut ctx, mut e, effect_char, grid_scn.clone())
-        ctx.arena[effect_char.to_u64()].layer = 2i64
-        ctx.arena[effect_char.to_u64()].motion.set_coordinate(coord)
+        let pre_pair: Option<ColorPair> = .None
+        let params_in: VisualParams = synthgrid_params(ColorPair.new(.Some(fg), .None))
+        let idx: u64 = effect_char.to_u64()
+        let no_color: bool = ctx.arena[idx].animation.no_color
+        let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+        let vis: u32 = synthgrid_visual_cached(
+            mut vis_cache, mut ctx, grid_symbol.clone(), params_in, no_color, use_xterm,
+        )
+        let slot: u64 = 0u64
+        let scene_id: str = "0"
+        let sc = Scene {
+            scene_id: scene_id.clone(), is_looping: false, sync: .None, ease: .None,
+            no_color: no_color, use_xterm_colors: use_xterm,
+            all_frames: [Frame { visual: vis, duration: 1i64, ticks_elapsed: 0i64 }].to_vec(),
+            frames: [0u64].to_vec(), frame_head: 0u64, played_frames: [],
+            frame_index_map: [], easing_total_steps: 1i64, easing_current_step: 0i64,
+            preexisting_colors: pre_pair, preexisting_bold: false,
+        }
+        ctx.arena[idx].animation.scenes.push(sc)
+        ctx.arena[idx].animation.active_scene = .Some(scene_id)
+        ctx.arena[idx].animation.active_scene_slot = .Some(slot)
+        ctx.arena[idx].animation.active_scene_current_step = 0i64
+        ctx.arena[idx].animation.current_character_visual = vis
+        ctx.arena[idx].layer = 2i64
+        ctx.arena[idx].motion.set_coordinate(coord)
         collapsed.push(effect_char)
-        ci += 1u64
+        mut_pos += step
     }
     .Some(SynthGridLine {
         direction: direction,
@@ -349,8 +456,8 @@ impl Effect for SynthGrid {
             }
             column_index += column_step
         }
-        row_indexes.push(canvas_top + 1i64)
-        column_indexes.push(canvas_right + 1i64)
+        row_indexes.push(canvas_top + 1i64);
+        column_indexes.push(canvas_right + 1i64);
 
         let prev_row_index: i64 = 1i64
         let ri: u64 = 0u64
@@ -389,59 +496,126 @@ impl Effect for SynthGrid {
         }
 
         e.group_tracker = Vec.filled<i64>(e.pending_groups.len(), 0i64)
-        let pending_groups: Vec<(i64, Vec<u32>)> = e.pending_groups.clone()
-        e.pending_groups = []
+        let sym_len: u64 = cfg.text_generation_symbols.len()
+        let spec_len: u64 = text_gradient.spectrum.len()
+        let no_color_cfg: bool = ctx.config.no_color
+        let use_xterm_cfg: bool = ctx.config.xterm_colors
+        let gen_vis: Vec<u32> = Vec.with_capacity<u32>(sym_len * spec_len)
+        let gsi: u64 = 0u64
+        while gsi < sym_len {
+            let gsym: str = cfg.text_generation_symbols[gsi].clone()
+            let gci: u64 = 0u64
+            while gci < spec_len {
+                let gcol: Color = text_gradient.spectrum[gci]
+                let gp: VisualParams = synthgrid_params(ColorPair.new(.Some(gcol), .None))
+                gen_vis.push(ctx.visuals.intern(gsym.clone(), gp, no_color_cfg, use_xterm_cfg))
+                gci += 1u64
+            }
+            gsi += 1u64
+        }
+        let pre_vis_cache: Map<VisualKey, u32> = Map.new<VisualKey, u32>()
+        let final_vis_cache: Map<VisualKey, u32> = Map.new<VisualKey, u32>()
+        let frames_tpls: Vec<Vec<u64>> = []
+        let ftn: u64 = 0u64
+        while ftn <= 32u64 {
+            let fv: Vec<u64> = Vec.with_capacity<u64>(ftn)
+            let fj: u64 = 0u64
+            while fj < ftn {
+                fv.push(fj)
+                fj += 1u64
+            }
+            frames_tpls.push(fv)
+            ftn += 1u64
+        }
         let gi: u64 = 0u64
-        while gi < pending_groups.len() {
-            let group_number: i64 = pending_groups[gi].0
-            let group: Vec<u32> = pending_groups[gi].1.clone()
+        while gi < e.pending_groups.len() {
+            let group_number: i64 = e.pending_groups[gi].0
+            let group_len: u64 = e.pending_groups[gi].1.len()
             let k: u64 = 0u64
-            while k < group.len() {
-                let character: u32 = group[k]
-                let input_symbol: str = ctx.arena[character.to_u64()].input_symbol.clone()
-                let uses_pre: bool = ctx.arena[character.to_u64()].uses_input_preexisting_colors
-                let dissolve_scn: str = ctx.new_scene(character, false, .None, .None, "", uses_pre)
+            while k < group_len {
+                let character: u32 = e.pending_groups[gi].1[k]
+                let idx: u64 = character.to_u64()
+                let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+                let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+                let no_color: bool = ctx.arena[idx].animation.no_color
+                let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+                let pre_info: (Option<ColorPair>, bool) = synthgrid_pre_fields(ctx, character, uses_pre)
+                let pre_opt: Option<ColorPair> = pre_info.0
+                let pre_bold: bool = pre_info.1
+                let slot: u64 = ctx.arena[idx].animation.scenes.len()
+                let dissolve_scn: str = synthgrid_scene_id(slot)
                 let rng_count: Rng = ctx.rng
                 let frame_count: i64 = rng_count.randint(15i64, 30i64)
                 ctx.rng = rng_count
+                let total_frames: u64 = frame_count.to_u64() + 1u64
+                let all_frames: Vec<Frame> = Vec.with_capacity<Frame>(total_frames)
                 let fi: i64 = 0i64
                 while fi < frame_count {
                     let rng_pick: Rng = ctx.rng
-                    let symbol_index: u64 = rng_pick.choice_index(cfg.text_generation_symbols.len())
-                    let color_index: u64 = rng_pick.choice_index(text_gradient.spectrum.len())
+                    let symbol_index: u64 = rng_pick.choice_index(sym_len)
+                    let color_index: u64 = rng_pick.choice_index(spec_len)
                     ctx.rng = rng_pick
-                    let symbol: str = cfg.text_generation_symbols[symbol_index].clone()
-                    let fg: Color = text_gradient.spectrum[color_index]
-                    let params: VisualParams = synthgrid_params(ColorPair.new(.Some(fg), .None))
-                    let ok: bool = ctx.add_frame(
-                        character, dissolve_scn.clone(), symbol, 2i64, params,
-                    )
-                    if !ok { return synthgrid_error("add_frame failed") }
+                    let vis: u32 = match pre_opt {
+                        .Some(pre) => {
+                            let symbol: str = cfg.text_generation_symbols[symbol_index].clone()
+                            let p: VisualParams = synthgrid_params(pre)
+                            if pre_bold { p.bold = true }
+                            synthgrid_visual_cached(
+                                mut pre_vis_cache, mut ctx, symbol, p, no_color, use_xterm,
+                            )
+                        }
+                        .None => gen_vis[symbol_index * spec_len + color_index],
+                    }
+                    all_frames.push(Frame { visual: vis, duration: 2i64, ticks_elapsed: 0i64 })
                     fi += 1i64
                 }
-                let final_colors: ColorPair = match e.character_final_color_map[character.to_u64()] {
+                let final_colors: ColorPair = match e.character_final_color_map[idx] {
                     .Some(cp) => cp,
                     .None => ColorPair.default(),
                 }
-                let final_params: VisualParams = synthgrid_params(final_colors)
-                let ok_final: bool = ctx.add_frame(
-                    character, dissolve_scn.clone(), input_symbol.clone(), 1i64, final_params,
+                let final_in: VisualParams = synthgrid_params(final_colors)
+                let final_eff: VisualParams = synthgrid_effective_params(final_in, pre_opt, pre_bold)
+                let final_vis: u32 = synthgrid_visual_cached(
+                    mut final_vis_cache, mut ctx, input_symbol.clone(), final_eff, no_color, use_xterm,
                 )
-                if !ok_final { return synthgrid_error("add_frame failed") }
-                EngineCtx.activate_scene<SynthGrid>(
-                    mut ctx, mut e, character, dissolve_scn.clone(),
-                )
+                all_frames.push(Frame { visual: final_vis, duration: 1i64, ticks_elapsed: 0i64 })
+                let frames_vec: Vec<u64> = if total_frames < frames_tpls.len() {
+                    frames_tpls[total_frames].clone()
+                } else {
+                    let fv: Vec<u64> = []
+                    let fj: u64 = 0u64
+                    while fj < total_frames { fv.push(fj); fj += 1u64 }
+                    fv
+                }
+                let sc = Scene {
+                    scene_id: dissolve_scn.clone(), is_looping: false, sync: .None, ease: .None,
+                    no_color: no_color, use_xterm_colors: use_xterm,
+                    all_frames: all_frames, frames: frames_vec, frame_head: 0u64, played_frames: [],
+                    frame_index_map: [], easing_total_steps: frame_count * 2i64 + 1i64,
+                    easing_current_step: 0i64,
+                    preexisting_colors: pre_opt, preexisting_bold: pre_bold,
+                }
+                ctx.arena[idx].animation.scenes.push(sc)
+                let first_vis: u32 = ctx.arena[idx].animation.scenes[slot].all_frames[0u64].visual
+                ctx.arena[idx].animation.active_scene = .Some(dissolve_scn.clone())
+                ctx.arena[idx].animation.active_scene_slot = .Some(slot)
+                ctx.arena[idx].animation.active_scene_current_step = 0i64
+                ctx.arena[idx].animation.current_character_visual = first_vis
                 let cb_arg: Vec<CallbackValue> = [CallbackValue.Int(group_number)].to_vec()
-                let ok_ev: bool = ctx.register_event(
-                    character, Event.SceneComplete, CallerKey.Scene(dissolve_scn.clone()),
-                    EventAction.Callback(EffectCallback { id: 0u32, args: cb_arg }),
-                )
-                if !ok_ev { return synthgrid_error("register_event failed") }
+                let cb_actions: Vec<EventAction> = [EventAction.Callback(
+                    EffectCallback { id: 0u32, args: cb_arg },
+                )].to_vec()
+                ctx.arena[idx].event_handler.registered_events.push(RegisteredEvent {
+                    event: Event.SceneComplete,
+                    caller: CallerKey.Scene(dissolve_scn),
+                    actions: cb_actions,
+                })
+                ctx.arena[idx].event_handler.subscribed |= event_bit(Event.SceneComplete)
                 k += 1u64
             }
             gi += 1u64
         }
-        e.pending_groups = pending_groups
+        e.pending_head = 0u64
         if e.pending_groups.len() > 1u64 {
             ctx.rng.shuffle(mut e.pending_groups)
         }
@@ -464,7 +638,7 @@ impl Effect for SynthGrid {
     }
 
     fn next_frame(mut e: SynthGrid, mut ctx: EngineCtx) -> Option<str> {
-        if e.pending_groups.len() > 0u64 || ctx.active_characters.len() > 0u64
+        if e.pending_head < e.pending_groups.len() || ctx.active_characters.len() > 0u64
             || !(e.phase is SynthGridPhase.Complete)
         {
             match e.phase {
@@ -479,52 +653,36 @@ impl Effect for SynthGrid {
                         li += 1u64
                     }
                     if !all_extended {
-                        let moved: Vec<SynthGridLine> = []
-                        while e.grid_lines.len() > 0u64 {
-                            let remove_opt: Option<SynthGridLine> = try {
-                                Option.Some(e.grid_lines.remove(0u64)?)
-                            } catch { _ => Option.None }
-                            match remove_opt {
-                                .Some(line) => {
-                                    if !synthgrid_line_is_extended(line) {
-                                        synthgrid_line_extend(mut line, mut ctx)
-                                    }
-                                    moved.push(line)
-                                }
-                                .None => break,
+                        let li2: u64 = 0u64
+                        while li2 < e.grid_lines.len() {
+                            if !synthgrid_line_is_extended(e.grid_lines[li2]) {
+                                synthgrid_line_extend(mut e.grid_lines[li2], mut ctx)
                             }
+                            li2 += 1u64
                         }
-                        e.grid_lines = moved
                     } else {
                         e.phase = SynthGridPhase.AddChars
                     }
                 }
                 SynthGridPhase.AddChars => {
-                    if e.pending_groups.len() > 0u64
+                    if e.pending_head < e.pending_groups.len()
                         && e.active_groups.to_f64()
                             < e.total_group_count.to_f64() * e.config.max_active_blocks
                     {
-                        let group_opt: Option<(i64, Vec<u32>)> = try {
-                            Option.Some(e.pending_groups.remove(0u64)?)
-                        } catch { _ => Option.None }
-                        match group_opt {
-                            .Some(group_entry) => {
-                                let group_number: i64 = group_entry.0
-                                let next_group: Vec<u32> = group_entry.1
-                                let k: u64 = 0u64
-                                while k < next_group.len() {
-                                    let ch: u32 = next_group[k]
-                                    ctx.set_character_visibility(ch, true)
-                                    ctx.active_insert(ch)
-                                    let gidx: u64 = group_number.to_u64()
-                                    e.group_tracker[gidx] = e.group_tracker[gidx] + 1i64
-                                    k += 1u64
-                                }
-                            }
-                            .None => {},
+                        let group_number: i64 = e.pending_groups[e.pending_head].0
+                        let group_len: u64 = e.pending_groups[e.pending_head].1.len()
+                        let k: u64 = 0u64
+                        while k < group_len {
+                            let ch: u32 = e.pending_groups[e.pending_head].1[k]
+                            ctx.set_character_visibility(ch, true)
+                            ctx.active_insert(ch)
+                            let gidx: u64 = group_number.to_u64()
+                            e.group_tracker[gidx] = e.group_tracker[gidx] + 1i64
+                            k += 1u64
                         }
+                        e.pending_head += 1u64
                     }
-                    if e.pending_groups.len() == 0u64
+                    if e.pending_head >= e.pending_groups.len()
                         && ctx.active_characters.len() == 0u64
                         && e.active_groups == 0i64
                     {
@@ -542,22 +700,13 @@ impl Effect for SynthGrid {
                         li += 1u64
                     }
                     if !all_collapsed {
-                        let moved: Vec<SynthGridLine> = []
-                        while e.grid_lines.len() > 0u64 {
-                            let remove_opt: Option<SynthGridLine> = try {
-                                Option.Some(e.grid_lines.remove(0u64)?)
-                            } catch { _ => Option.None }
-                            match remove_opt {
-                                .Some(line) => {
-                                    if !synthgrid_line_is_collapsed(line) {
-                                        synthgrid_line_collapse(mut line, mut ctx)
-                                    }
-                                    moved.push(line)
-                                }
-                                .None => break,
+                        let li2: u64 = 0u64
+                        while li2 < e.grid_lines.len() {
+                            if !synthgrid_line_is_collapsed(e.grid_lines[li2]) {
+                                synthgrid_line_collapse(mut e.grid_lines[li2], mut ctx)
                             }
+                            li2 += 1u64
                         }
-                        e.grid_lines = moved
                     } else {
                         e.phase = SynthGridPhase.Complete
                     }

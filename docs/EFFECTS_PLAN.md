@@ -5,15 +5,15 @@
 >
 > | Wave | Status | Delivered |
 > | --- | --- | --- |
-> | 0 | ✅ Done | `particles.blood`, `spanning_tree.blood`, clock/`NoopEffect`/duplicate-event/geometry updates, tests (`particles_tests.blood`, `spanning_tree_tests.blood`, `wave0_tests.blood`, `host/wave0_tests.blood`) |
+> | 0 | ✅ Done | `src/engine/particles.blood`, `src/engine/spanning_tree.blood`, clock/`NoopEffect`/duplicate-event/geometry updates, tests (`src/tests/particles_tests.blood`, `src/tests/spanning_tree_tests.blood`, `src/tests/wave0_tests.blood`, `host/src/wave0_tests.blood`) |
 > | 1 | ✅ Done | ✅ `beams`, ✅ `rain`, ✅ `bouncyballs`, ✅ `burn`, ✅ `smoke`, ✅ `laseretch` |
 > | 2 | ✅ Done | ✅ `overflow`, ✅ `slice`, ✅ `slide`, ✅ `spray`, ✅ `print`, ✅ `orbittingvolley`, ✅ `spotlights`, ✅ `binarypath` |
 > | 3 | ✅ Done | ✅ `bubbles`, ✅ `crumble`, ✅ `errorcorrect`, ✅ `fireworks`, ✅ `unstable`, ✅ `swarm`, ✅ `synthgrid` |
 > | 4 | ✅ Done | ✅ `matrix`, ✅ `rings`, ✅ `vhstape`, ✅ `blackhole`, ✅ `thunderstorm` |
 >
-> Each new effect lives in `effects_<name>.blood` and its CLI option parser in
-> `host/parse_<name>.blood` (26 files each); baseline effects remain in
-> `effects_basic.blood`, `effects_motion.blood`, `effects_extra.blood`, `effects_more.blood`.
+> Each new effect lives in `src/effects/<name>.blood` and its CLI option parser in
+> `host/src/parsers/<name>.blood` (26 files each); baseline effects remain in
+> `src/effects/basic.blood`, `src/effects/motion.blood`, `src/effects/extra.blood`, `src/effects/more.blood`.
 > Final verification: **37/37 effects**, **230 cases / 460 golden rows** byte-exact vs both
 > ttfx engines, **112/112 M0**, **164/164** non-parity stdout/stderr/frames cases
 > (`tools/parity/stdout_check.sh`), **89 passing Blood tests**. Remaining gaps are host-only
@@ -43,7 +43,7 @@ Historical scope (plan written 2026-12-23):
   `burn` 381, `spotlights` 370, `slide` 310, `overflow` 280, `slice` 268, `smoke` 265,
   `bouncyballs` 254, `rain` 252, `spray` 242).
 - **CLI:** 217 option occurrences across 26 configs (128 unique flags; **119 flags not yet
-  parsed in `host/main.blood`**). 80 of the occurrences are the four shared
+  parsed in `host/src/main.blood`**). 80 of the occurrences are the four shared
   `final-gradient-{stops,steps,frames,direction}` flags.
 - **Parity oracle:** 126 upstream cases exist for 25 of the 26 effects (`slice` has **zero**);
   177 usable lines total in `/tmp/opencode/ttfx-src/tools/parity/cases.txt`, 51 of which are
@@ -53,12 +53,12 @@ Historical scope (plan written 2026-12-23):
 
 - **Ported (37/37):** all 11 baseline effects + all 26 effects above (+ custom `pulse`).
   There are **no remaining ttfx effects**. Each new effect has a host parser in
-  `host/parse_<name>.blood`; `host/main.blood` HELP, unknown-effect message and
+  `host/src/parsers/<name>.blood`; `host/src/main.blood` HELP, unknown-effect message and
   `--random-effect` list include all 37.
-- **Wave 0:** all tasks T0.1–T0.7 complete — `particles.blood`, `spanning_tree.blood`,
-  `engine.blood` (`now_wall`/`now_monotonic`, `NoopEffect`), `model.blood`/`engine.blood`
-  duplicate-event rejection, `graphics.blood`/`geometry.blood` helpers, and host option
-  plumbing in `host/main.blood` + `host/parse_*.blood`.
+- **Wave 0:** all tasks T0.1–T0.7 complete — `src/engine/particles.blood`, `src/engine/spanning_tree.blood`,
+  `src/engine/engine.blood` (`now_wall`/`now_monotonic`, `NoopEffect`), `src/engine/model.blood`/`src/engine/engine.blood`
+  duplicate-event rejection, `src/core/graphics.blood`/`src/core/geometry.blood` helpers, and host option
+  plumbing in `host/src/main.blood` + `host/src/parsers/*.blood`.
 - **Parity (final):** `tools/parity/cases.txt` has **230 cases** across **37 effects**
   (126 imported upstream cases for the 26 effects, authored `slice`/edge cases, upstream
   and Blood-added cases for the baseline 11); `golden.tsv` has **460 rows** (seeds 42, 1337),
@@ -67,11 +67,11 @@ Historical scope (plan written 2026-12-23):
   stdout/stderr and `frames=N`. `blood test .`: **89 passing**.
 - **Remaining gaps:** host-only — differential TTY cell writer, shell completion,
   random-effect include/exclude filters, `--print-completion`; TTY behaviors in
-  `host/tty_runtime.blood` are not yet compared against ttfx's PTY behavior tests.
+  `host/src/tty_runtime.blood` are not yet compared against ttfx's PTY behavior tests.
 
 ### What Blood already supports (no work needed)
 
-From `model.blood` / `engine.blood`: full path/waypoint/bezier stepping, `hold_time` and
+From `src/engine/model.blood` / `src/engine/engine.blood`: full path/waypoint/bezier stepping, `hold_time` and
 looped paths (`Motion.paths` is a `Vec<Path>` addressed by `path_index`/`path_remove`),
 scenes with `SyncMetric` (Distance/Step), `Option<Easing>`, scene `is_looping`/`ease` fields
 and `reset_scene`, all 7 `Event`s and all 8 `EventAction`s, `EffectCallback` with typed
@@ -80,7 +80,7 @@ ascending-id order, layers + same-layer higher-character-id paint order, visibil
 `add_character`, `CharacterFilter { input_chars, inner_fill_chars, outer_fill_chars,
 added_chars }`, all `CharacterGroup`/`CharacterSort` variants, `Canvas.random_coord/row/column`,
 `neighbors` built at parse time, `Char.links: Vec<u32>`, `adjust_color_brightness`, gradients,
-`CoordColorMap`, `Rng` (`randint/randrange/uniform/shuffle/choice_index`), and `parsers.blood`
+`CoordColorMap`, `Rng` (`randint/randrange/uniform/shuffle/choice_index`), and `src/engine/parsers.blood`
 (`parse_positive_float/non_negative_float/non_negative_ratio/positive_ratio/positive_int_range/
 positive_float_range/character_group/symbol`).
 
@@ -92,20 +92,20 @@ translation, not an engine feature gap.
 ## 2. Shared infrastructure tasks (Wave 0) — all complete ✅
 
 All seven tasks below are implemented and unit-tested. Delivered locations: T0.1
-`particles.blood` + `particles_tests.blood`; T0.2 `spanning_tree.blood` +
-`spanning_tree_tests.blood`; T0.3–T0.6 `engine.blood`/`model.blood`/`graphics.blood`/
-`geometry.blood`/`host/main.blood` + `wave0_tests.blood` + `host/wave0_tests.blood`;
-T0.7 `host/main.blood` + `host/parse_*.blood` (26 parsers).
+`src/engine/particles.blood` + `src/tests/particles_tests.blood`; T0.2 `src/engine/spanning_tree.blood` +
+`src/tests/spanning_tree_tests.blood`; T0.3–T0.6 `src/engine/engine.blood`/`src/engine/model.blood`/`src/core/graphics.blood`/
+`src/core/geometry.blood`/`host/src/main.blood` + `src/tests/wave0_tests.blood` + `host/src/wave0_tests.blood`;
+T0.7 `host/src/main.blood` + `host/src/parsers/*.blood` (26 parsers).
 
 | ID | Task | Target | Details / acceptance |
 |----|------|--------|----------------------|
-| **T0.1** | **Particle pool** | new `particles.blood` (`namespace ttfx`) | Port `particles.rs`: `ParticleReset` (defaults: clear_paths=true, clear_scenes=false, clear_events=false, deactivate_path=true, deactivate_scene=true, reset_appearance=false), `ParticlePool { symbols, max_size, coord, available, particles }`, `.new`, `.preallocate`, `.acquire`, `.create_particle`, `.reset_particle`, `.emit`, `.reclaim`, `.extend`, `.len`. Preserve: `available` deque pop/push right; initializer runs only on newly created particles, **before** reset; `emit` order acquire → `set_coordinate(origin)` → `on_emit` → `set_visibility` → `active_insert`; `reclaim` idempotent/no duplicate queue entry. Blood has no stored closures: either pass inline closures (`f: \|mut EngineCtx, u32\| -> () from { f }`, as `std.Vec.map` does) or split `acquire`/`reset` + effect-inline initializer. Prototype with `burn`; unit-test preallocate, reuse order, reset flags, max_size exhaustion. |
-| **T0.2** | **Spanning trees + links** | new `spanning_tree.blood` (`namespace ttfx`) | Port `utils/spanning_tree.rs` (skip AldousBroder): `link_characters` (bidirectional, links sorted ascending by char id), `get_neighbors` (order N,E,S,W; filter in-text; unlinked-only), `PrimsSimple` (including `complete` quirk), `WeightedLink`, `PrimsWeighted` (weights assigned over collected input+inner+outer fill characters sorted by `(-row, column)`, one `randint(0,99)` per character; pending links grouped by lowest weight with one RNG pick per weight layer), `RecursiveBacktracker`, `BreadthFirst` (iterates `links` ascending id). Uses existing `arena[id].neighbors`/`links`; add deterministic unit tests for link order and algorithm step streams. |
-| **T0.3** | **Wall/monotonic clock** | `engine.blood` + `host/main.blood` | `matrix` calls `ctx.clock.now_wall()`, `thunderstorm` calls `ctx.clock.now_monotonic()`. Blood has one `clock_time`/`clock_dt`/`virtual_clock` and only advances in virtual mode. Add `EngineCtx.now_wall()` / `EngineCtx.now_monotonic()` (same virtual value; parity contract dt = 1/frame_rate) and have `host` update `ctx.clock_time` with real elapsed seconds before each `next_frame` when `!virtual_clock` (host already has `std.sys.Clock`). Virtual reads in `build()` see 0; Blood advances in `ctx.frame()` before render vs reference at end — equivalent because effects read before calling `frame()`. |
-| **T0.4** | **No-op hooks/effect** | `engine.blood` | `thunderstorm` calls `activate_path/activate_scene` with `NoopHooks` inside emit callbacks to avoid borrowing the effect. Blood's `Effect` trait combines hooks+build+next_frame, so add `pub struct NoopEffect` implementing empty `dispatch_callback`, and `build`/`next_frame` (never called) — or call sites use `NoopEffect`. |
-| **T0.5** | **Duplicate event registration** | `model.blood` (`EventHandler.push`) + `engine.blood` (`register_event`) | Reference `EventHandler.push` rejects an **identical** action for the same `(event, caller)` (`DuplicateEventRegistrationError`; different actions for same key are appended). Blood currently appends duplicates unconditionally. This matters for `print_effect` (suppressed duplicate `PathComplete`/`carriage_return_path` callback) and `burn` (unique callbacks rely on different args). Make `push` return `bool`/error and thread through `register_event`; verify the 120 existing golden cases still pass. |
-| **T0.6** | **Small utilities** | `graphics.blood`, `geometry.blood` | Add `CoordColorMap.default()` (empty map) for `orbittingvolley` struct init, or store `Option<CoordColorMap>`. `spotlights` uses `geometry::coords_in_circle` (streaming ellipse); Blood's `find_coords_in_circle` has identical column-major cell order and can be used directly, or add a `coords_in_circle` alias. |
-| **T0.7** | **Host option plumbing** | `host/main.blood` (or new `host/parse_*.blood`) | Per effect: config `.default()` mirroring reference clap defaults + a `parse_<effect>_args` function + dispatch branch; update `HELP`, unknown-effect message, and the `-R` names list. Effect-local parsers needed: `PopCondition` (row/bottom/anywhere), `SlideGrouping` (row/column/diagonal), `SprayPosition` (n/e/…/center), `EtchPattern` (`algorithm` or `CharacterGroup`), `SliceDirection` (vertical/horizontal/diagonal). `host/main.blood` is one file: serialize edits or split parsers into `host/parse_<wave>.blood` with one dispatcher edit. |
+| **T0.1** | **Particle pool** | new `src/engine/particles.blood` (`namespace ttfx`) | Port `particles.rs`: `ParticleReset` (defaults: clear_paths=true, clear_scenes=false, clear_events=false, deactivate_path=true, deactivate_scene=true, reset_appearance=false), `ParticlePool { symbols, max_size, coord, available, particles }`, `.new`, `.preallocate`, `.acquire`, `.create_particle`, `.reset_particle`, `.emit`, `.reclaim`, `.extend`, `.len`. Preserve: `available` deque pop/push right; initializer runs only on newly created particles, **before** reset; `emit` order acquire → `set_coordinate(origin)` → `on_emit` → `set_visibility` → `active_insert`; `reclaim` idempotent/no duplicate queue entry. Blood has no stored closures: either pass inline closures (`f: \|mut EngineCtx, u32\| -> () from { f }`, as `std.Vec.map` does) or split `acquire`/`reset` + effect-inline initializer. Prototype with `burn`; unit-test preallocate, reuse order, reset flags, max_size exhaustion. |
+| **T0.2** | **Spanning trees + links** | new `src/engine/spanning_tree.blood` (`namespace ttfx`) | Port `utils/spanning_tree.rs` (skip AldousBroder): `link_characters` (bidirectional, links sorted ascending by char id), `get_neighbors` (order N,E,S,W; filter in-text; unlinked-only), `PrimsSimple` (including `complete` quirk), `WeightedLink`, `PrimsWeighted` (weights assigned over collected input+inner+outer fill characters sorted by `(-row, column)`, one `randint(0,99)` per character; pending links grouped by lowest weight with one RNG pick per weight layer), `RecursiveBacktracker`, `BreadthFirst` (iterates `links` ascending id). Uses existing `arena[id].neighbors`/`links`; add deterministic unit tests for link order and algorithm step streams. |
+| **T0.3** | **Wall/monotonic clock** | `src/engine/engine.blood` + `host/src/main.blood` | `matrix` calls `ctx.clock.now_wall()`, `thunderstorm` calls `ctx.clock.now_monotonic()`. Blood has one `clock_time`/`clock_dt`/`virtual_clock` and only advances in virtual mode. Add `EngineCtx.now_wall()` / `EngineCtx.now_monotonic()` (same virtual value; parity contract dt = 1/frame_rate) and have `host` update `ctx.clock_time` with real elapsed seconds before each `next_frame` when `!virtual_clock` (host already has `std.sys.Clock`). Virtual reads in `build()` see 0; Blood advances in `ctx.frame()` before render vs reference at end — equivalent because effects read before calling `frame()`. |
+| **T0.4** | **No-op hooks/effect** | `src/engine/engine.blood` | `thunderstorm` calls `activate_path/activate_scene` with `NoopHooks` inside emit callbacks to avoid borrowing the effect. Blood's `Effect` trait combines hooks+build+next_frame, so add `pub struct NoopEffect` implementing empty `dispatch_callback`, and `build`/`next_frame` (never called) — or call sites use `NoopEffect`. |
+| **T0.5** | **Duplicate event registration** | `src/engine/model.blood` (`EventHandler.push`) + `src/engine/engine.blood` (`register_event`) | Reference `EventHandler.push` rejects an **identical** action for the same `(event, caller)` (`DuplicateEventRegistrationError`; different actions for same key are appended). Blood currently appends duplicates unconditionally. This matters for `print_effect` (suppressed duplicate `PathComplete`/`carriage_return_path` callback) and `burn` (unique callbacks rely on different args). Make `push` return `bool`/error and thread through `register_event`; verify the 120 existing golden cases still pass. |
+| **T0.6** | **Small utilities** | `src/core/graphics.blood`, `src/core/geometry.blood` | Add `CoordColorMap.default()` (empty map) for `orbittingvolley` struct init, or store `Option<CoordColorMap>`. `spotlights` uses `geometry::coords_in_circle` (streaming ellipse); Blood's `find_coords_in_circle` has identical column-major cell order and can be used directly, or add a `coords_in_circle` alias. |
+| **T0.7** | **Host option plumbing** | `host/src/main.blood` (or new `host/src/parsers/*.blood`) | Per effect: config `.default()` mirroring reference clap defaults + a `parse_<effect>_args` function + dispatch branch; update `HELP`, unknown-effect message, and the `-R` names list. Effect-local parsers needed: `PopCondition` (row/bottom/anywhere), `SlideGrouping` (row/column/diagonal), `SprayPosition` (n/e/…/center), `EtchPattern` (`algorithm` or `CharacterGroup`), `SliceDirection` (vertical/horizontal/diagonal). `host/src/main.blood` is one file: serialize edits or split parsers into `host/src/parsers/<wave>.blood` with one dispatcher edit. |
 
 **Porting conventions to keep agents from copying legacy Rust literally:**
 `ctx.arena[id.to_u64()]` (not `ctx.terminal.arena[id.0]`); `ctx.get_characters`,
@@ -122,8 +122,8 @@ the exact reference number/order of times; `Scene`/`Path` field mutation via Vec
 ## 3. Classification of the 26 ported effects
 
 **Status: all 26 effects below are ✅ done and parity-verified.** Each lives in
-`effects_<name>.blood` with CLI parser `host/parse_<name>.blood` (`print` →
-`effects_print.blood` / `parse_print.blood`). Plan-time "needs T0.x" notes record
+`src/effects/<name>.blood` with CLI parser `host/src/parsers/<name>.blood` (`print` →
+`src/effects/print.blood` / `host/src/parsers/print.blood`). Plan-time "needs T0.x" notes record
 dependencies that are now complete.
 
 Legend: **P** particle pool, **T** spanning tree (algo given), **C** wall/monotonic clock,
@@ -171,13 +171,13 @@ direct `Path.hold_time` mutation (vhstape), scene `.ease` mutation (thunderstorm
 
 ## 4. Batches / waves and integration order — all waves complete ✅
 
-All waves below were completed in v0.3.0; each effect is in `effects_<name>.blood` with its
-parser in `host/parse_<name>.blood` and parity cases in `tools/parity/cases.txt`.
+All waves below were completed in v0.3.0; each effect is in `src/effects/<name>.blood` with its
+parser in `host/src/parsers/<name>.blood` and parity cases in `tools/parity/cases.txt`.
 
 ```text
 Wave 0  (shared infra; 3 parallel lanes then merge) — ✅ complete
-  0A  T0.1 particles.blood                         [blocks burn, laseretch, thunderstorm]
-  0B  T0.2 spanning_tree.blood                     [blocks burn, smoke, laseretch]
+  0A  T0.1 src/engine/particles.blood                         [blocks burn, laseretch, thunderstorm]
+  0B  T0.2 src/engine/spanning_tree.blood                     [blocks burn, smoke, laseretch]
   0C  T0.3 clock + T0.4 NoopEffect + T0.5 event    [blocks matrix, thunderstorm; T0.5 print]
       duplicate fix + T0.6 small utilities         [CoordColorMap.default, coords_in_circle]
       + unit tests (particles, trees, event dup, clock)
@@ -197,11 +197,11 @@ Wave 4  5 hard effects (serialize engine-sensitive ordering) — ✅ complete
   matrix (clock)  →  rings, vhstape, blackhole  →  thunderstorm (last: pools + clock + Noop)
 ```
 
-**Parallelism rule:** Wave 0 lanes can run concurrently (`particles.blood`, `spanning_tree.blood`,
+**Parallelism rule:** Wave 0 lanes can run concurrently (`src/engine/particles.blood`, `src/engine/spanning_tree.blood`,
 engine/host fixes), then one integrator merges and runs tests. For effect waves, give each
-parallel agent a **separate file** (proposal: `effects_<name>.blood`, `namespace ttfx`, SPDX
-header) or one file per lane; never let two agents append to `host/main.blood` concurrently.
-Serialize host parser/dispatch edits per wave (or add `host/parse_waveN.blood` public parsers
+parallel agent a **separate file** (proposal: `src/effects/<name>.blood`, `namespace ttfx`, SPDX
+header) or one file per lane; never let two agents append to `host/src/main.blood` concurrently.
+Serialize host parser/dispatch edits per wave (or add `host/src/parsers/waveN.blood` public parsers
 and have one agent make the dispatcher edit). After each effect: add host parser + dispatch,
 add cases/golden for that effect, run `tools/parity/check.sh <name>` with the effect-name
 filter, `tools/parity/compare_ref.sh` over the committed golden rows, then `tools/verify.sh`
@@ -218,7 +218,7 @@ M0 cases. Final totals: **230 cases / 460 golden rows** (baseline at plan time w
 ## 5. First 6 effects to port next (completed ✅)
 
 ✅ All six were completed in Wave 1 (`beams`, `rain`, `bouncyballs`, `burn`, `smoke`,
-`laseretch`), in separate files plus `host/parse_<name>.blood`.
+`laseretch`), in separate files plus `host/src/parsers/<name>.blood`.
 
 | # | Effect | Why now | Blocked by |
 |---|--------|---------|------------|
@@ -317,12 +317,12 @@ the reference legacy binary only; item 4 is implemented as `tools/parity/stdout_
   - `matrix-resolve|paragraph.txt|matrix --rain-time 1 --resolve-delay 1 --final-gradient-frames 1 --final-gradient-direction vertical`
   - `overflow-colorstate|colorstate.txt|--existing-color-handling dynamic overflow` (tests copied ANSI/color state in added characters).
   - `print-colorstate|colorstate.txt|print --print-speed 4` (tests typing-head and row trimming on colored/fill input).
-  - `burn-many|dense.txt|--canvas-width 80 --canvas-height 40 burn --smoke-chance 1` / `laseretch-many|dense.txt|laseretch --etch-speed 8 --etch-delay 0` (not added to golden cases; no dense ≥2500-char input — pool exhaustion is covered by unit tests in `particles_tests.blood` / effect tests where applicable).
+  - `burn-many|dense.txt|--canvas-width 80 --canvas-height 40 burn --smoke-chance 1` / `laseretch-many|dense.txt|laseretch --etch-speed 8 --etch-delay 0` (not added to golden cases; no dense ≥2500-char input — pool exhaustion is covered by unit tests in `src/tests/particles_tests.blood` / effect tests where applicable).
 - **Unit tests to add with Wave 0 (not golden-based)** ✅ added: ParticlePool
   preallocate/acquire/reclaim (idempotent queue, pop-right order, reset flags clear
-  paths/scenes/events, reset_appearance, max_size exhaustion) in `particles_tests.blood`;
+  paths/scenes/events, reset_appearance, max_size exhaustion) in `src/tests/particles_tests.blood`;
   spanning trees (link order, neighbor order N/E/S/W, each algorithm step/order fixtures) in
-  `spanning_tree_tests.blood`; EventHandler identical-action rejection vs distinct-action
+  `src/tests/spanning_tree_tests.blood`; EventHandler identical-action rejection vs distinct-action
   append, `CoordColorMap.default`/`coords_in_circle`, and virtual clock
-  `now_wall`/`now_monotonic` dt = 1/frame_rate in `wave0_tests.blood`; real-clock host update
-  in `host/wave0_tests.blood`.
+  `now_wall`/`now_monotonic` dt = 1/frame_rate in `src/tests/wave0_tests.blood`; real-clock host update
+  in `host/src/wave0_tests.blood`.

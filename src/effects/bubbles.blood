@@ -1,0 +1,1048 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// bubbles, ported from ttfx legacy `src/effects/bubbles.rs` (MIT), itself ported
+/// from TerminalTextEffects (MIT).
+namespace ttfx
+
+@derive(Copy, std.Eq, std.Show)
+pub enum PopCondition { Row, Bottom, Anywhere }
+
+pub struct BubblesConfig {
+    pub rainbow: bool
+    pub bubble_colors: Vec<Color>
+    pub pop_color: Color
+    pub bubble_speed: f64
+    pub bubble_delay: i64
+    pub pop_condition: PopCondition
+    pub movement_easing: Easing
+    pub final_gradient_stops: Vec<Color>
+    pub final_gradient_steps: Vec<i64>
+    pub final_gradient_direction: GradientDirection
+}
+
+pub fn BubblesConfig.default() -> BubblesConfig {
+    let bubble_colors: Vec<Color> = []
+    bubble_colors.push(bubbles_hex_or("d33aff"))
+    bubble_colors.push(bubbles_hex_or("7395c4"))
+    bubble_colors.push(bubbles_hex_or("43c2a7"))
+    bubble_colors.push(bubbles_hex_or("02ff7f"))
+    let final_stops: Vec<Color> = []
+    final_stops.push(bubbles_hex_or("d33aff"))
+    final_stops.push(bubbles_hex_or("02ff7f"))
+    BubblesConfig {
+        rainbow: false,
+        bubble_colors: bubble_colors,
+        pop_color: bubbles_hex_or("ffffff"),
+        bubble_speed: 0.5,
+        bubble_delay: 20i64,
+        pop_condition: PopCondition.Row,
+        movement_easing: Easing.InOutSine,
+        final_gradient_stops: final_stops,
+        final_gradient_steps: [12i64].to_vec(),
+        final_gradient_direction: GradientDirection.Diagonal,
+    }
+}
+
+fn bubbles_hex_or(hex: str) -> Color {
+    Color.from_hex(hex) ?? Color.from_rgb(0u8, 0u8, 0u8)
+}
+
+fn bubbles_error_other(msg: str) -> Option<EngineError> {
+    .Some(EngineError.Other(msg.clone()))
+}
+
+priv struct BubblesCircle {
+    radius: i64
+    limit: u64
+    dx: Vec<f64>
+    dy: Vec<f64>
+}
+
+priv struct BubblesSeq {
+    symbol: str
+    kind: u8
+    a: u64
+    b: u64
+    color: Color
+    flags: u8
+    visuals: Vec<u32>
+}
+
+priv const BUBBLES_NO_ID: u64 = 0xFFFF_FFFF_FFFF_FFFFu64
+
+struct BubblesBubble {
+    characters: Vec<u32>
+    radius: i64
+    anchor_char: u32
+    lowest_row: i64
+    landed: bool
+}
+
+pub struct Bubbles {
+    pub config: BubblesConfig
+    bubbles: Vec<BubblesBubble>
+    animating_bubbles: Vec<BubblesBubble>
+    rainbow_gradient: Gradient
+    character_final_color_map: Vec<Option<Color>>
+    steps_since_last_bubble: i64
+    gradient_index: Map<Color, u64>
+    gradient_spectra: Vec<Vec<Color>>
+    seq_index: Map<u64, u64>
+    seq_cache: Vec<BubblesSeq>
+    circle_cache: Vec<BubblesCircle>
+}
+
+pub fn Bubbles.new(config: BubblesConfig) -> Bubbles {
+    let rainbow_stops: Vec<Color> = []
+    rainbow_stops.push(bubbles_hex_or("e81416"))
+    rainbow_stops.push(bubbles_hex_or("ffa500"))
+    rainbow_stops.push(bubbles_hex_or("faeb36"))
+    rainbow_stops.push(bubbles_hex_or("79c314"))
+    rainbow_stops.push(bubbles_hex_or("487de7"))
+    rainbow_stops.push(bubbles_hex_or("4b369d"))
+    rainbow_stops.push(bubbles_hex_or("70369d"))
+    let rainbow_gradient: Gradient = match Gradient.with_steps(rainbow_stops, 5i64, false) {
+        .Some(g) => g,
+        .None => Gradient { spectrum: [] },
+    }
+    Bubbles {
+        config: config.clone(),
+        bubbles: [],
+        animating_bubbles: [],
+        rainbow_gradient: rainbow_gradient,
+        character_final_color_map: [],
+        steps_since_last_bubble: 0i64,
+        gradient_index: Map.new<Color, u64>(),
+        gradient_spectra: [],
+        seq_index: Map.new<u64, u64>(),
+        seq_cache: [],
+        circle_cache: [],
+    }
+}
+
+priv fn bubbles_cmp_row_col(a: Coord, b: Coord) -> std.Ordering {
+    if a.row < b.row { .Less } else if a.row > b.row { .Greater } else if a.column < b.column { .Less } else if a.column > b.column { .Greater } else { .Equal }
+}
+
+priv fn bubbles_sort_ids_row_col(mut ids: Vec<u32>, arena: [Char]) {
+    ids.sort_by { a, b => bubbles_cmp_row_col(arena[a.to_u64()].input_coord, arena[b.to_u64()].input_coord) }
+}
+
+priv fn bubbles_circle_index(mut cache: Vec<BubblesCircle>, radius: i64, limit: u64) -> u64 {
+    let i: u64 = 0u64
+    while i < cache.len() {
+        if cache[i].radius == radius && cache[i].limit == limit { return i }
+        i += 1u64
+    }
+    let dx: Vec<f64> = Vec.with_capacity<f64>(limit)
+    let dy: Vec<f64> = Vec.with_capacity<f64>(limit)
+    let angle_step: f64 = 2.0 * std.f64.PI / limit.to_f64()
+    let rf: f64 = radius.to_f64()
+    let k: u64 = 0u64
+    while k < limit {
+        let angle: f64 = angle_step * k.to_f64()
+        dx.push(rf * angle.cos())
+        dy.push(rf * angle.sin())
+        k += 1u64
+    }
+    cache.push(BubblesCircle { radius: radius, limit: limit, dx: dx, dy: dy })
+    cache.len() - 1u64
+}
+
+priv fn bubbles_gradient_index(
+    mut keys: Map<Color, u64>, mut spectra: Vec<Vec<Color>>, color: Color, pop_color: Color,
+) -> Option<u64> {
+    match keys.lookup(color) {
+        .Some(idx) => .Some(idx),
+        .None => {
+            let g: Gradient = match Gradient.with_steps([pop_color, color], 8i64, false) {
+                .Some(v) => v,
+                .None => return .None,
+            }
+            let idx: u64 = spectra.len()
+            spectra.push(g.spectrum)
+            keys.insert(color, idx)
+            .Some(idx)
+        }
+    }
+}
+
+priv fn bubbles_visual_for(
+    mut ctx: EngineCtx, symbol: str, colors: ColorPair, pre_colors: Option<ColorPair>,
+    pre_bold: bool, no_color: bool, use_xterm: bool,
+) -> u32 {
+    let p: VisualParams = VisualParams.default()
+    p.colors = .Some(colors)
+    if pre_colors is .Some(pre) { p.colors = .Some(pre) }
+    if pre_bold { p.bold = true }
+    ctx.visuals.intern(symbol, p, no_color, use_xterm)
+}
+
+priv fn bubbles_visuals_from_fg(
+    mut ctx: EngineCtx, symbol: str, colors: [Color], pre_colors: Option<ColorPair>,
+    pre_bold: bool, no_color: bool, use_xterm: bool,
+) -> Vec<u32> {
+    let n: u64 = colors.len()
+    let out: Vec<u32> = Vec.with_capacity<u32>(n)
+    if pre_colors is .Some(pre) {
+        let p: VisualParams = VisualParams.default()
+        p.colors = .Some(pre)
+        if pre_bold { p.bold = true }
+        let vis: u32 = ctx.visuals.intern(symbol, p, no_color, use_xterm)
+        let i: u64 = 0u64
+        while i < n { out.push(vis); i += 1u64 }
+        return out
+    }
+    let i: u64 = 0u64
+    while i < n {
+        let p: VisualParams = VisualParams.default()
+        p.colors = .Some(ColorPair.new(.Some(colors[i]), .None))
+        if pre_bold { p.bold = true }
+        out.push(ctx.visuals.intern(symbol, p, no_color, use_xterm))
+        i += 1u64
+    }
+    out
+}
+
+priv fn bubbles_scene_put(mut ctx: EngineCtx, id: u32, explicit_id: str, move scene: Scene) -> (str, u64) {
+    let idx_id: u64 = id.to_u64()
+    if explicit_id.len() == 0u64 {
+        let current_id: u64 = ctx.arena[idx_id].animation.scenes.len()
+        let chosen: str = "${current_id}"
+        let found: bool = false
+        loop {
+            let j: u64 = 0u64
+            while j < ctx.arena[idx_id].animation.scenes.len() {
+                if ctx.arena[idx_id].animation.scenes[j].scene_id == chosen { found = true; break }
+                j += 1u64
+            }
+            if !found { break }
+            current_id += 1u64
+            chosen = "${current_id}"
+        }
+        let sid: str = chosen
+        scene.scene_id = sid.clone()
+        let sidx: u64 = ctx.arena[idx_id].animation.scenes.len()
+        ctx.arena[idx_id].animation.scenes.push(move scene)
+        return (sid, sidx)
+    }
+    let sid: str = explicit_id.clone()
+    scene.scene_id = sid.clone()
+    let existing: Option<u64> = .None
+    let j: u64 = 0u64
+    while j < ctx.arena[idx_id].animation.scenes.len() {
+        if ctx.arena[idx_id].animation.scenes[j].scene_id == sid {
+            existing = .Some(j)
+            break
+        }
+        j += 1u64
+    }
+    match existing {
+        .Some(idx) => {
+            ctx.arena[idx_id].animation.scenes[idx] = move scene
+            (sid, idx)
+        }
+        .None => {
+            let sidx: u64 = ctx.arena[idx_id].animation.scenes.len()
+            ctx.arena[idx_id].animation.scenes.push(move scene)
+            (sid, sidx)
+        }
+    }
+}
+
+priv fn bubbles_scene_push_single(
+    mut ctx: EngineCtx, id: u32, explicit_id: str, visual: u32, duration: i64,
+    no_color: bool, use_xterm: bool, pre_colors: Option<ColorPair>, pre_bold: bool,
+) -> (str, u64) {
+    let all_frames: Vec<Frame> = Vec.with_capacity<Frame>(1u64)
+    all_frames.push(Frame { visual: visual, duration: duration, ticks_elapsed: 0i64 })
+    let frames: Vec<u64> = Vec.with_capacity<u64>(1u64)
+    frames.push(0u64)
+    let map: Vec<u64> = []
+    let scene = Scene {
+        scene_id: "", is_looping: false, sync: .None, ease: .None,
+        no_color: no_color, use_xterm_colors: use_xterm,
+        all_frames: all_frames, frames: frames, frame_head: 0u64,
+        played_frames: [], frame_index_map: map,
+        easing_total_steps: duration, easing_current_step: 0i64,
+        preexisting_colors: pre_colors, preexisting_bold: pre_bold,
+    }
+    bubbles_scene_put(mut ctx, id, explicit_id, move scene)
+}
+
+priv fn bubbles_scene_push_multi(
+    mut ctx: EngineCtx, id: u32, explicit_id: str, visuals: Vec<u32>, duration: i64,
+    no_color: bool, use_xterm: bool, pre_colors: Option<ColorPair>, pre_bold: bool,
+) -> (str, u64) {
+    let n: u64 = visuals.len()
+    let all_frames: Vec<Frame> = Vec.with_capacity<Frame>(n)
+    let frames: Vec<u64> = Vec.with_capacity<u64>(n)
+    let map: Vec<u64> = []
+    let fi: u64 = 0u64
+    while fi < n {
+        all_frames.push(Frame { visual: visuals[fi], duration: duration, ticks_elapsed: 0i64 })
+        frames.push(fi)
+        fi += 1u64
+    }
+    let scene = Scene {
+        scene_id: "", is_looping: false, sync: .None, ease: .None,
+        no_color: no_color, use_xterm_colors: use_xterm,
+        all_frames: all_frames, frames: frames, frame_head: 0u64,
+        played_frames: [], frame_index_map: map,
+        easing_total_steps: n.to_i64() * duration, easing_current_step: 0i64,
+        preexisting_colors: pre_colors, preexisting_bold: pre_bold,
+    }
+    bubbles_scene_put(mut ctx, id, explicit_id, move scene)
+}
+
+@overflow(wrap)
+priv fn bubbles_color_key(c: Color) -> u64 {
+    let h: u64 = 14695981039346656037u64
+    h = (h ^ c.xterm.to_i64().to_u64()) * 1099511628211u64
+    h = (h ^ c.hex_key) * 1099511628211u64
+    h = (h ^ c.hex_len.to_u64()) * 1099511628211u64
+    let rgb: u64 = c.red.to_u64() | (c.green.to_u64() << 8u64) | (c.blue.to_u64() << 16u64)
+    (h ^ rgb) * 1099511628211u64
+}
+
+@overflow(wrap)
+priv fn bubbles_seq_key(symbol: str, kind: u8, a: u64, b: u64, ck: u64, flags: u8) -> u64 {
+    let h: u64 = 14695981039346656037u64 ^ flags.to_u64()
+    let bytes: [u8] = symbol
+    let i: u64 = 0u64
+    while i < bytes.len() {
+        h = (h ^ bytes[i].to_u64()) * 1099511628211u64
+        i += 1u64
+    }
+    h = (h ^ kind.to_u64()) * 1099511628211u64
+    h = (h ^ a) * 1099511628211u64
+    h = (h ^ b) * 1099511628211u64
+    (h ^ ck) * 1099511628211u64
+}
+
+priv fn bubbles_seq_index(
+    mut e: Bubbles, mut ctx: EngineCtx, symbol: str, kind: u8, a: u64, b: u64,
+    color: Color, flags: u8,
+) -> u64 {
+    let ck: u64 = if kind == 1u8 { bubbles_color_key(color) } else { 0u64 }
+    let base: u64 = bubbles_seq_key(symbol, kind, a, b, ck, flags)
+    let probe: u64 = base
+    let found: bool = false
+    let found_idx: u64 = 0u64
+    loop {
+        match e.seq_index.lookup(probe) {
+            .Some(ci) => {
+                let idx: u64 = ci
+                let same: bool = e.seq_cache[idx].symbol == symbol
+                    && e.seq_cache[idx].kind == kind
+                    && e.seq_cache[idx].a == a
+                    && e.seq_cache[idx].b == b
+                    && e.seq_cache[idx].flags == flags
+                    && (kind != 1u8 || e.seq_cache[idx].color == color)
+                if same { found = true; found_idx = idx; break }
+                probe += 1u64
+            }
+            .None => break,
+        }
+    }
+    if found { return found_idx }
+    let no_color: bool = (flags & 1u8) != 0u8
+    let use_xterm: bool = (flags & 2u8) != 0u8
+    let pre_bold: bool = (flags & 4u8) != 0u8
+    let visuals: Vec<u32> = []
+    if kind == 0u8 {
+        let fg_len: u64 = if a != BUBBLES_NO_ID { e.gradient_spectra[a].len() } else { 0u64 }
+        let bg_len: u64 = if b != BUBBLES_NO_ID { e.gradient_spectra[b].len() } else { 0u64 }
+        let max_len: u64 = if fg_len > bg_len { fg_len } else { bg_len }
+        let i: u64 = 0u64
+        while i < max_len {
+            let fgv: Option<Color> = if i < fg_len { .Some(e.gradient_spectra[a][i]) } else { .None }
+            let bgv: Option<Color> = if i < bg_len { .Some(e.gradient_spectra[b][i]) } else { .None }
+            let p: VisualParams = VisualParams.default()
+            p.colors = .Some(ColorPair.new(fgv, bgv))
+            if pre_bold { p.bold = true }
+            visuals.push(ctx.visuals.intern(symbol, p, no_color, use_xterm))
+            i += 1u64
+        }
+    } else if kind == 1u8 {
+        let p: VisualParams = VisualParams.default()
+        p.colors = .Some(ColorPair.new(.Some(color), .None))
+        if pre_bold { p.bold = true }
+        visuals.push(ctx.visuals.intern(symbol, p, no_color, use_xterm))
+    } else if kind == 2u8 {
+        let slen: u64 = e.rainbow_gradient.spectrum.len()
+        let i: u64 = 0u64
+        while i < slen {
+            let c: Color = e.rainbow_gradient.spectrum[(a + i) % slen]
+            let p: VisualParams = VisualParams.default()
+            p.colors = .Some(ColorPair.new(.Some(c), .None))
+            if pre_bold { p.bold = true }
+            visuals.push(ctx.visuals.intern(symbol, p, no_color, use_xterm))
+            i += 1u64
+        }
+    } else {
+        let p: VisualParams = VisualParams.default()
+        p.colors = .Some(ColorPair.default())
+        if pre_bold { p.bold = true }
+        visuals.push(ctx.visuals.intern(symbol, p, no_color, use_xterm))
+    }
+    let ci: u64 = e.seq_cache.len()
+    e.seq_cache.push(BubblesSeq {
+        symbol: symbol.clone(), kind: kind, a: a, b: b, color: color, flags: flags, visuals: visuals,
+    })
+    e.seq_index.insert(probe, ci)
+    ci
+}
+
+priv fn bubbles_scene_push_cached(
+    mut ctx: EngineCtx, id: u32, explicit_id: str, e: Bubbles, seq_idx: u64, duration: i64,
+    no_color: bool, use_xterm: bool, pre_colors: Option<ColorPair>, pre_bold: bool,
+) -> (str, u64) {
+    let n: u64 = e.seq_cache[seq_idx].visuals.len()
+    let all_frames: Vec<Frame> = Vec.with_capacity<Frame>(n)
+    let frames: Vec<u64> = Vec.with_capacity<u64>(n)
+    let map: Vec<u64> = []
+    let fi: u64 = 0u64
+    while fi < n {
+        all_frames.push(Frame { visual: e.seq_cache[seq_idx].visuals[fi], duration: duration, ticks_elapsed: 0i64 })
+        frames.push(fi)
+        fi += 1u64
+    }
+    let scene = Scene {
+        scene_id: "", is_looping: false, sync: .None, ease: .None,
+        no_color: no_color, use_xterm_colors: use_xterm,
+        all_frames: all_frames, frames: frames, frame_head: 0u64,
+        played_frames: [], frame_index_map: map,
+        easing_total_steps: n.to_i64() * duration, easing_current_step: 0i64,
+        preexisting_colors: pre_colors, preexisting_bold: pre_bold,
+    }
+    bubbles_scene_put(mut ctx, id, explicit_id, move scene)
+}
+
+priv fn bubbles_scene_activate_idx(mut ctx: EngineCtx, id: u32, sidx: u64) {
+    let idx: u64 = id.to_u64()
+    let frames_len: u64 = ctx.arena[idx].animation.scenes[sidx].frame_count()
+    if frames_len == 0u64 { return }
+    let fbase: u64 = ctx.arena[idx].animation.scenes[sidx].frame_head
+    let frame_idx: u64 = ctx.arena[idx].animation.scenes[sidx].frames[fbase]
+    let vis: u32 = ctx.arena[idx].animation.scenes[sidx].all_frames[frame_idx].visual
+    let sid: str = ctx.arena[idx].animation.scenes[sidx].scene_id.clone()
+    ctx.arena[idx].animation.active_scene = .Some(sid)
+    ctx.arena[idx].animation.active_scene_slot = .Some(sidx)
+    ctx.arena[idx].animation.active_scene_current_step = 0i64
+    ctx.arena[idx].animation.current_character_visual = vis
+}
+
+priv fn bubbles_new_path_with_waypoint(
+    mut ctx: EngineCtx, id: u32, speed: f64, ease: Option<Easing>, path_id_in: str, waypoint_coord: Coord,
+) -> Option<(str, u64)> {
+    let idx: u64 = id.to_u64()
+    let path_id: str = if path_id_in.len() == 0u64 {
+        let current_id: u64 = ctx.arena[idx].motion.paths.len()
+        let chosen: str = "${current_id}"
+        let found: bool = false
+        loop {
+            let j: u64 = 0u64
+            while j < ctx.arena[idx].motion.paths.len() {
+                if ctx.arena[idx].motion.paths[j].path_id == chosen { found = true; break }
+                j += 1u64
+            }
+            if !found { break }
+            current_id += 1u64
+            chosen = "${current_id}"
+        }
+        chosen
+    } else {
+        let j: u64 = 0u64
+        while j < ctx.arena[idx].motion.paths.len() {
+            if ctx.arena[idx].motion.paths[j].path_id == path_id_in { return .None }
+            j += 1u64
+        }
+        path_id_in.clone()
+    }
+    let p: Path = match Path.new(path_id.clone(), speed, ease, .None, 0i64, false) {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    let wp: Waypoint = Waypoint { waypoint_id: "0", coord: waypoint_coord, bezier_control: [] }
+    p.waypoints.push(wp)
+    let pidx: u64 = ctx.arena[idx].motion.paths.len()
+    ctx.arena[idx].motion.paths.push(p)
+    .Some((path_id, pidx))
+}
+
+priv fn bubbles_register_event_direct(
+    mut ctx: EngineCtx, id: u32, event: Event, caller: CallerKey, action: EventAction,
+) -> bool {
+    let idx: u64 = id.to_u64()
+    if ctx.arena[idx].event_handler.registered_events.len() < 3u64 {
+        if ctx.arena[idx].event_handler.registered_events.len() == 0u64 {
+            ctx.arena[idx].event_handler.registered_events.reserve(3u64)
+        }
+        let actions: Vec<EventAction> = [action.clone()].to_vec()
+        ctx.arena[idx].event_handler.registered_events.push(RegisteredEvent {
+            event: event, caller: caller.clone(), actions: actions,
+        })
+        if event is Event.SceneComplete {
+            ctx.arena[idx].event_handler.subscribed |= 64u8
+        } else if event is Event.PathComplete {
+            ctx.arena[idx].event_handler.subscribed |= 8u8
+        }
+        return true
+    }
+    ctx.register_event(id, event, caller, action)
+}
+
+fn bubbles_set_character_coordinates(
+    mut ctx: EngineCtx, mut e: Bubbles, pop_condition: PopCondition, mut bubble: BubblesBubble,
+) {
+    let anchor_coord: Coord = ctx.arena[bubble.anchor_char.to_u64()].motion.current_coord
+    let n: u64 = bubble.characters.len()
+    if n > 0u64 {
+        let ci: u64 = bubbles_circle_index(mut e.circle_cache, bubble.radius, n)
+        let origin_col_f: f64 = anchor_coord.column.to_f64()
+        let origin_row_f: f64 = anchor_coord.row.to_f64()
+        let i: u64 = 0u64
+        while i < n {
+            let x: f64 = origin_col_f + e.circle_cache[ci].dx[i]
+            let x_diff: f64 = x - origin_col_f
+            x += x_diff
+            let y: f64 = origin_row_f + e.circle_cache[ci].dy[i]
+            let point = Coord.new(round_half_even(x), round_half_even(y))
+            let id: u32 = bubble.characters[i]
+            ctx.arena[id.to_u64()].motion.set_coordinate(point)
+            if point.row == bubble.lowest_row { bubble.landed = true }
+            i += 1u64
+        }
+    }
+    if pop_condition is PopCondition.Anywhere {
+        let rng: Rng = ctx.rng
+        let roll: f64 = rng.random()
+        ctx.rng = rng
+        if roll < 0.002 { bubble.landed = true }
+    }
+}
+
+fn bubbles_make_bubble(
+    mut e: Bubbles, mut ctx: EngineCtx, origin: Coord, move characters: Vec<u32>,
+) -> Option<BubblesBubble> {
+    let clen: u64 = characters.len()
+    let radius: i64 = if clen.to_i64() / 5i64 > 1i64 { clen.to_i64() / 5i64 } else { 1i64 }
+    let anchor_char: u32 = ctx.add_character(" ", origin)
+    let lowest_row: i64 = if e.config.pop_condition is PopCondition.Row {
+        let min_row: i64 = 0i64
+        let i: u64 = 0u64
+        while i < clen {
+            let id: u32 = characters[i]
+            let row: i64 = ctx.arena[id.to_u64()].input_coord.row
+            if i == 0u64 || row < min_row { min_row = row }
+            i += 1u64
+        }
+        min_row
+    } else {
+        ctx.canvas.bottom
+    }
+    let bubble: BubblesBubble = BubblesBubble {
+        characters: move characters,
+        radius: radius,
+        anchor_char: anchor_char,
+        lowest_row: lowest_row,
+        landed: false,
+    }
+    let pop_cond: PopCondition = e.config.pop_condition
+    bubbles_set_character_coordinates(mut ctx, mut e, pop_cond, mut bubble)
+    bubble.landed = false
+
+    let waypoint_column: i64 = {
+        let rng: Rng = ctx.rng
+        let v: i64 = rng.randint(ctx.canvas.left, ctx.canvas.right)
+        ctx.rng = rng
+        v
+    }
+    let path_pair: Option<(str, u64)> = bubbles_new_path_with_waypoint(
+        mut ctx, bubble.anchor_char, e.config.bubble_speed, .None, "",
+        Coord.new(waypoint_column, bubble.lowest_row),
+    )
+    let floor_path: str = match path_pair {
+        .Some(pair) => pair.0,
+        .None => return .None,
+    }
+    EngineCtx.activate_path<Bubbles>(mut ctx, mut e, bubble.anchor_char, floor_path)
+
+    if e.config.rainbow {
+        let spectrum_len: u64 = e.rainbow_gradient.spectrum.len()
+        let gradient_offset: u64 = 0u64
+        let cumulative: u64 = 0u64
+        let ci: u64 = 0u64
+        while ci < bubble.characters.len() {
+            let id: u32 = bubble.characters[ci]
+            let idx: u64 = id.to_u64()
+            let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+            let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+            let no_color: bool = ctx.arena[idx].animation.no_color
+            let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+            let always_pre: bool = ctx.arena[idx].animation.existing_color_handling is ExistingColorHandling.Always && uses_pre
+            let pre_colors: Option<ColorPair> = if always_pre {
+                .Some(ColorPair.new(ctx.arena[idx].animation.input_fg_color, ctx.arena[idx].animation.input_bg_color))
+            } else { .None }
+            let pre_bold: bool = if always_pre { ctx.arena[idx].animation.input_bold } else { false }
+            let flags: u8 = (if no_color { 1u8 } else { 0u8 })
+                | (if use_xterm { 2u8 } else { 0u8 })
+                | (if pre_bold { 4u8 } else { 0u8 })
+            let pair: (str, u64) = if pre_colors is .None {
+                let si: u64 = bubbles_seq_index(
+                    mut e, mut ctx, input_symbol, 2u8, cumulative, 0u64,
+                    Color.from_rgb(0u8, 0u8, 0u8), flags,
+                )
+                bubbles_scene_push_cached(
+                    mut ctx, id, "", e, si, 4i64, no_color, use_xterm, pre_colors, pre_bold,
+                )
+            } else {
+                let visuals: Vec<u32> = Vec.with_capacity<u32>(spectrum_len)
+                let pre_vis: u32 = bubbles_visual_for(
+                    mut ctx, input_symbol, ColorPair.default(), pre_colors, pre_bold, no_color, use_xterm,
+                )
+                let si: u64 = 0u64
+                while si < spectrum_len { visuals.push(pre_vis); si += 1u64 }
+                bubbles_scene_push_multi(
+                    mut ctx, id, "", visuals, 4i64, no_color, use_xterm, pre_colors, pre_bold,
+                )
+            }
+            let sheen_idx: u64 = pair.1
+            gradient_offset = (gradient_offset + 2u64) % spectrum_len
+            cumulative = (cumulative + gradient_offset) % spectrum_len
+            bubbles_scene_activate_idx(mut ctx, id, sheen_idx)
+            ctx.arena[idx].animation.scenes[sheen_idx].is_looping = true
+            ci += 1u64
+        }
+    } else {
+        let color_index: u64 = {
+            let rng: Rng = ctx.rng
+            let v: u64 = rng.choice_index(e.config.bubble_colors.len())
+            ctx.rng = rng
+            v
+        }
+        let bubble_color: Color = e.config.bubble_colors[color_index]
+        let ci: u64 = 0u64
+        while ci < bubble.characters.len() {
+            let id: u32 = bubble.characters[ci]
+            let idx: u64 = id.to_u64()
+            let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+            let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+            let no_color: bool = ctx.arena[idx].animation.no_color
+            let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+            let always_pre: bool = ctx.arena[idx].animation.existing_color_handling is ExistingColorHandling.Always && uses_pre
+            let pre_colors: Option<ColorPair> = if always_pre {
+                .Some(ColorPair.new(ctx.arena[idx].animation.input_fg_color, ctx.arena[idx].animation.input_bg_color))
+            } else { .None }
+            let pre_bold: bool = if always_pre { ctx.arena[idx].animation.input_bold } else { false }
+            let flags: u8 = (if no_color { 1u8 } else { 0u8 })
+                | (if use_xterm { 2u8 } else { 0u8 })
+                | (if pre_bold { 4u8 } else { 0u8 })
+            let pair: (str, u64) = if pre_colors is .None {
+                let si: u64 = bubbles_seq_index(
+                    mut e, mut ctx, input_symbol, 1u8, 0u64, 0u64, bubble_color, flags,
+                )
+                bubbles_scene_push_cached(
+                    mut ctx, id, "", e, si, 1i64, no_color, use_xterm, pre_colors, pre_bold,
+                )
+            } else {
+                let vis: u32 = bubbles_visual_for(
+                    mut ctx, input_symbol, ColorPair.default(), pre_colors, pre_bold, no_color, use_xterm,
+                )
+                bubbles_scene_push_single(
+                    mut ctx, id, "", vis, 1i64, no_color, use_xterm, pre_colors, pre_bold,
+                )
+            }
+            bubbles_scene_activate_idx(mut ctx, id, pair.1)
+            ci += 1u64
+        }
+    }
+    .Some(bubble)
+}
+
+fn bubbles_pop(mut e: Bubbles, mut ctx: EngineCtx, bubble: BubblesBubble) {
+    let anchor_coord: Coord = ctx.arena[bubble.anchor_char.to_u64()].motion.current_coord
+    let points: Vec<Coord> = find_coords_on_circle(
+        anchor_coord, bubble.radius + 3i64, bubble.characters.len().to_i64(), true,
+    )
+    let pair_count: u64 = if bubble.characters.len() < points.len() {
+        bubble.characters.len()
+    } else {
+        points.len()
+    }
+    let i: u64 = 0u64
+    while i < pair_count {
+        let id: u32 = bubble.characters[i]
+        let point: Coord = points[i]
+        let path_pair: Option<(str, u64)> = bubbles_new_path_with_waypoint(
+            mut ctx, id, 0.3, .Some(Easing.OutExpo), "pop_out", point,
+        )
+        match path_pair {
+            .Some(pair) => {
+                let ok_event: bool = bubbles_register_event_direct(
+                    mut ctx, id, Event.PathComplete, CallerKey.Path(pair.0),
+                    EventAction.ActivatePath("final"),
+                )
+                if !ok_event { return }
+            }
+            .None => return,
+        }
+        i += 1u64
+    }
+    let ci: u64 = 0u64
+    while ci < bubble.characters.len() {
+        let id: u32 = bubble.characters[ci]
+        let idx: u64 = id.to_u64()
+        let sidx_opt: Option<u64> = ctx.arena[idx].animation.scene_index("pop_1")
+        match sidx_opt {
+            .Some(sidx) => bubbles_scene_activate_idx(mut ctx, id, sidx),
+            .None => {},
+        }
+        EngineCtx.activate_path<Bubbles>(mut ctx, mut e, id, "pop_out")
+        ci += 1u64
+    }
+}
+
+fn bubbles_move(mut e: Bubbles, mut ctx: EngineCtx, mut bubble: BubblesBubble) {
+    EngineCtx.motion_move<Bubbles>(mut ctx, mut e, bubble.anchor_char)
+    let pop_condition: PopCondition = e.config.pop_condition
+    bubbles_set_character_coordinates(mut ctx, mut e, pop_condition, mut bubble)
+    let i: u64 = 0u64
+    while i < bubble.characters.len() {
+        let id: u32 = bubble.characters[i]
+        EngineCtx.step_animation<Bubbles>(mut ctx, mut e, id)
+        i += 1u64
+    }
+}
+
+impl Effect for Bubbles {
+    fn dispatch_callback(mut h: Bubbles, mut ctx: EngineCtx, id: u32, cb: EffectCallback) {}
+
+    fn build(mut e: Bubbles, mut ctx: EngineCtx) -> Option<EngineError> {
+        let cfg: BubblesConfig = e.config.clone()
+        let final_gradient: Gradient = match Gradient.new(
+            cfg.final_gradient_stops.clone(), cfg.final_gradient_steps.clone(), false, false,
+        ) {
+            .Some(g) => g,
+            .None => return bubbles_error_other("invalid final gradient"),
+        }
+        let final_gradient_mapping: CoordColorMap = match final_gradient.build_coordinate_color_mapping(
+            ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left, ctx.canvas.text_right,
+            cfg.final_gradient_direction,
+        ) {
+            .Some(m) => m,
+            .None => return bubbles_error_other("invalid gradient mapping"),
+        }
+        let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        let characters: Vec<u32> = ctx.input_characters.clone()
+        bubbles_sort_ids_row_col(mut characters, ctx.arena)
+        e.character_final_color_map = Vec.filled<Option<Color>>(ctx.arena.len(), .None)
+        e.gradient_index.clear()
+        e.gradient_spectra.clear()
+        e.seq_index.clear()
+        e.seq_cache.clear()
+        e.circle_cache.clear()
+
+        let pop_pair_const: ColorPair = ColorPair.new(.Some(cfg.pop_color), .None)
+        let pop1_fixed_vis: u32 = bubbles_visual_for(
+            mut ctx, "*", pop_pair_const, .None, false, ctx.config.no_color, ctx.config.xterm_colors,
+        )
+        let pop2_fixed_vis: u32 = bubbles_visual_for(
+            mut ctx, "'", pop_pair_const, .None, false, ctx.config.no_color, ctx.config.xterm_colors,
+        )
+
+        let all_in_range: bool = true
+        let ci: u64 = 0u64
+        while ci < characters.len() {
+            let id: u32 = characters[ci]
+            let idx: u64 = id.to_u64()
+            let input_coord: Coord = ctx.arena[idx].input_coord
+            if input_coord.row < 0i64 || input_coord.row > ctx.canvas.top { all_in_range = false }
+            let input_fg: Option<Color> = ctx.arena[idx].animation.input_fg_color
+            let input_bg: Option<Color> = ctx.arena[idx].animation.input_bg_color
+            let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+            let no_color: bool = ctx.arena[idx].animation.no_color
+            let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+            let always_pre: bool = ctx.arena[idx].animation.existing_color_handling is ExistingColorHandling.Always && uses_pre
+            let pre_colors: Option<ColorPair> = if always_pre {
+                .Some(ColorPair.new(input_fg, input_bg))
+            } else { .None }
+            let pre_bold: bool = if always_pre { ctx.arena[idx].animation.input_bold } else { false }
+            let seq_flags: u8 = (if no_color { 1u8 } else { 0u8 })
+                | (if use_xterm { 2u8 } else { 0u8 })
+                | (if pre_bold { 4u8 } else { 0u8 })
+            let final_color: Color = match final_gradient_mapping.get(input_coord) {
+                .Some(c) => c,
+                .None => return bubbles_error_other("missing gradient coordinate"),
+            }
+            e.character_final_color_map[idx] = .Some(final_color)
+            ctx.arena[idx].layer = 1i64
+
+            let pop1_vis: u32 = if pre_colors is .None && !pre_bold {
+                pop1_fixed_vis
+            } else {
+                bubbles_visual_for(mut ctx, "*", pop_pair_const, pre_colors, pre_bold, no_color, use_xterm)
+            }
+            let pair1: (str, u64) = bubbles_scene_push_single(
+                mut ctx, id, "pop_1", pop1_vis, 9i64, no_color, use_xterm, pre_colors, pre_bold,
+            )
+            let pop_1_scene: str = pair1.0
+            let pop2_vis: u32 = if pre_colors is .None && !pre_bold {
+                pop2_fixed_vis
+            } else {
+                bubbles_visual_for(mut ctx, "'", pop_pair_const, pre_colors, pre_bold, no_color, use_xterm)
+            }
+            let pair2: (str, u64) = bubbles_scene_push_single(
+                mut ctx, id, "", pop2_vis, 9i64, no_color, use_xterm, pre_colors, pre_bold,
+            )
+            let pop_2_scene: str = pair2.0
+            let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+            let final_scene: str = ""
+            if dynamic {
+                let fg_idx: Option<u64> = match input_fg {
+                    .Some(fg) => match bubbles_gradient_index(
+                        mut e.gradient_index, mut e.gradient_spectra, fg, cfg.pop_color,
+                    ) {
+                        .Some(v) => .Some(v),
+                        .None => return bubbles_error_other("invalid fg gradient"),
+                    },
+                    .None => .None,
+                }
+                let bg_idx: Option<u64> = match input_bg {
+                    .Some(bg) => match bubbles_gradient_index(
+                        mut e.gradient_index, mut e.gradient_spectra, bg, cfg.pop_color,
+                    ) {
+                        .Some(v) => .Some(v),
+                        .None => return bubbles_error_other("invalid bg gradient"),
+                    },
+                    .None => .None,
+                }
+                let fg_len: u64 = match fg_idx {
+                    .Some(v) => e.gradient_spectra[v].len(),
+                    .None => 0u64,
+                }
+                let bg_len: u64 = match bg_idx {
+                    .Some(v) => e.gradient_spectra[v].len(),
+                    .None => 0u64,
+                }
+                if fg_len > 0u64 || bg_len > 0u64 {
+                    let max_len: u64 = if fg_len > bg_len { fg_len } else { bg_len }
+                    let a_id: u64 = match fg_idx { .Some(v) => v, .None => BUBBLES_NO_ID }
+                    let b_id: u64 = match bg_idx { .Some(v) => v, .None => BUBBLES_NO_ID }
+                    let fp: (str, u64) = if pre_colors is .None {
+                        let si: u64 = bubbles_seq_index(
+                            mut e, mut ctx, input_symbol, 0u8, a_id, b_id,
+                            Color.from_rgb(0u8, 0u8, 0u8), seq_flags,
+                        )
+                        bubbles_scene_push_cached(
+                            mut ctx, id, "", e, si, 6i64, no_color, use_xterm, pre_colors, pre_bold,
+                        )
+                    } else {
+                        let vis: u32 = bubbles_visual_for(
+                            mut ctx, input_symbol, ColorPair.default(), pre_colors, pre_bold, no_color, use_xterm,
+                        )
+                        let visuals: Vec<u32> = Vec.with_capacity<u32>(max_len)
+                        let pi: u64 = 0u64
+                        while pi < max_len { visuals.push(vis); pi += 1u64 }
+                        bubbles_scene_push_multi(
+                            mut ctx, id, "", visuals, 6i64, no_color, use_xterm, pre_colors, pre_bold,
+                        )
+                    }
+                    final_scene = fp.0
+                } else {
+                    let fp: (str, u64) = if pre_colors is .None {
+                        let si: u64 = bubbles_seq_index(
+                            mut e, mut ctx, input_symbol, 3u8, 0u64, 0u64,
+                            Color.from_rgb(0u8, 0u8, 0u8), seq_flags,
+                        )
+                        bubbles_scene_push_cached(
+                            mut ctx, id, "", e, si, 6i64, no_color, use_xterm, pre_colors, pre_bold,
+                        )
+                    } else {
+                        let vis: u32 = bubbles_visual_for(
+                            mut ctx, input_symbol, ColorPair.default(), pre_colors, pre_bold, no_color, use_xterm,
+                        )
+                        bubbles_scene_push_single(
+                            mut ctx, id, "", vis, 6i64, no_color, use_xterm, pre_colors, pre_bold,
+                        )
+                    }
+                    final_scene = fp.0
+                }
+            } else {
+                let gi: u64 = match bubbles_gradient_index(
+                    mut e.gradient_index, mut e.gradient_spectra, final_color, cfg.pop_color,
+                ) {
+                    .Some(v) => v,
+                    .None => return bubbles_error_other("invalid final gradient"),
+                }
+                let fp: (str, u64) = if pre_colors is .None {
+                    let si: u64 = bubbles_seq_index(
+                        mut e, mut ctx, input_symbol, 0u8, gi, BUBBLES_NO_ID,
+                        Color.from_rgb(0u8, 0u8, 0u8), seq_flags,
+                    )
+                    bubbles_scene_push_cached(
+                        mut ctx, id, "", e, si, 6i64, no_color, use_xterm, pre_colors, pre_bold,
+                    )
+                } else {
+                    let visuals: Vec<u32> = bubbles_visuals_from_fg(
+                        mut ctx, input_symbol, e.gradient_spectra[gi], pre_colors, pre_bold, no_color, use_xterm,
+                    )
+                    bubbles_scene_push_multi(
+                        mut ctx, id, "", visuals, 6i64, no_color, use_xterm, pre_colors, pre_bold,
+                    )
+                }
+                final_scene = fp.0
+            }
+            if !bubbles_register_event_direct(
+                mut ctx, id, Event.SceneComplete, CallerKey.Scene(pop_1_scene),
+                EventAction.ActivateScene(pop_2_scene.clone()),
+            ) {
+                return bubbles_error_other("register_event failed")
+            }
+            if !bubbles_register_event_direct(
+                mut ctx, id, Event.SceneComplete, CallerKey.Scene(pop_2_scene),
+                EventAction.ActivateScene(final_scene),
+            ) {
+                return bubbles_error_other("register_event failed")
+            }
+            let path_pair: Option<(str, u64)> = bubbles_new_path_with_waypoint(
+                mut ctx, id, 0.3, .Some(Easing.InOutExpo), "final", input_coord,
+            )
+            let final_path: str = match path_pair {
+                .Some(pair) => pair.0,
+                .None => return bubbles_error_other("could not create final path"),
+            }
+            if !bubbles_register_event_direct(
+                mut ctx, id, Event.PathComplete, CallerKey.Path(final_path),
+                EventAction.SetLayer(0i64),
+            ) {
+                return bubbles_error_other("register_event failed")
+            }
+            ci += 1u64
+        }
+
+        let unbubbled: Vec<u32> = if all_in_range {
+            characters
+        } else {
+            let filtered: Vec<u32> = Vec.with_capacity<u32>(characters.len())
+            let ui: u64 = 0u64
+            while ui < characters.len() {
+                let id: u32 = characters[ui]
+                let row: i64 = ctx.arena[id.to_u64()].input_coord.row
+                if 0i64 <= row && row <= ctx.canvas.top { filtered.push(id) }
+                ui += 1u64
+            }
+            filtered
+        };
+        e.bubbles = []
+        let head: u64 = 0u64
+        while head < unbubbled.len() {
+            let remaining: u64 = unbubbled.len() - head
+            let take_count: i64 = if remaining < 5u64 {
+                remaining.to_i64()
+            } else {
+                let upper: i64 = if remaining.to_i64() < 20i64 {
+                    remaining.to_i64()
+                } else {
+                    20i64
+                }
+                let rng: Rng = ctx.rng
+                let v: i64 = rng.randint(5i64, upper)
+                ctx.rng = rng
+                v
+            }
+            let bubble_group: Vec<u32> = Vec.with_capacity<u32>(take_count.to_u64())
+            let n: i64 = 0i64
+            while n < take_count {
+                bubble_group.push(unbubbled[head])
+                head += 1u64
+                n += 1i64
+            }
+            let origin_column: i64 = {
+                let rng: Rng = ctx.rng
+                let v: i64 = rng.randint(ctx.canvas.left, ctx.canvas.right)
+                ctx.rng = rng
+                v
+            }
+            let bubble_origin: Coord = Coord.new(origin_column, ctx.canvas.top + 10i64)
+            match bubbles_make_bubble(mut e, mut ctx, bubble_origin, move bubble_group) {
+                .Some(new_bubble) => e.bubbles.push(new_bubble),
+                .None => return bubbles_error_other("could not create bubble"),
+            }
+        }
+        e.animating_bubbles = []
+        e.steps_since_last_bubble = 0i64
+        .None
+    }
+
+    fn next_frame(mut e: Bubbles, mut ctx: EngineCtx) -> Option<str> {
+        let bubble_delay: i64 = e.config.bubble_delay
+        if e.animating_bubbles.len() > 0u64 || ctx.active_characters.len() > 0u64 || e.bubbles.len() > 0u64 {
+            if e.bubbles.len() > 0u64 && e.steps_since_last_bubble >= bubble_delay {
+                let next_bubble: BubblesBubble = e.bubbles.remove(0u64) ?? BubblesBubble {
+                    characters: [], radius: 1i64, anchor_char: 0u32, lowest_row: 0i64, landed: false,
+                }
+                let ci: u64 = 0u64
+                while ci < next_bubble.characters.len() {
+                    let id: u32 = next_bubble.characters[ci]
+                    ctx.set_character_visibility(id, true)
+                    ci += 1u64
+                }
+                e.animating_bubbles.push(next_bubble)
+                e.steps_since_last_bubble = 0i64
+            }
+            e.steps_since_last_bubble += 1i64
+
+            let pending: Vec<BubblesBubble> = std.mem.take(mut e.animating_bubbles)
+            let animating: Vec<BubblesBubble> = []
+            while pending.len() > 0u64 {
+                let bubble: BubblesBubble = pending.remove(0u64) ?? BubblesBubble {
+                    characters: [], radius: 1i64, anchor_char: 0u32, lowest_row: 0i64, landed: true,
+                }
+                if bubble.landed {
+                    bubbles_pop(mut e, mut ctx, bubble)
+                    let k: u64 = 0u64
+                    while k < bubble.characters.len() {
+                        ctx.active_insert(bubble.characters[k])
+                        k += 1u64
+                    }
+                } else {
+                    animating.push(bubble)
+                }
+            }
+            let i: u64 = 0u64
+            while i < animating.len() {
+                bubbles_move(mut e, mut ctx, mut animating[i])
+                i += 1u64
+            }
+            e.animating_bubbles = animating
+            EngineCtx.update<Bubbles>(mut ctx, mut e)
+            return .Some(ctx.frame())
+        }
+        .None
+    }
+}
+
+test "bubbles defaults and first frame render" {
+    let cfg = BubblesConfig.default()
+    assert cfg.rainbow == false
+    assert cfg.bubble_colors.len() == 4u64
+    assert cfg.bubble_speed == 0.5
+    assert cfg.bubble_delay == 20i64
+    assert cfg.pop_condition is PopCondition.Row
+    assert cfg.movement_easing is Easing.InOutSine
+    assert cfg.final_gradient_stops.len() == 2u64
+    assert cfg.final_gradient_steps.len() == 1u64 && cfg.final_gradient_steps[0] == 12i64
+    assert cfg.final_gradient_direction is GradientDirection.Diagonal
+    let tcfg = TerminalConfig.default()
+    tcfg.ignore_terminal_dimensions = true
+    let ctx_opt = EngineCtx.parse("hi", tcfg, 80i64, 24i64, Rng.seeded(42u64))
+    let ctx = match ctx_opt { .Some(c) => c, .None => return }
+    let eff = Bubbles.new(cfg)
+    match eff.build(mut ctx) { .Some(_) => assert false, .None => {} }
+    match eff.next_frame(mut ctx) {
+        .Some(_) => {},
+        .None => assert false,
+    }
+}

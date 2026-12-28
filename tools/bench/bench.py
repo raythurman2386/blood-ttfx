@@ -236,7 +236,7 @@ def main() -> int:
            "",
            "- Build: Blood binary built with `--release --opt 3 --lto full`; reference ttfx is Cargo release (LTO).",
            "- Startup: Blood `--version` is about 2x faster than ttfx (no clap initialization/parser tables).",
-           "- All 37 ported effects are benchmarked here (v0.3.0 rerun); the earlier v0.1.1 optimization notes below still describe the shared engine work, while newer effects use the same shared engine without effect-specific tuning.",
+           "- All 37 ported effects are benchmarked here after the broad effect-local and shared-engine optimization pass; earlier v0.1.1 shared-engine notes are retained below for history.",
            *summary,
            "- Peak RSS on the large `highlight` run is reported above (MiB).",
            "",
@@ -248,6 +248,12 @@ def main() -> int:
            "4. Visual interning: visuals are pooled and deduplicated by a packed hash key; frames and current visuals store `u32` handles instead of owned strings, and `VisualData` holds the formatted ANSI string once.",
            "5. Build-path fixes: O(n^2) map-lookup clones removed (dense id-indexed stores where needed), per-character gradient generation no longer allocates temporary vectors, `Gradient.new` avoids temporary stop/step vectors, scene frames reserve capacity before batch gradients, and the plain-input preprocessor takes a linear fast path avoiding the screen map.",
            "6. PGO was not applied: `llvm-profdata` is not installed in this toolchain environment (only the runtime PGO profile file is present), so `--pgo use` cannot be built here.",
+           "",
+           "## Optimizations applied (all-effect pass)",
+           "",
+           "1. Effect-local build/frame hot paths: cached gradient spectra and visual templates by color/symbol, dense ID-indexed coord/color tables, direct path/scene/event construction, lazy per-character setup where parity-safe, batched sorted active-set merges, and in-place buffers replacing repeated clones and O(n^2) scans.",
+           "2. Shared engine: binary-search/append active-set operations, open-addressed path-id and visual-intern tables, O(1) input-coordinate lookup, in-place path stepping, side-table event lookup, leaner scene stepping and dirty-row render buffers.",
+           "3. Parity preserved: all 37 effects remain byte-identical to both ttfx legacy and fx engines across the 230-case / 460-row golden suite, 112 M0 layouts, 164 stdout/stderr/frame checks and the 89-test suite.",
            ""]
     RESULTS_JSON.write_text(json.dumps(results, indent=2) + "\n")
     RESULTS_MD.write_text("\n".join(md) + "\n")

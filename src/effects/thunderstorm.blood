@@ -99,6 +99,13 @@ pub struct Thunderstorm {
     strike_branch_chance: f64
     phase: ThunderstormPhase
     storm_start_time: f64
+    text_chars: Vec<u32>
+    spark_templates: Vec<ThunderSparkTemplate>
+    final_mapping: CoordColorMap,
+    templates: Vec<ThunderTemplateVis>,
+    template_cache: Map<ThunderTemplateKey, u64>,
+    gradient_cache: Vec<ThunderGradientSet>,
+    coord_lookup: Vec<u32>,
 }
 
 fn thunderstorm_empty_pool(max_size: Option<u64>) -> ParticlePool {
@@ -137,6 +144,13 @@ pub fn Thunderstorm.new(config: ThunderstormConfig) -> Thunderstorm {
         strike_branch_chance: 0.05,
         phase: ThunderstormPhase.PreStorm,
         storm_start_time: 0.0,
+        text_chars: [],
+        spark_templates: [],
+        final_mapping: CoordColorMap.default(),
+        templates: [],
+        template_cache: Map.new<ThunderTemplateKey, u64>(),
+        gradient_cache: [],
+        coord_lookup: [],
     }
 }
 
@@ -236,21 +250,78 @@ priv fn thunderstorm_initialize_raindrop(mut ctx: EngineCtx, id: u32) {
     )
 }
 
+priv struct ThunderSparkTemplate {
+    symbol: str
+    visuals: Vec<u32>
+}
+
+/// Direct scene construction for spark particles (same InCirc eased scene and
+/// frame_index_map/easing_total_steps as Scene.add_frame, cached by symbol).
+priv fn thunderstorm_initialize_spark_cached(
+    mut e: Thunderstorm, mut ctx: EngineCtx, id: u32, spark_spectrum: [Color], spark_glow_time: i64,
+) {
+    let idx: u64 = id.to_u64()
+    ctx.arena[idx].layer = 2i64
+    let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+    let no_color: bool = ctx.arena[idx].animation.no_color
+    let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+    let found: Option<u64> = .None
+    let ti: u64 = 0u64
+    while ti < e.spark_templates.len() {
+        if e.spark_templates[ti].symbol == input_symbol {
+            found = .Some(ti)
+            break
+        }
+        ti += 1u64
+    }
+    let tpl_idx: u64 = match found {
+        .Some(v) => v,
+        .None => {
+            let visuals: Vec<u32> = Vec.with_capacity<u32>(spark_spectrum.len())
+            let vi: u64 = 0u64
+            while vi < spark_spectrum.len() {
+                let params: VisualParams = thunderstorm_visual_params(
+                    ColorPair.new(.Some(spark_spectrum[vi]), .None),
+                )
+                visuals.push(VisualPool.intern(
+                    mut ctx.visuals, input_symbol.clone(), params, no_color, use_xterm,
+                ))
+                vi += 1u64
+            }
+            let new_idx: u64 = e.spark_templates.len()
+            e.spark_templates.push(ThunderSparkTemplate {
+                symbol: input_symbol.clone(), visuals,
+            })
+            new_idx
+        }
+    }
+    let scene: Scene = thunderstorm_scene_with_map(
+        "glow", e.spark_templates[tpl_idx].visuals.view_of(), spark_glow_time,
+        .Some(Easing.InCirc), no_color, use_xterm,
+    )
+    ctx.arena[idx].animation.scenes.push(scene)
+}
+
 priv fn thunderstorm_initialize_spark(
     mut ctx: EngineCtx, id: u32, spark_gradient: Gradient, spark_glow_time: i64,
 ) {
     let idx: u64 = id.to_u64()
     ctx.arena[idx].layer = 2i64
     let input_symbol: str = ctx.arena[idx].input_symbol.clone()
-    let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
-    let _ = ctx.new_scene(id, false, .None, .Some(Easing.InCirc), "glow", uses_pre)
+    let no_color: bool = ctx.arena[idx].animation.no_color
+    let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+    let visuals: Vec<u32> = Vec.with_capacity<u32>(spark_gradient.spectrum.len())
     let ci: u64 = 0u64
     while ci < spark_gradient.spectrum.len() {
         let color: Color = spark_gradient.spectrum[ci]
         let params: VisualParams = thunderstorm_visual_params(ColorPair.new(.Some(color), .None))
-        let _ = ctx.add_frame(id, "glow", input_symbol.clone(), spark_glow_time, params)
+        visuals.push(VisualPool.intern(mut ctx.visuals, input_symbol.clone(), params, no_color, use_xterm))
         ci += 1u64
     }
+    let scene: Scene = thunderstorm_scene_with_map(
+        "glow", visuals.view_of(), spark_glow_time, .Some(Easing.InCirc), no_color, use_xterm,
+    )
+    ctx.arena[idx].animation.scenes.push(scene)
 }
 
 priv fn thunderstorm_setup_raindrop(mut ctx: EngineCtx, id: u32) {
@@ -310,8 +381,7 @@ priv fn thunderstorm_setup_sparks_for_impact(mut ctx: EngineCtx, id: u32) {
         id, Event.SceneComplete, CallerKey.Scene("glow"),
         EventAction.Callback(EffectCallback { id: THUNDERSTORM_CB_RECLAIM_SPARK, args: [] }),
     )
-    let noop: NoopEffect = NoopEffect.new()
-    EngineCtx.activate_scene<NoopEffect>(mut ctx, mut noop, id, "glow")
+    thunderstorm_activate_at(mut ctx, id, 0u64)
     let noop2: NoopEffect = NoopEffect.new()
     EngineCtx.activate_path<NoopEffect>(mut ctx, mut noop2, id, spark_path)
 }
@@ -446,10 +516,9 @@ priv fn thunderstorm_lightning_strike(mut e: Thunderstorm, mut ctx: EngineCtx) {
     let curve_y: f64 = rng.uniform(-0.6, 0.4)
     ctx.rng = rng
     let flash_ease: Easing = Easing.CubicBezier(0.0, 1.6, 1.0, curve_y)
-    let pending: Vec<u32> = e.pending_strike_chars.clone()
     let pi: u64 = 0u64
-    while pi < pending.len() {
-        let strike_char: u32 = pending[pi]
+    while pi < e.pending_strike_chars.len() {
+        let strike_char: u32 = e.pending_strike_chars[pi]
         let idx: u64 = strike_char.to_u64()
         let vis_id: u32 = ctx.arena[idx].animation.current_character_visual
         let symbol: str = ctx.visuals.visuals[vis_id.to_u64()].symbol.clone()
@@ -490,18 +559,13 @@ priv fn thunderstorm_lightning_strike(mut e: Thunderstorm, mut ctx: EngineCtx) {
         pi += 1u64
     }
 
-    let text_chars: Vec<u32> = ctx.get_characters(
-        CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
-    )
     let ti: u64 = 0u64
-    while ti < text_chars.len() {
-        let id: u32 = text_chars[ti]
+    while ti < e.text_chars.len() {
+        let id: u32 = e.text_chars[ti]
         let idx: u64 = id.to_u64()
-        match ctx.arena[idx].animation.scene_index("flash") {
-            .Some(sidx) => {
-                ctx.arena[idx].animation.scenes[sidx].ease = .Some(flash_ease)
-            }
-            .None => {}
+        if ctx.arena[idx].animation.scenes.len() > 3u64 {
+            thunderstorm_ensure_flash_map(mut ctx, idx)
+            ctx.arena[idx].animation.scenes[3u64].ease = .Some(flash_ease)
         }
         ti += 1u64
     }
@@ -559,20 +623,18 @@ priv fn thunderstorm_step_lightning_strike(mut e: Thunderstorm, mut ctx: EngineC
                 let sti: u64 = 0u64
                 while sti < strikes.len() {
                     let strike_char: u32 = strikes[sti]
-                    EngineCtx.activate_scene<Thunderstorm>(mut ctx, mut e, strike_char, "flash")
-                    ctx.active_insert(strike_char)
+                    thunderstorm_activate_at(mut ctx, strike_char, 0u64)
                     sti += 1u64
                 }
-                let text_chars: Vec<u32> = ctx.get_characters(
-                    CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
-                )
+                thunderstorm_active_merge(mut ctx, strikes.view_of())
                 let ti: u64 = 0u64
-                while ti < text_chars.len() {
-                    let id: u32 = text_chars[ti]
-                    EngineCtx.activate_scene<Thunderstorm>(mut ctx, mut e, id, "flash")
-                    ctx.active_insert(id)
+                while ti < e.text_chars.len() {
+                    let id: u32 = e.text_chars[ti]
+                    thunderstorm_ensure_flash_scene(mut e, mut ctx, id)
+                    thunderstorm_activate_at(mut ctx, id, 3u64)
                     ti += 1u64
                 }
+                thunderstorm_active_merge(mut ctx, e.text_chars.view_of())
             }
             bi += 1i64
         }
@@ -612,29 +674,373 @@ priv fn thunderstorm_rain(mut e: Thunderstorm, mut ctx: EngineCtx) {
 }
 
 priv fn thunderstorm_pre_storm_text_fade(mut e: Thunderstorm, mut ctx: EngineCtx) {
-    let characters: Vec<u32> = ctx.get_characters(
-        CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
-    )
     let i: u64 = 0u64
-    while i < characters.len() {
-        let id: u32 = characters[i]
-        EngineCtx.activate_scene<Thunderstorm>(mut ctx, mut e, id, "fade")
-        ctx.active_insert(id)
+    while i < e.text_chars.len() {
+        let id: u32 = e.text_chars[i]
+        thunderstorm_activate_at(mut ctx, id, 1u64)
         i += 1u64
     }
+    thunderstorm_active_merge(mut ctx, e.text_chars.view_of())
 }
 
 priv fn thunderstorm_post_storm_text_fade_in(mut e: Thunderstorm, mut ctx: EngineCtx) {
-    let characters: Vec<u32> = ctx.get_characters(
-        CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
-    )
     let i: u64 = 0u64
-    while i < characters.len() {
-        let id: u32 = characters[i]
-        EngineCtx.activate_scene<Thunderstorm>(mut ctx, mut e, id, "unfade")
-        ctx.active_insert(id)
+    while i < e.text_chars.len() {
+        let id: u32 = e.text_chars[i]
+        thunderstorm_ensure_unfade_scene(mut e, mut ctx, id)
+        thunderstorm_activate_at(mut ctx, id, 2u64)
         i += 1u64
     }
+    thunderstorm_active_merge(mut ctx, e.text_chars.view_of())
+}
+
+/// Bulk sorted-set maintenance for active_characters (same ascending-id
+/// invariant as repeated active_insert, without O(n^2) scans).
+priv fn thunderstorm_active_merge(mut ctx: EngineCtx, ids: [u32]) {
+    if ids.len() == 0u64 { return }
+    let sorted: Vec<u32> = Vec.with_capacity<u32>(ids.len())
+    let i: u64 = 0u64
+    while i < ids.len() {
+        sorted.push(ids[i])
+        i += 1u64
+    }
+    sorted.sort()
+    sorted.dedup()
+    if ctx.active_characters.len() == 0u64 {
+        ctx.active_characters = sorted
+        return
+    }
+    let merged: Vec<u32> = Vec.with_capacity<u32>(ctx.active_characters.len() + sorted.len())
+    let ai: u64 = 0u64
+    let ni: u64 = 0u64
+    while ai < ctx.active_characters.len() && ni < sorted.len() {
+        let a_id: u32 = ctx.active_characters[ai]
+        let n_id: u32 = sorted[ni]
+        if a_id < n_id {
+            merged.push(a_id)
+            ai += 1u64
+        } else if n_id < a_id {
+            merged.push(n_id)
+            ni += 1u64
+        } else {
+            merged.push(a_id)
+            ai += 1u64
+            ni += 1u64
+        }
+    }
+    while ai < ctx.active_characters.len() {
+        merged.push(ctx.active_characters[ai])
+        ai += 1u64
+    }
+    while ni < sorted.len() {
+        merged.push(sorted[ni])
+        ni += 1u64
+    }
+    ctx.active_characters = merged
+}
+
+priv fn thunderstorm_gradient_index(
+    mut e: Thunderstorm, visible_fg: Color, storm_fg: Color,
+) -> u64 {
+    let found: Option<u64> = .None
+    let gi: u64 = 0u64
+    while gi < e.gradient_cache.len() {
+        if e.gradient_cache[gi].color == visible_fg {
+            found = .Some(gi)
+            break
+        }
+        gi += 1u64
+    }
+    match found {
+        .Some(v) => v,
+        .None => {
+            let glow_gradient: Gradient = Gradient.with_steps(
+                [e.config.glowing_text_color, storm_fg], 7i64, false,
+            ) ?? Gradient { spectrum: [] }
+            let fade_gradient: Gradient = Gradient.with_steps(
+                [visible_fg, storm_fg], 7i64, false,
+            ) ?? Gradient { spectrum: [] }
+            let flash_color: Color = adjust_color_brightness(visible_fg, 1.7)
+            let flash_gradient: Gradient = Gradient.with_steps(
+                [storm_fg, flash_color], 7i64, true,
+            ) ?? Gradient { spectrum: [] }
+            let new_g: u64 = e.gradient_cache.len()
+            e.gradient_cache.push(ThunderGradientSet {
+                color: visible_fg,
+                glow: glow_gradient.spectrum,
+                fade: fade_gradient.spectrum,
+                flash: flash_gradient.spectrum,
+            })
+            new_g
+        }
+    }
+}
+
+priv fn thunderstorm_template_idx_for(
+    e: Thunderstorm, ctx: EngineCtx, idx: u64, visible_fg: Color,
+) -> Option<u64> {
+    let symbol: str = ctx.arena[idx].input_symbol.clone()
+    let key = ThunderTemplateKey { color: visible_fg, symbol }
+    match e.template_cache.lookup(key) {
+        .Some(v) => .Some(v),
+        .None => .None,
+    }
+}
+
+priv fn thunderstorm_ensure_glow_scene(mut e: Thunderstorm, mut ctx: EngineCtx, id: u32) {
+    let idx: u64 = id.to_u64()
+    if ctx.arena[idx].animation.scenes.len() <= 0u64 { return }
+    if ctx.arena[idx].animation.scenes[0u64].all_frames.len() > 0u64 { return }
+    let input_coord: Coord = ctx.arena[idx].input_coord
+    let visible_fg: Color = match e.final_mapping.get(input_coord) {
+        .Some(c) => c,
+        .None => Color.from_rgb(0u8, 0u8, 0u8),
+    }
+    let storm_fg: Color = adjust_color_brightness(visible_fg, 0.5)
+    let tpl_idx: u64 = match thunderstorm_template_idx_for(e, ctx, idx, visible_fg) {
+        .Some(v) => v,
+        .None => return,
+    }
+    if e.templates[tpl_idx].glow.len() == 0u64 {
+        let gidx: u64 = thunderstorm_gradient_index(mut e, visible_fg, storm_fg)
+        let no_color: bool = ctx.arena[idx].animation.no_color
+        let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+        let symbol: str = ctx.arena[idx].input_symbol.clone()
+        let ids: Vec<u32> = thunderstorm_fg_visual_ids(
+            mut ctx, symbol, e.gradient_cache[gidx].glow.view_of(), no_color, use_xterm,
+        )
+        e.templates[tpl_idx].glow = ids
+    }
+    let no_color: bool = ctx.arena[idx].animation.no_color
+    let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+    let scene: Scene = thunderstorm_scene_lean(
+        "glow", e.templates[tpl_idx].glow.view_of(), e.config.text_glow_time,
+        no_color, use_xterm,
+    )
+    ctx.arena[idx].animation.scenes[0u64] = scene
+}
+
+priv fn thunderstorm_ensure_flash_scene(mut e: Thunderstorm, mut ctx: EngineCtx, id: u32) {
+    let idx: u64 = id.to_u64()
+    if ctx.arena[idx].animation.scenes.len() <= 3u64 { return }
+    if ctx.arena[idx].animation.scenes[3u64].all_frames.len() > 0u64 { return }
+    let input_coord: Coord = ctx.arena[idx].input_coord
+    let visible_fg: Color = match e.final_mapping.get(input_coord) {
+        .Some(c) => c,
+        .None => Color.from_rgb(0u8, 0u8, 0u8),
+    }
+    let storm_fg: Color = adjust_color_brightness(visible_fg, 0.5)
+    let tpl_idx: u64 = match thunderstorm_template_idx_for(e, ctx, idx, visible_fg) {
+        .Some(v) => v,
+        .None => return,
+    }
+    if e.templates[tpl_idx].flash.len() == 0u64 {
+        let gidx: u64 = thunderstorm_gradient_index(mut e, visible_fg, storm_fg)
+        let no_color: bool = ctx.arena[idx].animation.no_color
+        let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+        let symbol: str = ctx.arena[idx].input_symbol.clone()
+        let ids: Vec<u32> = thunderstorm_fg_visual_ids(
+            mut ctx, symbol, e.gradient_cache[gidx].flash.view_of(), no_color, use_xterm,
+        )
+        e.templates[tpl_idx].flash = ids
+    }
+    let no_color: bool = ctx.arena[idx].animation.no_color
+    let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+    let ease: Option<Easing> = ctx.arena[idx].animation.scenes[3u64].ease
+    let scene: Scene = if ease is .Some(_) {
+        thunderstorm_scene_with_map(
+            "flash", e.templates[tpl_idx].flash.view_of(), 6i64, ease, no_color, use_xterm,
+        )
+    } else {
+        thunderstorm_scene_lean(
+            "flash", e.templates[tpl_idx].flash.view_of(), 6i64, no_color, use_xterm,
+        )
+    }
+    ctx.arena[idx].animation.scenes[3u64] = scene
+}
+
+priv fn thunderstorm_ensure_unfade_scene(mut e: Thunderstorm, mut ctx: EngineCtx, id: u32) {
+    let idx: u64 = id.to_u64()
+    if ctx.arena[idx].animation.scenes.len() <= 2u64 { return }
+    if ctx.arena[idx].animation.scenes[2u64].all_frames.len() > 0u64 { return }
+    let input_coord: Coord = ctx.arena[idx].input_coord
+    let visible_fg: Color = match e.final_mapping.get(input_coord) {
+        .Some(c) => c,
+        .None => Color.from_rgb(0u8, 0u8, 0u8),
+    }
+    let tpl_idx: u64 = match thunderstorm_template_idx_for(e, ctx, idx, visible_fg) {
+        .Some(v) => v,
+        .None => return,
+    }
+    let no_color: bool = ctx.arena[idx].animation.no_color
+    let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+    let scene: Scene = thunderstorm_scene_reversed_lean(
+        "unfade", e.templates[tpl_idx].fade.view_of(), 12i64, no_color, use_xterm,
+    )
+    ctx.arena[idx].animation.scenes[2u64] = scene
+}
+
+/// Dense coordinate -> input character lookup, built lazily on the first
+/// glow callback (same result as EngineCtx.get_character_by_input_coord without
+/// its linear scan of every grid cell per strike character).
+priv fn thunderstorm_input_char_at(
+    mut e: Thunderstorm, mut ctx: EngineCtx, coord: Coord,
+) -> Option<u32> {
+    let gw: u64 = if ctx.canvas.right > 0i64 { ctx.canvas.right.to_u64() } else { 0u64 }
+    let gh: u64 = if ctx.canvas.top > 0i64 { ctx.canvas.top.to_u64() } else { 0u64 }
+    if gw == 0u64 || gh == 0u64 { return .None }
+    if e.coord_lookup.len() == 0u64 {
+        let none_id: u32 = 0xFFFF_FFFFu32
+        let lookup: Vec<u32> = Vec.filled<u32>(gw * gh, none_id)
+        let i: u64 = 0u64
+        while i < ctx.character_by_input_coord.len() {
+            let pair: (Coord, u32) = ctx.character_by_input_coord[i]
+            let c: Coord = pair.0
+            if c.column >= 1i64 && c.column <= gw.to_i64()
+                && c.row >= 1i64 && c.row <= gh.to_i64()
+            {
+                let idx: u64 = (c.row - 1i64).to_u64() * gw + (c.column - 1i64).to_u64()
+                lookup[idx] = pair.1
+            }
+            i += 1u64
+        }
+        e.coord_lookup = lookup
+    }
+    if coord.column < 1i64 || coord.column > gw.to_i64()
+        || coord.row < 1i64 || coord.row > gh.to_i64()
+    {
+        return .None
+    }
+    let idx: u64 = (coord.row - 1i64).to_u64() * gw + (coord.column - 1i64).to_u64()
+    let id: u32 = e.coord_lookup[idx]
+    if id == 0xFFFF_FFFFu32 { .None } else { .Some(id) }
+}
+
+/// Activate a known scene slot without string scene_index lookup; thunderstorm
+/// registers no SceneActivated handlers, so only the engine scene state changes.
+priv fn thunderstorm_activate_at(mut ctx: EngineCtx, id: u32, slot: u64) {
+    let idx: u64 = id.to_u64()
+    if slot >= ctx.arena[idx].animation.scenes.len() { return }
+    let visual: Option<u32> = ctx.arena[idx].animation.scenes[slot].activate()
+    if visual is .Some(v) {
+        let sid: str = ctx.arena[idx].animation.scenes[slot].scene_id.clone()
+        ctx.arena[idx].animation.active_scene = .Some(sid)
+        ctx.arena[idx].animation.active_scene_slot = .Some(slot)
+        ctx.arena[idx].animation.active_scene_current_step = 0i64
+        ctx.arena[idx].animation.current_character_visual = v
+    }
+}
+
+@derive(std.Eq, std.Hash)
+priv struct ThunderTemplateKey {
+    color: Color
+    symbol: str
+}
+
+priv struct ThunderTemplateVis {
+    glow: Vec<u32>,
+    fade: Vec<u32>,
+    flash: Vec<u32>,
+}
+
+priv struct ThunderGradientSet {
+    color: Color,
+    glow: Vec<Color>,
+    fade: Vec<Color>,
+    flash: Vec<Color>,
+}
+
+priv fn thunderstorm_fg_visual_ids(
+    mut ctx: EngineCtx, symbol: str, spectrum: [Color], no_color: bool, use_xterm: bool,
+) -> Vec<u32> {
+    let n: u64 = spectrum.len()
+    let out: Vec<u32> = Vec.with_capacity<u32>(n)
+    let i: u64 = 0u64
+    while i < n {
+        let params: VisualParams = params_with_colors(ColorPair.new(.Some(spectrum[i]), .None))
+        out.push(VisualPool.intern(mut ctx.visuals, symbol, params, no_color, use_xterm))
+        i += 1u64
+    }
+    out
+}
+
+priv fn thunderstorm_ensure_flash_map(mut ctx: EngineCtx, idx: u64) {
+    let n: u64 = ctx.arena[idx].animation.scenes[3u64].all_frames.len()
+    if n == 0u64 || ctx.arena[idx].animation.scenes[3u64].frame_index_map.len() > 0u64 {
+        return
+    }
+    let map: Vec<u64> = []
+    let fi: u64 = 0u64
+    while fi < n {
+        let dur: i64 = ctx.arena[idx].animation.scenes[3u64].all_frames[fi].duration
+        let k: i64 = 0i64
+        while k < dur {
+            map.push(fi)
+            k += 1i64
+        }
+        fi += 1u64
+    }
+    let total: i64 = map.len().to_i64()
+    ctx.arena[idx].animation.scenes[3u64].frame_index_map = map
+    ctx.arena[idx].animation.scenes[3u64].easing_total_steps = total
+}
+
+priv fn thunderstorm_scene_lean(
+    scene_id: str, visuals: [u32], duration: i64, no_color: bool, use_xterm: bool,
+) -> Scene {
+    let scene: Scene = Scene.new(scene_id.clone(), false, .None, .None, no_color, use_xterm)
+    let n: u64 = visuals.len()
+    scene.all_frames = Vec.with_capacity<Frame>(n)
+    scene.frames = Vec.with_capacity<u64>(n)
+    let i: u64 = 0u64
+    while i < n {
+        scene.all_frames.push(Frame { visual: visuals[i], duration, ticks_elapsed: 0i64 })
+        scene.frames.push(i)
+        i += 1u64
+    }
+    scene
+}
+
+priv fn thunderstorm_scene_reversed_lean(
+    scene_id: str, visuals: [u32], duration: i64, no_color: bool, use_xterm: bool,
+) -> Scene {
+    let scene: Scene = Scene.new(scene_id.clone(), false, .None, .None, no_color, use_xterm)
+    let n: u64 = visuals.len()
+    scene.all_frames = Vec.with_capacity<Frame>(n)
+    scene.frames = Vec.with_capacity<u64>(n)
+    let i: u64 = 0u64
+    while i < n {
+        let v: u32 = visuals[n - 1u64 - i]
+        scene.all_frames.push(Frame { visual: v, duration, ticks_elapsed: 0i64 })
+        scene.frames.push(i)
+        i += 1u64
+    }
+    scene
+}
+
+priv fn thunderstorm_scene_with_map(
+    scene_id: str, visuals: [u32], duration: i64, ease: Option<Easing>,
+    no_color: bool, use_xterm: bool,
+) -> Scene {
+    let scene: Scene = Scene.new(scene_id.clone(), false, .None, ease, no_color, use_xterm)
+    let n: u64 = visuals.len()
+    scene.all_frames = Vec.with_capacity<Frame>(n)
+    scene.frames = Vec.with_capacity<u64>(n)
+    scene.frame_index_map = Vec.with_capacity<u64>(n * duration.to_u64())
+    let i: u64 = 0u64
+    while i < n {
+        let fi: u64 = scene.all_frames.len()
+        scene.all_frames.push(Frame { visual: visuals[i], duration, ticks_elapsed: 0i64 })
+        scene.frames.push(fi)
+        let k: i64 = 0i64
+        while k < duration {
+            scene.frame_index_map.push(fi)
+            scene.easing_total_steps += 1i64
+            k += 1i64
+        }
+        i += 1u64
+    }
+    scene
 }
 
 impl Effect for Thunderstorm {
@@ -649,10 +1055,11 @@ impl Effect for Thunderstorm {
             }
             THUNDERSTORM_CB_MAKE_CHAR_GLOW => {
                 let coord: Coord = ctx.arena[character.to_u64()].motion.current_coord
-                match ctx.get_character_by_input_coord(coord) {
+                match thunderstorm_input_char_at(mut e, mut ctx, coord) {
                     .Some(input_char) => {
                         if ctx.arena[input_char.to_u64()].is_visible {
-                            EngineCtx.activate_scene<Thunderstorm>(mut ctx, mut e, input_char, "glow")
+                            thunderstorm_ensure_glow_scene(mut e, mut ctx, input_char)
+                            thunderstorm_activate_at(mut ctx, input_char, 0u64)
                             e.pending_glow_chars.push(input_char)
                         }
                     }
@@ -694,14 +1101,26 @@ impl Effect for Thunderstorm {
         }
         e.spark_gradient = spark_gradient.clone()
         let spark_glow_time: i64 = e.config.spark_glow_time
-        let sg_for_init: Gradient = spark_gradient.clone()
-        let spark_ok: bool = e.spark_pool.preallocate(
-            mut ctx, 200u64,
-            |mut ictx: EngineCtx, pid: u32| -> () {
-                thunderstorm_initialize_spark(mut ictx, pid, sg_for_init.clone(), spark_glow_time)
-            },
-        )
-        if !spark_ok { return thunderstorm_error_other("spark pool preallocate failed") }
+        match e.spark_pool.max_size {
+            .Some(max) => {
+                if max < 200u64 { return thunderstorm_error_other("spark pool preallocate failed") }
+            }
+            .None => {}
+        }
+        let spi: u64 = 0u64
+        while spi < 200u64 {
+            let rng_spark: Rng = ctx.rng
+            let pick: u64 = rng_spark.choice_index(e.spark_pool.symbols.len())
+            ctx.rng = rng_spark
+            let chosen: str = e.spark_pool.symbols[pick].clone()
+            let particle: u32 = ctx.add_character(chosen, e.spark_pool.coord)
+            thunderstorm_initialize_spark_cached(
+                mut e, mut ctx, particle, spark_gradient.spectrum.view_of(), spark_glow_time,
+            )
+            e.spark_pool.particles.push(particle)
+            e.spark_pool.available.push(particle)
+            spi += 1u64
+        }
         e.storm_start_time = ctx.now_monotonic()
 
         let final_gradient: Gradient = match Gradient.new(
@@ -720,7 +1139,11 @@ impl Effect for Thunderstorm {
         thunderstorm_build_strike_characters(mut e, mut ctx, 200u64)
 
         let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        let always_pre: bool = ctx.config.existing_color_handling is ExistingColorHandling.Always
         let dynamic_neutral_gray: Color = thunderstorm_hex_or("808080")
+        let template_cache: Map<ThunderTemplateKey, u64> = Map.new<ThunderTemplateKey, u64>()
+        let templates: Vec<ThunderTemplateVis> = []
+        let gradient_cache: Vec<ThunderGradientSet> = []
         let all_chars: Vec<u32> = ctx.get_characters(
             CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
         )
@@ -759,7 +1182,10 @@ impl Effect for Thunderstorm {
                 .Some(c) => c,
                 .None => return thunderstorm_error_other("storm fg missing"),
             }
+            let char_no_color: bool = ctx.arena[idx].animation.no_color
+            let char_use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
 
+            if dynamic || (always_pre && uses_pre) {
             // post-strike glow and cool scene
             let glow_fg_gradient: Gradient = match Gradient.with_steps(
                 [e.config.glowing_text_color, storm_fg_color], 7i64, false,
@@ -879,6 +1305,81 @@ impl Effect for Thunderstorm {
                 }
                 fli += 1u64
             }
+            } else {
+                let key = ThunderTemplateKey { color: visible_fg_color, symbol: input_symbol.clone() }
+                let tpl_idx: u64 = match template_cache.lookup(key) {
+                    .Some(v) => v,
+                    .None => {
+                        let gidx_found: Option<u64> = .None
+                        let gi: u64 = 0u64
+                        while gi < gradient_cache.len() {
+                            if gradient_cache[gi].color == visible_fg_color {
+                                gidx_found = .Some(gi)
+                                break
+                            }
+                            gi += 1u64
+                        }
+                        let gidx: u64 = match gidx_found {
+                            .Some(v) => v,
+                            .None => {
+                                let glow_gradient: Gradient = Gradient.with_steps(
+                                    [e.config.glowing_text_color, storm_fg_color], 7i64, false,
+                                ) ?? Gradient { spectrum: [] }
+                                let fade_gradient: Gradient = Gradient.with_steps(
+                                    [visible_fg_color, storm_fg_color], 7i64, false,
+                                ) ?? Gradient { spectrum: [] }
+                                let flash_color: Color = adjust_color_brightness(visible_fg_color, 1.7)
+                                let flash_gradient: Gradient = Gradient.with_steps(
+                                    [storm_fg_color, flash_color], 7i64, true,
+                                ) ?? Gradient { spectrum: [] }
+                                let new_g: u64 = gradient_cache.len()
+                                gradient_cache.push(ThunderGradientSet {
+                                    color: visible_fg_color,
+                                    glow: glow_gradient.spectrum,
+                                    fade: fade_gradient.spectrum,
+                                    flash: flash_gradient.spectrum,
+                                })
+                                new_g
+                            }
+                        }
+                        let fade_ids: Vec<u32> = thunderstorm_fg_visual_ids(
+                            mut ctx, input_symbol.clone(),
+                            gradient_cache[gidx].fade.view_of(),
+                            char_no_color, char_use_xterm,
+                        )
+                        let tpl: ThunderTemplateVis = ThunderTemplateVis {
+                            glow: [],
+                            fade: fade_ids,
+                            flash: [],
+                        }
+                        let new_idx: u64 = templates.len()
+                        templates.push(tpl)
+                        let insert_key = ThunderTemplateKey {
+                            color: visible_fg_color, symbol: input_symbol.clone(),
+                        }
+                        template_cache.insert(insert_key, new_idx)
+                        new_idx
+                    }
+                }
+                let glow_scene: Scene = Scene.new(
+                    "glow", false, .None, .None, char_no_color, char_use_xterm,
+                )
+                let fade_scene: Scene = thunderstorm_scene_lean(
+                    "fade", templates[tpl_idx].fade.view_of(), 12i64,
+                    char_no_color, char_use_xterm,
+                )
+                let unfade_scene: Scene = Scene.new(
+                    "unfade", false, .None, .None, char_no_color, char_use_xterm,
+                )
+                let flash_scene: Scene = Scene.new(
+                    "flash", false, .None, .None, char_no_color, char_use_xterm,
+                )
+                ctx.arena[idx].animation.scenes.reserve(4u64)
+                ctx.arena[idx].animation.scenes.push(glow_scene)
+                ctx.arena[idx].animation.scenes.push(fade_scene)
+                ctx.arena[idx].animation.scenes.push(unfade_scene)
+                ctx.arena[idx].animation.scenes.push(flash_scene)
+            }
             ctx.set_character_visibility(id, true)
             ci += 1u64
         }
@@ -886,6 +1387,10 @@ impl Effect for Thunderstorm {
         if all_chars.len() == 0u64 {
             return thunderstorm_error_other("no characters")
         }
+        e.final_mapping = mapping
+        e.templates = templates
+        e.template_cache = template_cache
+        e.gradient_cache = gradient_cache
         let reference_char: u32 = all_chars[0u64]
         if !ctx.register_event(
             reference_char, Event.SceneComplete, CallerKey.Scene("fade"),
@@ -893,6 +1398,7 @@ impl Effect for Thunderstorm {
         ) {
             return thunderstorm_error_other("fade_complete registration failed")
         }
+        e.text_chars = all_chars
         .None
     }
 
@@ -919,13 +1425,10 @@ impl Effect for Thunderstorm {
                 if e.strike_in_progress {
                     thunderstorm_step_lightning_strike(mut e, mut ctx)
                 }
-                let pgi: u64 = 0u64
-                while pgi < e.pending_glow_chars.len() {
-                    let glow_char: u32 = e.pending_glow_chars[pgi]
-                    ctx.active_insert(glow_char)
-                    pgi += 1u64
+                if e.pending_glow_chars.len() > 0u64 {
+                    thunderstorm_active_merge(mut ctx, e.pending_glow_chars.view_of())
+                    e.pending_glow_chars.clear()
                 }
-                e.pending_glow_chars.clear()
                 if ctx.now_monotonic() - e.storm_start_time >= e.config.storm_time.to_f64()
                     && !e.strike_in_progress
                 {

@@ -18,15 +18,6 @@ priv fn rings_color_params(colors: ColorPair) -> VisualParams {
     p
 }
 
-priv fn rings_contains(ids: [u32], id: u32) -> bool {
-    let i: u64 = 0u64
-    while i < ids.len() {
-        if ids[i] == id { return true }
-        i += 1u64
-    }
-    false
-}
-
 pub struct RingsConfig {
     pub ring_colors: Vec<Color>
     pub ring_gap: f64
@@ -146,126 +137,190 @@ fn rings_make_disperse_waypoints(
     path_id
 }
 
-/// Ring.add_character.
-fn rings_add_character(
-    mut e: Rings, mut ctx: EngineCtx, ring_idx: u64, id: u32, clockwise: bool,
-) -> Option<EngineError> {
+/// Create the "gradient"/"disperse" scene for `id` with `new_scene`'s exact
+/// preexisting-color fields (ring characters already have their "0" scene).
+fn rings_new_ring_scene(
+    mut ctx: EngineCtx, id: u32, scene_id: str, uses_pre: bool,
+) -> Scene {
+    let no_color: bool = ctx.arena[id.to_u64()].animation.no_color
+    let xterm: bool = ctx.arena[id.to_u64()].animation.use_xterm_colors
+    let handling: ExistingColorHandling =
+        ctx.arena[id.to_u64()].animation.existing_color_handling
+    let input_fg: Option<Color> = ctx.arena[id.to_u64()].animation.input_fg_color
+    let input_bg: Option<Color> = ctx.arena[id.to_u64()].animation.input_bg_color
+    let input_bold: bool = ctx.arena[id.to_u64()].animation.input_bold
+    let scene = Scene.new(scene_id, false, .None, .None, no_color, xterm)
+    if handling is ExistingColorHandling.Always && uses_pre {
+        scene.preexisting_colors = .Some(ColorPair.new(input_fg, input_bg))
+        scene.preexisting_bold = input_bold
+    }
+    scene
+}
+
+/// Scene.apply_gradient for the one-symbol foreground-only case, writing into
+/// a not-yet-installed local scene.
+fn rings_fill_gradient_scene(
+    mut scene: Scene, mut ctx: EngineCtx, input_symbol: str, duration: i64, fg_colors: [Color],
+) -> bool {
+    let count: u64 = fg_colors.len()
+    scene.all_frames.reserve(count)
+    scene.frames.reserve(count)
+    scene.frame_index_map.reserve(count * duration.to_u64())
+    let i: u64 = 0u64
+    while i < count {
+        let params: VisualParams = params_with_colors(ColorPair.new(.Some(fg_colors[i]), .None))
+        if !scene.add_frame(mut ctx.visuals, input_symbol.clone(), duration, params) {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+/// Materialize a ring character's "gradient" or "disperse" scene on first use
+/// (the original build created both eagerly; frames never observe them earlier).
+fn rings_build_ring_scene(
+    mut e: Rings, mut ctx: EngineCtx, ring_idx: u64, id: u32, scene_id: str,
+) -> bool {
+    if ctx.arena[id.to_u64()].animation.scene_index(scene_id) is .Some(_) {
+        return true
+    }
     let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
     let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
     let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
     let ring_color: Color = e.rings[ring_idx].ring_color
     let final_colors: ColorPair = match e.character_final_color_map[id.to_u64()] {
         .Some(c) => c,
+        .None => return false,
+    }
+    let scene = rings_new_ring_scene(mut ctx, id, scene_id, uses_pre)
+    if dynamic {
+        let params: VisualParams = rings_color_params(final_colors)
+        if !scene.add_frame(mut ctx.visuals, input_symbol, 1i64, params) {
+            return false
+        }
+    } else {
+        let final_fg: Color = match final_colors.fg_color {
+            .Some(c) => c,
+            .None => return false,
+        }
+        let is_gradient: bool = scene_id == "gradient"
+        let duration: i64 = if is_gradient { 3i64 } else { 10i64 }
+        let gradient: Gradient = if is_gradient {
+            match Gradient.with_steps([final_fg, ring_color], 8i64, false) {
+                .Some(g) => g,
+                .None => return false,
+            }
+        } else {
+            match Gradient.with_steps([ring_color, final_fg], 8i64, false) {
+                .Some(g) => g,
+                .None => return false,
+            }
+        }
+        if !rings_fill_gradient_scene(
+            mut scene, mut ctx, input_symbol, duration, gradient.spectrum,
+        ) {
+            return false
+        }
+    }
+    ctx.arena[id.to_u64()].animation.scenes.push(scene)
+    true
+}
+
+/// Ring.add_character.
+fn rings_add_character(
+    mut e: Rings, mut ctx: EngineCtx, ring_idx: u64, id: u32, clockwise: bool,
+) -> Option<EngineError> {
+    match e.character_final_color_map[id.to_u64()] {
+        .Some(_) => {},
         .None => return rings_error_other("gradient mapping fg"),
     }
-
-    // make gradient scene
-    let gradient_scn: str = ctx.new_scene(id, false, .None, .None, "gradient", uses_pre)
-    if dynamic {
-        let params: VisualParams = rings_color_params(final_colors)
-        if !ctx.add_frame(id, gradient_scn.clone(), input_symbol.clone(), 1i64, params) {
-            return rings_error_other("add_frame failed")
-        }
+    // Rotation paths and scenes are deferred until first use; validate what
+    // the eager build would have rejected.
+    let coord_count: u64 = if clockwise {
+        e.rings[ring_idx].clockwise_coords.len()
     } else {
-        let final_fg: Color = match final_colors.fg_color {
-            .Some(c) => c,
-            .None => return rings_error_other("gradient mapping fg"),
-        }
-        let char_gradient: Gradient = match Gradient.with_steps([final_fg, ring_color], 8i64, false) {
-            .Some(g) => g,
-            .None => return rings_error_other("invalid gradient"),
-        }
-        let symbols: Vec<str> = [input_symbol.clone()].to_vec()
-        if !ctx.apply_gradient(
-            id, gradient_scn.clone(), symbols, 3i64, char_gradient.spectrum, [],
-        ) {
-            return rings_error_other("apply_gradient failed")
-        }
+        e.rings[ring_idx].counter_clockwise_coords.len()
     }
-
-    // make rotation waypoints
-    let ring_paths: Vec<str> = []
-    let character_starting_index: u64 = e.rings[ring_idx].characters.len()
-    let coords: Vec<Coord> = if clockwise {
-        e.rings[ring_idx].clockwise_coords.clone()
-    } else {
-        e.rings[ring_idx].counter_clockwise_coords.clone()
+    if coord_count == 0u64 { return rings_error_other("ring has no waypoints") }
+    if e.rings[ring_idx].rotation_speed <= 0.0 {
+        return rings_error_other("duplicate ring path id")
     }
-    let rotated: Vec<Coord> = []
-    let ri: u64 = character_starting_index
-    while ri < coords.len() {
-        rotated.push(coords[ri])
-        ri += 1u64
-    }
-    ri = 0u64
-    while ri < character_starting_index && ri < coords.len() {
-        rotated.push(coords[ri])
-        ri += 1u64
-    }
-    let speed: f64 = e.rings[ring_idx].rotation_speed
-    let ci: u64 = 0u64
-    while ci < rotated.len() {
-        let coord: Coord = rotated[ci]
-        let path_id_in: str = "${ring_paths.len()}"
-        let path_id: str = match ctx.arena[id.to_u64()].motion.new_path(
-            speed, .None, .None, 0i64, false, path_id_in,
-        ) {
-            .Some(p) => p,
-            .None => return rings_error_other("duplicate ring path id"),
-        }
-        let pidx: u64 = match ctx.arena[id.to_u64()].motion.path_index(path_id.clone()) {
-            .Some(v) => v,
-            .None => return rings_error_other("ring path disappeared"),
-        }
-        let waypoint_id: str = "${ctx.arena[id.to_u64()].motion.paths[pidx].waypoints.len()}"
-        let wp_opt: Option<Waypoint> = ctx.arena[id.to_u64()].motion.paths[pidx].new_waypoint(
-            coord, [], waypoint_id,
-        )
-        if wp_opt is .None { return rings_error_other("duplicate waypoint id") }
-        ring_paths.push(path_id)
-        ci += 1u64
-    }
-    if ring_paths.len() == 0u64 { return rings_error_other("ring has no waypoints") }
-    e.rings[ring_idx].character_last_ring_path.push((id, ring_paths[0].clone()))
-
-    // make disperse scene
-    let disperse_scn: str = ctx.new_scene(id, false, .None, .None, "disperse", uses_pre)
-    if dynamic {
-        let params: VisualParams = rings_color_params(final_colors)
-        if !ctx.add_frame(id, disperse_scn.clone(), input_symbol.clone(), 1i64, params) {
-            return rings_error_other("add_frame failed")
-        }
-    } else {
-        let final_fg: Color = match final_colors.fg_color {
-            .Some(c) => c,
-            .None => return rings_error_other("gradient mapping fg"),
-        }
-        let disperse_gradient: Gradient = match Gradient.with_steps(
-            [ring_color, final_fg], 8i64, false,
-        ) {
-            .Some(g) => g,
-            .None => return rings_error_other("invalid gradient"),
-        }
-        let symbols: Vec<str> = [input_symbol.clone()].to_vec()
-        if !ctx.apply_gradient(
-            id, disperse_scn.clone(), symbols, 10i64, disperse_gradient.spectrum, [],
-        ) {
-            return rings_error_other("apply_gradient failed")
-        }
-    }
-    if !ctx.chain_paths(id, ring_paths, true) {
-        return rings_error_other("chain_paths failed")
-    }
+    e.rings[ring_idx].character_last_ring_path.push((id, "r0"))
     e.rings[ring_idx].characters.push(id)
     .None
 }
 
+/// Lazily materialize a ring character's rotation paths ("r0".."rN-1") and
+/// their looped PathComplete chain exactly as Ring.add_character would have.
+fn rings_create_ring_paths(
+    mut e: Rings, mut ctx: EngineCtx, ring_idx: u64, id: u32, char_pos: u64,
+) {
+    let clockwise: bool = ring_idx % 2u64 == 1u64
+    let coord_count: u64 = if clockwise {
+        e.rings[ring_idx].clockwise_coords.len()
+    } else {
+        e.rings[ring_idx].counter_clockwise_coords.len()
+    }
+    let speed: f64 = e.rings[ring_idx].rotation_speed
+    let prev_pid: str = ""
+    let ci: u64 = 0u64
+    while ci < coord_count {
+        let raw: u64 = char_pos + ci
+        let src_idx: u64 = if raw < coord_count {
+            raw
+        } else if char_pos >= coord_count {
+            ci
+        } else {
+            raw - coord_count
+        }
+        let coord: Coord = if clockwise {
+            e.rings[ring_idx].clockwise_coords[src_idx]
+        } else {
+            e.rings[ring_idx].counter_clockwise_coords[src_idx]
+        }
+        let pid: str = "r${ci}"
+        let waypoints: Vec<Waypoint> = []
+        waypoints.push(Waypoint { waypoint_id: "0", coord: coord, bezier_control: [] })
+        let new_path: Path = Path {
+            path_id: pid.clone(), waypoint_ids_dense: false, speed: speed, ease: .None, layer: .None,
+            hold_time: 0i64, loop_: false, segments: [], waypoints: waypoints,
+            total_distance: 0.0, current_step: 0i64, max_steps: 0i64,
+            hold_time_remaining: 0i64, last_distance_reached: 0.0,
+            origin_segment: .None, origin_waypoint: .None,
+        }
+        ctx.arena[id.to_u64()].motion.paths.push(new_path)
+        if ci > 0u64 {
+            let ev: RegisteredEvent = RegisteredEvent {
+                event: Event.PathComplete,
+                caller: CallerKey.Path(prev_pid.clone()),
+                actions: [EventAction.ActivatePath(pid.clone())].to_vec(),
+            }
+            ctx.arena[id.to_u64()].event_handler.registered_events.push(ev)
+        }
+        prev_pid = pid
+        ci += 1u64
+    }
+    if coord_count >= 2u64 {
+        let ev: RegisteredEvent = RegisteredEvent {
+            event: Event.PathComplete,
+            caller: CallerKey.Path(prev_pid),
+            actions: [EventAction.ActivatePath("r0")].to_vec(),
+        }
+        ctx.arena[id.to_u64()].event_handler.registered_events.push(ev)
+        let sub: u8 = ctx.arena[id.to_u64()].event_handler.subscribed | event_bit(Event.PathComplete)
+        ctx.arena[id.to_u64()].event_handler.subscribed = sub
+    }
+}
+
 /// Ring.spin for one ring.
 fn rings_ring_spin(mut e: Rings, mut ctx: EngineCtx, ring_idx: u64) {
-    let characters: Vec<u32> = e.rings[ring_idx].characters.clone()
     let ci: u64 = 0u64
-    while ci < characters.len() {
-        let id: u32 = characters[ci]
+    while ci < e.rings[ring_idx].characters.len() {
+        let id: u32 = e.rings[ring_idx].characters[ci]
+        if ctx.arena[id.to_u64()].motion.path_index("r0") is .None {
+            rings_create_ring_paths(mut e, mut ctx, ring_idx, id, ci)
+        }
         let last_ring_path: str = ""
         let entries: u64 = e.rings[ring_idx].character_last_ring_path.len()
         let li: u64 = 0u64
@@ -315,6 +370,7 @@ fn rings_ring_spin(mut e: Rings, mut ctx: EngineCtx, ring_idx: u64) {
             CallerKey.Path(condense_path.clone()),
             EventAction.ActivatePath(last_ring_path),
         )
+        let _ = rings_build_ring_scene(mut e, mut ctx, ring_idx, id, "gradient")
         EngineCtx.activate_path<Rings>(mut ctx, mut e, id, condense_path)
         EngineCtx.activate_scene<Rings>(mut ctx, mut e, id, "gradient")
         ci += 1u64
@@ -329,7 +385,7 @@ fn rings_ring_disperse(mut e: Rings, mut ctx: EngineCtx, ring_idx: u64) {
     while ci < characters.len() {
         let id: u32 = characters[ci]
         let current_coord: Coord = ctx.arena[id.to_u64()].motion.current_coord
-        let last_path: str = "0"
+        let last_path: str = "r0"
         if ctx.arena[id.to_u64()].motion.active_path is .Some(active) {
             last_path = active.clone()
         }
@@ -412,27 +468,41 @@ impl Effect for Rings {
                 }
             }
             e.character_final_color_map[id.to_u64()] = .Some(final_colors)
-            let start_scn: str = ctx.new_scene(id, false, .None, .None, "", uses_pre)
+            // Start scene is always the character's first scene, id "0".
+            let anim_no_color: bool = ctx.arena[id.to_u64()].animation.no_color
+            let anim_xterm: bool = ctx.arena[id.to_u64()].animation.use_xterm_colors
+            let anim_handling: ExistingColorHandling =
+                ctx.arena[id.to_u64()].animation.existing_color_handling
+            let anim_bold: bool = ctx.arena[id.to_u64()].animation.input_bold
+            let new_scene = Scene.new(
+                "0", false, .None, .None, anim_no_color, anim_xterm,
+            )
+            if anim_handling is ExistingColorHandling.Always && uses_pre {
+                new_scene.preexisting_colors = .Some(ColorPair.new(input_fg, input_bg))
+                new_scene.preexisting_bold = anim_bold
+            }
+            ctx.arena[id.to_u64()].animation.scenes.push(new_scene)
             let start_params: VisualParams = rings_color_params(final_colors)
-            if !ctx.add_frame(id, start_scn.clone(), input_symbol, 1i64, start_params) {
+            if !ctx.arena[id.to_u64()].animation.scenes[0u64].add_frame(
+                mut ctx.visuals, input_symbol.clone(), 1i64, start_params,
+            ) {
                 return rings_error_other("add_frame failed")
             }
-            let home_path_opt: Option<str> = ctx.arena[id.to_u64()].motion.new_path(
-                0.8, .Some(Easing.OutQuad), .None, 0i64, false, "home",
-            )
-            let home_path: str = match home_path_opt {
-                .Some(p) => p,
-                .None => return rings_error_other("could not create home path"),
+            let start_vis: u32 = ctx.arena[id.to_u64()].animation.scenes[0u64].all_frames[0u64].visual
+            ctx.arena[id.to_u64()].animation.active_scene = .Some("0")
+            ctx.arena[id.to_u64()].animation.active_scene_slot = .Some(0u64)
+            ctx.arena[id.to_u64()].animation.active_scene_current_step = 0i64
+            ctx.arena[id.to_u64()].animation.current_character_visual = start_vis
+            let home_waypoints: Vec<Waypoint> = []
+            home_waypoints.push(Waypoint { waypoint_id: "0", coord: input_coord, bezier_control: [] })
+            let home_path: Path = Path {
+                path_id: "home", waypoint_ids_dense: false, speed: 0.8, ease: .Some(Easing.OutQuad), layer: .None,
+                hold_time: 0i64, loop_: false, segments: [], waypoints: home_waypoints,
+                total_distance: 0.0, current_step: 0i64, max_steps: 0i64,
+                hold_time_remaining: 0i64, last_distance_reached: 0.0,
+                origin_segment: .None, origin_waypoint: .None,
             }
-            let hpidx: u64 = match ctx.arena[id.to_u64()].motion.path_index(home_path.clone()) {
-                .Some(v) => v,
-                .None => return rings_error_other("home path disappeared"),
-            }
-            let home_wp: Option<Waypoint> = ctx.arena[id.to_u64()].motion.paths[hpidx].new_waypoint(
-                input_coord, [], "",
-            )
-            if home_wp is .None { return rings_error_other("duplicate home waypoint") }
-            EngineCtx.activate_scene<Rings>(mut ctx, mut e, id, start_scn)
+            ctx.arena[id.to_u64()].motion.paths.push(home_path)
             ctx.set_character_visibility(id, true)
             pending_chars.push(id)
             ci += 1u64
@@ -483,7 +553,7 @@ impl Effect for Rings {
         e.rings = rings
 
         // assign characters to rings
-        let ring_chars: Vec<u32> = []
+        let is_ring: Vec<bool> = Vec.filled<bool>(ctx.arena.len(), false)
         let next_pending: u64 = 0u64
         let ring_count: u64 = e.rings.len()
         let ridx: u64 = 0u64
@@ -499,7 +569,7 @@ impl Effect for Rings {
                         .Some(err) => return .Some(err),
                         .None => {},
                     }
-                    ring_chars.push(next_character)
+                    is_ring[next_character.to_u64()] = true
                 }
                 k += 1u64
             }
@@ -507,43 +577,36 @@ impl Effect for Rings {
         }
 
         // make external waypoints for characters not in rings
-        let external_chars: Vec<u32> = ctx.get_characters(
-            CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
-        )
         let ei: u64 = 0u64
-        while ei < external_chars.len() {
-            let id: u32 = external_chars[ei]
-            if rings_contains(ring_chars, id) {
+        while ei < characters.len() {
+            let id: u32 = characters[ei]
+            if is_ring[id.to_u64()] {
                 ei += 1u64
                 continue
             }
             let coord_rng: Rng = ctx.rng
             let external_coord: Coord = ctx.canvas.random_coord(mut coord_rng, true, false)
             ctx.rng = coord_rng
-            let external_path_opt: Option<str> = ctx.arena[id.to_u64()].motion.new_path(
-                0.8, .Some(Easing.OutSine), .None, 0i64, false, "external",
-            )
-            let external_path: str = match external_path_opt {
-                .Some(p) => p,
-                .None => return rings_error_other("could not create external path"),
+            let external_waypoints: Vec<Waypoint> = []
+            external_waypoints.push(Waypoint { waypoint_id: "0", coord: external_coord, bezier_control: [] })
+            let external_path: Path = Path {
+                path_id: "external", waypoint_ids_dense: false, speed: 0.8, ease: .Some(Easing.OutSine), layer: .None,
+                hold_time: 0i64, loop_: false, segments: [], waypoints: external_waypoints,
+                total_distance: 0.0, current_step: 0i64, max_steps: 0i64,
+                hold_time_remaining: 0i64, last_distance_reached: 0.0,
+                origin_segment: .None, origin_waypoint: .None,
             }
-            let xpidx: u64 = match ctx.arena[id.to_u64()].motion.path_index(external_path.clone()) {
-                .Some(v) => v,
-                .None => return rings_error_other("external path disappeared"),
-            }
-            let ext_wp: Option<Waypoint> = ctx.arena[id.to_u64()].motion.paths[xpidx].new_waypoint(
-                external_coord, [], "",
-            )
-            if ext_wp is .None { return rings_error_other("duplicate external waypoint") }
+            ctx.arena[id.to_u64()].motion.paths.push(external_path)
             e.non_ring_chars.push(id)
-            if !ctx.register_event(
-                id,
-                Event.PathComplete,
-                CallerKey.Path("external"),
-                EventAction.Callback(EffectCallback { id: 0u32, args: [] }),
-            ) {
-                return rings_error_other("register_event failed")
+            let ext_event: RegisteredEvent = RegisteredEvent {
+                event: Event.PathComplete,
+                caller: CallerKey.Path("external"),
+                actions: [EventAction.Callback(EffectCallback { id: 0u32, args: [] })].to_vec(),
             }
+            ctx.arena[id.to_u64()].event_handler.registered_events.push(ext_event)
+            let sub: u8 = ctx.arena[id.to_u64()].event_handler.subscribed
+                | event_bit(Event.PathComplete)
+            ctx.arena[id.to_u64()].event_handler.subscribed = sub
             ei += 1u64
         }
         e.phase = RingsPhase.Start
@@ -577,13 +640,12 @@ impl Effect for Rings {
                         let ci: u64 = 0u64
                         while ci < characters.len() {
                             let id: u32 = characters[ci]
-                            let ring_start_coord: Coord =
-                                match ctx.arena[id.to_u64()].motion.path_index("0") {
-                                    .Some(si) => ctx.arena[id.to_u64()].motion.paths[si]
-                                        .waypoints[0]
-                                        .coord,
-                                    .None => ctx.arena[id.to_u64()].motion.current_coord,
-                                }
+                            let clockwise: bool = ridx % 2u64 == 1u64
+                            let ring_start_coord: Coord = if clockwise {
+                                e.rings[ridx].clockwise_coords[ci]
+                            } else {
+                                e.rings[ridx].counter_clockwise_coords[ci]
+                            }
                             let disperse_path: str = rings_make_disperse_waypoints(
                                 mut ctx, e.ring_gap, id, ring_start_coord,
                             )
@@ -620,6 +682,9 @@ impl Effect for Rings {
                                     Event.PathComplete,
                                     CallerKey.Path(initial_path.clone()),
                                     EventAction.ActivatePath(disperse_path),
+                                )
+                                let _ = rings_build_ring_scene(
+                                    mut e, mut ctx, ridx, id, "disperse",
                                 )
                                 EngineCtx.activate_scene<Rings>(
                                     mut ctx, mut e, id, "disperse",

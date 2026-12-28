@@ -52,6 +52,20 @@ pub struct Spotlights {
     searching: bool
     expanding: bool
     complete: bool
+    /// Dense row-major input grid: `(row - 1) * grid_width + (column - 1)` ->
+    /// input character id + 1, or 0 when the cell has no spotlightable input
+    /// character. Mirrors `get_character_by_input_coord` + `is_spotlightable`.
+    coord_ids: Vec<u32>
+    grid_width: i64
+    grid_height: i64
+    /// Per-frame membership generation stamps for illuminated ids.
+    marks: Vec<u32>
+    mark_gen: u32
+    /// Cached ellipse half-heights per column offset for `circle_range`.
+    circle_half_heights: Vec<i64>
+    circle_range: i64
+    /// Cached spotlight current coords for the frame.
+    spot_coords: Vec<Coord>
 }
 
 pub fn Spotlights.new(config: SpotlightsConfig) -> Spotlights {
@@ -67,31 +81,15 @@ pub fn Spotlights.new(config: SpotlightsConfig) -> Spotlights {
         searching: true,
         expanding: false,
         complete: false,
+        coord_ids: [],
+        grid_width: 0i64,
+        grid_height: 0i64,
+        marks: [],
+        mark_gen: 0u32,
+        circle_half_heights: [],
+        circle_range: 0i64,
+        spot_coords: [],
     }
-}
-
-/// Sorted-unique set insert matching ActiveCharacters ascending iteration.
-priv fn spotlights_sorted_insert(mut xs: Vec<u32>, id: u32) {
-    let i: u64 = 0u64
-    while i < xs.len() {
-        if xs[i] == id { return }
-        if xs[i] > id {
-            let _ = xs.insert(i, id) ?? ()
-            return
-        }
-        i += 1u64
-    }
-    xs.push(id)
-}
-
-priv fn spotlights_sorted_contains(xs: [u32], id: u32) -> bool {
-    let i: u64 = 0u64
-    while i < xs.len() {
-        if xs[i] == id { return true }
-        if xs[i] > id { return false }
-        i += 1u64
-    }
-    false
 }
 
 priv fn spotlights_adjust_color_pair_brightness(colors: ColorPair, brightness_factor: f64) -> ColorPair {
@@ -106,14 +104,30 @@ priv fn spotlights_adjust_color_pair_brightness(colors: ColorPair, brightness_fa
     ColorPair.new(fg, bg)
 }
 
+/// Apply an appearance only when the char's current visual does not already
+/// carry `colors`. `Animation.set_appearance` is a pure intern of the symbol,
+/// params and colors, so skipping a duplicate is state-identical.
+priv fn spotlights_apply_appearance(mut ctx: EngineCtx, id: u32, colors: ColorPair) {
+    let vis_id: u32 = ctx.arena[id.to_u64()].animation.current_character_visual
+    let vi: u64 = vis_id.to_u64()
+    let same: bool = if vi < ctx.visuals.visuals.len() {
+        match ctx.visuals.visuals[vi].params.colors {
+            .Some(c) => c == colors,
+            .None => false,
+        }
+    } else {
+        false
+    }
+    if same { return }
+    let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
+    let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+    ctx.set_appearance(id, input_symbol, uses_pre, .None, .Some(colors))
+}
+
 priv fn spotlights_has_input_colors(ctx: EngineCtx, id: u32) -> bool {
     let fg: Option<Color> = ctx.arena[id.to_u64()].animation.input_fg_color
     let bg: Option<Color> = ctx.arena[id.to_u64()].animation.input_bg_color
     fg is .Some(_) || bg is .Some(_)
-}
-
-priv fn spotlights_is_spotlightable(ctx: EngineCtx, id: u32) -> bool {
-    ctx.arena[id.to_u64()].input_symbol != " " || spotlights_has_input_colors(ctx, id)
 }
 
 priv fn spotlights_get_expand_color_override(expanding: bool, ctx: EngineCtx, id: u32) -> Option<ColorPair> {
@@ -146,7 +160,7 @@ priv fn spotlights_find_coord_at_minimum_distance(
 }
 
 priv fn spotlights_make_spotlights(
-    mut ctx: EngineCtx, cfg: SpotlightsConfig, num_spotlights: i64,
+    mut ctx: EngineCtx, search_speed_range: (f64, f64), num_spotlights: i64,
 ) -> Option<Vec<u32>> {
     let spotlights: Vec<u32> = []
     let minimum_distance: i64 = floor_div(ctx.canvas.right, 4i64)
@@ -179,7 +193,7 @@ priv fn spotlights_make_spotlights(
         while ci < target_coords.len() {
             let coord: Coord = target_coords[ci]
             let rng_speed: Rng = ctx.rng
-            let speed: f64 = rng_speed.uniform(cfg.search_speed_range.0, cfg.search_speed_range.1)
+            let speed: f64 = rng_speed.uniform(search_speed_range.0, search_speed_range.1)
             ctx.rng = rng_speed
             let plen: u64 = paths.len()
             let path_id_in: str = "${plen}"
@@ -226,33 +240,107 @@ priv fn spotlights_make_spotlights(
     .Some(spotlights)
 }
 
+priv fn spotlights_build_circle_half_heights(mut e: Spotlights, diameter: i64) {
+    e.circle_half_heights.clear()
+    e.circle_range = diameter
+    if diameter == 0i64 { return }
+    let diameter_f: f64 = diameter.to_f64()
+    let a_squared: f64 = diameter_f.pow(2.0)
+    let b_squared: f64 = (diameter_f / 2.0).pow(2.0)
+    let dx: i64 = -diameter
+    while dx <= diameter {
+        let x_component: f64 = dx.to_f64().pow(2.0) / a_squared
+        let max_y_offset: i64 = (b_squared * (1.0 - x_component)).pow(0.5).to_i64()
+        e.circle_half_heights.push(max_y_offset)
+        dx += 1i64
+    }
+}
+
 priv fn spotlights_illuminate_chars(mut e: Spotlights, mut ctx: EngineCtx, range_: i64) {
-    let chars_in_range: Vec<u32> = []
-    let si: u64 = 0u64
-    while si < e.spotlights.len() {
-        let spotlight: u32 = e.spotlights[si]
-        let current_coord: Coord = ctx.arena[spotlight.to_u64()].motion.current_coord
-        let coords: Vec<Coord> = find_coords_in_circle(current_coord, range_)
+    // Advance the membership stamp, clearing on the rare wrap.
+    if e.mark_gen >= 0xFFFF_FFFEu32 {
         let ci: u64 = 0u64
-        while ci < coords.len() {
-            match ctx.get_character_by_input_coord(coords[ci]) {
-                .Some(id) => {
-                    if spotlights_is_spotlightable(ctx, id) {
-                        spotlights_sorted_insert(mut chars_in_range, id)
-                    }
-                }
-                .None => {},
-            }
+        while ci < e.marks.len() {
+            e.marks[ci] = 0u32
             ci += 1u64
         }
+        e.mark_gen = 0u32
+    }
+    e.mark_gen += 1u32
+    let gen: u32 = e.mark_gen
+
+    // Cache spotlight coordinates for this frame (search circles + distance).
+    e.spot_coords.clear()
+    let si: u64 = 0u64
+    while si < e.spotlights.len() {
+        let sid: u32 = e.spotlights[si]
+        e.spot_coords.push(ctx.arena[sid.to_u64()].motion.current_coord)
         si += 1u64
     }
 
-    let old_illuminated: Vec<u32> = e.illuminated_chars.clone()
+    // The ellipse column offsets depend only on range_; reuse across frames.
+    if e.circle_range != range_ {
+        spotlights_build_circle_half_heights(mut e, range_)
+    }
+
+    // Mark every spotlightable input cell covered by any spotlight circle.
+    // Dense grid lookup replaces the O(n) linear coordinate scan; marks give
+    // O(1) dedup/membership while the ascending scan below preserves
+    // ActiveCharacters iteration order.
+    let width_i: i64 = e.grid_width
+    let height_i: i64 = e.grid_height
+    let width_u: u64 = width_i.to_u64()
+    let sct: u64 = 0u64
+    while sct < e.spot_coords.len() {
+        let cur_coord: Coord = e.spot_coords[sct]
+        let h: i64 = cur_coord.column
+        let k: i64 = cur_coord.row
+        if range_ != 0i64 {
+            let dx: i64 = -range_
+            let oi: u64 = 0u64
+            while dx <= range_ {
+                let max_y_offset: i64 = e.circle_half_heights[oi]
+                let x: i64 = h + dx
+                if x >= 1i64 && x <= width_i {
+                    let y0: i64 = k - max_y_offset
+                    let y1: i64 = k + max_y_offset
+                    if y1 >= 1i64 && y0 <= height_i {
+                        let ys: i64 = if y0 > 1i64 { y0 } else { 1i64 }
+                        let ye: i64 = if y1 < height_i { y1 } else { height_i }
+                        let ti: u64 = (ys - 1i64).to_u64() * width_u + (x - 1i64).to_u64()
+                        let row: i64 = ys
+                        while row <= ye {
+                            let v: u32 = e.coord_ids[ti]
+                            if v != 0u32 {
+                                let cid: u32 = v - 1u32
+                                e.marks[cid.to_u64()] = gen
+                            }
+                            ti += width_u
+                            row += 1i64
+                        }
+                    }
+                }
+                oi += 1u64
+                dx += 1i64
+            }
+        }
+        sct += 1u64
+    }
+
+    e.illuminated_scratch.clear()
+    let mi: u64 = 0u64
+    let mark_len: u64 = e.marks.len()
+    while mi < mark_len {
+        if e.marks[mi] == gen {
+            e.illuminated_scratch.push(mi.to_u32())
+        }
+        mi += 1u64
+    }
+
     let oi: u64 = 0u64
-    while oi < old_illuminated.len() {
-        let id: u32 = old_illuminated[oi]
-        if !spotlights_sorted_contains(chars_in_range, id) {
+    while oi < e.illuminated_chars.len() {
+        let id: u32 = e.illuminated_chars[oi]
+        if e.marks[id.to_u64()] != gen {
             let expand_override: Option<ColorPair> = spotlights_get_expand_color_override(
                 e.expanding, ctx, id,
             )
@@ -260,39 +348,55 @@ priv fn spotlights_illuminate_chars(mut e: Spotlights, mut ctx: EngineCtx, range
                 .None => e.character_dark[id.to_u64()],
                 .Some(overridden) => overridden,
             }
-            let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
-            let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
-            ctx.set_appearance(id, input_symbol, uses_pre, .None, .Some(colors))
+            spotlights_apply_appearance(mut ctx, id, colors)
         }
         oi += 1u64
     }
 
+    let range_f: f64 = range_.to_f64()
+    let core_threshold: f64 = range_f * (1.0 - e.config.beam_falloff)
+    let falloff_span: f64 = range_f * e.config.beam_falloff
+    let core_far: bool = core_threshold > 0.0
+    let core_far_sq: f64 = core_threshold * core_threshold * (1.0 - 1.0e-10)
     let li: u64 = 0u64
-    while li < chars_in_range.len() {
-        let id: u32 = chars_in_range[li]
+    while li < e.illuminated_scratch.len() {
+        let id: u32 = e.illuminated_scratch[li]
         let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
-        let distance: f64 = std.f64.INFINITY
+        // Compare squared distances (exact for canvas-sized integers) to pick
+        // the nearest spotlight, then take one hypot for the exact value.
+        let near_dx: f64 = 0.0
+        let near_dy: f64 = 0.0
+        let best_sq: f64 = std.f64.INFINITY
         let sdi: u64 = 0u64
-        while sdi < e.spotlights.len() {
-            let sid: u32 = e.spotlights[sdi]
-            let current_coord: Coord = ctx.arena[sid.to_u64()].motion.current_coord
-            let cand: f64 = find_length_of_line(current_coord, input_coord, true)
-            distance = std.f64.min(distance, cand)
+        while sdi < e.spot_coords.len() {
+            let current_coord: Coord = e.spot_coords[sdi]
+            let dx: f64 = (input_coord.column - current_coord.column).to_f64()
+            let dy: f64 = (input_coord.row - current_coord.row).to_f64()
+            let dyr: f64 = 2.0 * dy
+            let sq: f64 = dx * dx + dyr * dyr
+            if sq < best_sq {
+                best_sq = sq
+                near_dx = dx
+                near_dy = dy
+            }
             sdi += 1u64
         }
-        let range_f: f64 = range_.to_f64()
         let adjusted_color: ColorPair = ColorPair.default()
-        if distance > range_f * (1.0 - e.config.beam_falloff) {
-            let brightness_factor: f64 = std.f64.max(
-                1.0 - (distance - range_f * (1.0 - e.config.beam_falloff))
-                    / (range_f * e.config.beam_falloff),
-                0.2,
-            )
-            adjusted_color = spotlights_adjust_color_pair_brightness(
-                e.character_bright[id.to_u64()], brightness_factor,
-            )
-        } else {
+        if core_far && best_sq < core_far_sq {
             adjusted_color = e.character_bright[id.to_u64()]
+        } else {
+            let distance: f64 = std.f64.hypot(near_dx, 2.0 * near_dy)
+            if distance > core_threshold {
+                let brightness_factor: f64 = std.f64.max(
+                    1.0 - (distance - core_threshold) / falloff_span,
+                    0.2,
+                )
+                adjusted_color = spotlights_adjust_color_pair_brightness(
+                    e.character_bright[id.to_u64()], brightness_factor,
+                )
+            } else {
+                adjusted_color = e.character_bright[id.to_u64()]
+            }
         }
         let expand_override: Option<ColorPair> = spotlights_get_expand_color_override(
             e.expanding, ctx, id,
@@ -301,36 +405,32 @@ priv fn spotlights_illuminate_chars(mut e: Spotlights, mut ctx: EngineCtx, range
             .None => adjusted_color,
             .Some(overridden) => overridden,
         }
-        let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
-        let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
-        ctx.set_appearance(id, input_symbol, uses_pre, .None, .Some(colors))
+        spotlights_apply_appearance(mut ctx, id, colors)
         li += 1u64
     }
 
-    e.illuminated_scratch = old_illuminated
-    e.illuminated_chars = chars_in_range
+    std.mem.swap(mut e.illuminated_scratch, mut e.illuminated_chars)
 }
 
 impl Effect for Spotlights {
     fn build(mut e: Spotlights, mut ctx: EngineCtx) -> Option<EngineError> {
-        let cfg: SpotlightsConfig = e.config.clone()
         let dynamic_neutral_gray: Color = spotlights_hex_or("808080")
         let spotlights: Vec<u32> = match spotlights_make_spotlights(
-            mut ctx, cfg.clone(), cfg.spotlight_count,
+            mut ctx, e.config.search_speed_range, e.config.spotlight_count,
         ) {
             .Some(v) => v,
             .None => return spotlights_error_other("could not make spotlights"),
         }
         e.spotlights = spotlights
         let final_gradient: Gradient = match Gradient.new(
-            cfg.final_gradient_stops.clone(), cfg.final_gradient_steps.clone(), false, false,
+            e.config.final_gradient_stops.clone(), e.config.final_gradient_steps.clone(), false, false,
         ) {
             .Some(g) => g,
             .None => return spotlights_error_other("invalid final gradient"),
         }
         let mapping: CoordColorMap = match final_gradient.build_coordinate_color_mapping(
             ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left, ctx.canvas.text_right,
-            cfg.final_gradient_direction,
+            e.config.final_gradient_direction,
         ) {
             .Some(m) => m,
             .None => return spotlights_error_other("invalid gradient mapping"),
@@ -341,10 +441,20 @@ impl Effect for Spotlights {
         )
         e.character_bright = Vec.filled<ColorPair>(ctx.arena.len(), ColorPair.default())
         e.character_dark = Vec.filled<ColorPair>(ctx.arena.len(), ColorPair.default())
+        e.grid_width = ctx.canvas.right
+        e.grid_height = ctx.canvas.top
+        let grid_w_u: u64 = ctx.canvas.right.to_u64()
+        let grid_len: u64 = grid_w_u * ctx.canvas.top.to_u64()
+        e.coord_ids = Vec.filled<u32>(grid_len, 0u32)
+        e.marks = Vec.filled<u32>(ctx.arena.len(), 0u32)
+        e.mark_gen = 0u32
         let i: u64 = 0u64
         while i < characters.len() {
             let id: u32 = characters[i]
             let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+            let gidx: u64 = (input_coord.row - 1i64).to_u64() * grid_w_u
+                + (input_coord.column - 1i64).to_u64()
+            e.coord_ids[gidx] = id + 1u32
             let input_fg: Option<Color> = ctx.arena[id.to_u64()].animation.input_fg_color
             let input_bg: Option<Color> = ctx.arena[id.to_u64()].animation.input_bg_color
             let bright_pair: ColorPair = ColorPair.default()
@@ -391,17 +501,16 @@ impl Effect for Spotlights {
         }
         let smallest_dimension: i64 = std.num.min(ctx.canvas.right, ctx.canvas.top)
         let smallest_f: f64 = smallest_dimension.to_f64()
-        let floored: f64 = std.f64.floor(smallest_f / cfg.beam_width_ratio)
+        let floored: f64 = std.f64.floor(smallest_f / e.config.beam_width_ratio)
         let bounded: f64 = std.f64.min(floored, smallest_f)
         e.illuminate_range = std.num.max(bounded.to_i64(), 1i64)
-        e.search_duration = cfg.search_duration
+        e.search_duration = e.config.search_duration
         e.searching = true
         e.expanding = false
         e.complete = false
-        let ids: Vec<u32> = e.spotlights.clone()
         let ai: u64 = 0u64
-        while ai < ids.len() {
-            let spotlight: u32 = ids[ai]
+        while ai < e.spotlights.len() {
+            let spotlight: u32 = e.spotlights[ai]
             EngineCtx.activate_path<Spotlights>(mut ctx, mut e, spotlight, "0")
             ctx.active_insert(spotlight)
             ai += 1u64
@@ -416,10 +525,9 @@ impl Effect for Spotlights {
             if e.searching {
                 e.search_duration -= 1i64
                 if e.search_duration == 0i64 {
-                    let ids: Vec<u32> = e.spotlights.clone()
                     let ai: u64 = 0u64
-                    while ai < ids.len() {
-                        let spotlight: u32 = ids[ai]
+                    while ai < e.spotlights.len() {
+                        let spotlight: u32 = e.spotlights[ai]
                         EngineCtx.activate_path<Spotlights>(mut ctx, mut e, spotlight, "center")
                         ai += 1u64
                     }

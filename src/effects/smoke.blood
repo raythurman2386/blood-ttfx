@@ -1,0 +1,732 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// smoke, ported from ttfx legacy `src/effects/smoke.rs` (MIT), itself ported
+/// from TerminalTextEffects (MIT).
+///
+/// RNG order mirrors SmokeIterator.__init__: PrimsWeighted construction
+/// (random starting coord + one randint(0, 99) weight per character over
+/// input+inner+outer fill), then the BreadthFirst starting-coord draw, then
+/// build() runs PrimsWeighted to completion. next_frame consumes no RNG.
+namespace ttfx
+
+pub struct SmokeConfig {
+    pub starting_color: Color
+    pub smoke_symbols: Vec<str>
+    pub smoke_gradient_stops: Vec<Color>
+    pub use_whole_canvas: bool
+    pub final_gradient_stops: Vec<Color>
+    pub final_gradient_steps: Vec<i64>
+    pub final_gradient_direction: GradientDirection
+}
+
+pub fn SmokeConfig.default() -> SmokeConfig {
+    let symbols: Vec<str> = ["░", "▒", "▓", "▒", "░"].to_vec()
+    let smoke_stops: Vec<Color> = [hex_or("242424"), hex_or("FFFFFF")].to_vec()
+    let final_stops: Vec<Color> = [
+        hex_or("8A008A"), hex_or("00D1FF"), hex_or("FFFFFF"),
+    ].to_vec()
+    SmokeConfig {
+        starting_color: hex_or("7A7A7A"),
+        smoke_symbols: symbols,
+        smoke_gradient_stops: smoke_stops,
+        use_whole_canvas: false,
+        final_gradient_stops: final_stops,
+        final_gradient_steps: [12i64].to_vec(),
+        final_gradient_direction: GradientDirection.Vertical,
+    }
+}
+
+@derive(std.Eq, std.Hash)
+priv struct SmokePaintKey {
+    color: Color
+    symbol: str
+}
+
+/// Local equivalent of spanning_tree.BreadthFirst: identical link-set
+/// traversal order and explored_last_step sequence, using dense visited flags
+/// and reused frontier buffers instead of Map lookups, Vec::remove(0) and
+/// per-node link clones.
+priv struct SmokeBfs {
+    starting_char: u32
+    frontier: Vec<u32>
+    visited: Vec<u8>
+    explored_last_step: Vec<u32>
+    complete: bool
+}
+
+pub struct Smoke {
+    pub config: SmokeConfig
+    fill_alg: Option<SmokeBfs>
+    final_mapping: CoordColorMap,
+    smoke_template_vis: Vec<u32>,
+    smoke_spectrum: Vec<Color>,
+    paint_cache: Map<SmokePaintKey, u64>,
+    paint_templates: Vec<Vec<u32>>,
+    dynamic: bool,
+}
+
+pub fn SmokeBfs.new(
+    mut ctx: EngineCtx, starting_char: Option<u32>, limit_to_text_boundary: bool,
+) -> Option<SmokeBfs> {
+    let start: u32 = match starting_char {
+        .Some(c) => c,
+        .None => {
+            let rng: Rng = ctx.rng
+            let coord: Coord = ctx.canvas.random_coord(mut rng, false, limit_to_text_boundary)
+            ctx.rng = rng
+            match ctx.get_character_by_input_coord(coord) {
+                .Some(c) => c,
+                .None => return .None,
+            }
+        }
+    }
+    let visited: Vec<u8> = Vec.filled<u8>(ctx.arena.len(), 0u8)
+    visited[start.to_u64()] = 1u8
+    let frontier: Vec<u32> = [start].to_vec()
+    .Some(SmokeBfs {
+        starting_char: start,
+        frontier,
+        visited,
+        explored_last_step: [],
+        complete: false,
+    })
+}
+
+pub fn SmokeBfs.step(mut b: SmokeBfs, ctx: EngineCtx) {
+    b.explored_last_step.clear()
+    if b.frontier.len() == 0u64 {
+        b.complete = true
+        return
+    }
+    let layer_len: u64 = b.frontier.len()
+    let fi: u64 = 0u64
+    while fi < layer_len {
+        let position: u64 = b.frontier[fi].to_u64()
+        let link_len: u64 = ctx.arena[position].links.len()
+        let li: u64 = 0u64
+        while li < link_len {
+            let n: u32 = ctx.arena[position].links[li]
+            let nidx: u64 = n.to_u64()
+            if b.visited[nidx] == 0u8 {
+                b.visited[nidx] = 1u8
+                b.explored_last_step.push(n)
+                b.frontier.push(n)
+            }
+            li += 1u64
+        }
+        fi += 1u64
+    }
+    b.frontier.drop_front(layer_len)
+}
+
+pub fn Smoke.new(config: SmokeConfig) -> Smoke {
+    Smoke {
+        config: config.clone(),
+        fill_alg: .None,
+        final_mapping: CoordColorMap.default(),
+        smoke_template_vis: [],
+        smoke_spectrum: [],
+        paint_cache: Map.new<SmokePaintKey, u64>(),
+        paint_templates: [],
+        dynamic: false,
+    }
+}
+
+/// Lean frame append for smoke's non-eased/non-synced scenes: interns the
+/// visual and records all_frames/frames only (frame_index_map and
+/// easing_total_steps are only read by eased/synced stepping, which these
+/// scenes never use).
+priv fn smoke_push_frame(
+    mut scene: Scene, mut ctx: EngineCtx, symbol: str, duration: i64, p_in: VisualParams,
+) -> bool {
+    if duration < 1i64 { return false }
+    let p: VisualParams = p_in
+    if scene.preexisting_colors is .Some(pre) { p.colors = .Some(pre) }
+    if scene.preexisting_bold { p.bold = true }
+    let visual: u32 = VisualPool.intern(
+        mut ctx.visuals, symbol, p, scene.no_color, scene.use_xterm_colors,
+    )
+    let frame_index: u64 = scene.all_frames.len()
+    scene.all_frames.push(Frame { visual, duration, ticks_elapsed: 0i64 })
+    scene.frames.push(frame_index)
+    true
+}
+
+priv fn smoke_push_known_visual(
+    mut scene: Scene, visual: u32, duration: i64,
+) -> bool {
+    if duration < 1i64 { return false }
+    let frame_index: u64 = scene.all_frames.len()
+    scene.all_frames.push(Frame { visual, duration, ticks_elapsed: 0i64 })
+    scene.frames.push(frame_index)
+    true
+}
+
+/// Paint-scene visual sequence for `Gradient.with_steps(stops + [final_fg], 5, false)`
+/// followed by `Scene.add_frame` over the single symbol (duration 5).
+priv fn smoke_paint_visual_ids(
+    mut ctx: EngineCtx, symbol: str, stops: [Color], final_fg: Color,
+    no_color: bool, use_xterm: bool,
+) -> Vec<u32> {
+    let n: u64 = stops.len()
+    let frame_count: u64 = 5u64 * n + 1u64
+    let out: Vec<u32> = Vec.with_capacity<u32>(frame_count)
+    let pair: u64 = 0u64
+    let step_count: i64 = 5i64
+    while pair < n {
+        let start: Color = stops[pair]
+        let end_idx: u64 = pair + 1u64
+        let end: Color = if end_idx < n { stops[end_idx] } else { final_fg }
+        let (sr8, sg8, sb8) = start.rgb_ints()
+        let (er8, eg8, eb8) = end.rgb_ints()
+        let sr: i64 = sr8.to_i64()
+        let sg: i64 = sg8.to_i64()
+        let sb: i64 = sb8.to_i64()
+        let er: i64 = er8.to_i64()
+        let eg: i64 = eg8.to_i64()
+        let eb: i64 = eb8.to_i64()
+        let red_delta: i64 = floor_div(er - sr, step_count)
+        let green_delta: i64 = floor_div(eg - sg, step_count)
+        let blue_delta: i64 = floor_div(eb - sb, step_count)
+        let i: i64 = if pair == 0u64 { 0i64 } else { 1i64 }
+        while i < step_count {
+            let rv: i64 = sr + red_delta * i
+            let gv: i64 = sg + green_delta * i
+            let bv: i64 = sb + blue_delta * i
+            let red: u8 = if rv < 0i64 { 0u8 } else if rv > 255i64 { 255u8 } else { rv.to_u8() }
+            let green: u8 = if gv < 0i64 { 0u8 } else if gv > 255i64 { 255u8 } else { gv.to_u8() }
+            let blue: u8 = if bv < 0i64 { 0u8 } else if bv > 255i64 { 255u8 } else { bv.to_u8() }
+            let color: Color = Color.from_rgb(red, green, blue)
+            let params: VisualParams = params_with_colors(ColorPair.new(.Some(color), .None))
+            out.push(VisualPool.intern(mut ctx.visuals, symbol, params, no_color, use_xterm))
+            i += 1i64
+        }
+        let end_params: VisualParams = params_with_colors(ColorPair.new(.Some(end), .None))
+        out.push(VisualPool.intern(mut ctx.visuals, symbol, end_params, no_color, use_xterm))
+        pair += 1u64
+    }
+    out
+}
+
+priv fn smoke_scene_from_visual_ids_ex(
+    scene_id: str, visuals: [u32], duration: i64, no_color: bool, use_xterm: bool,
+) -> Scene {
+    let scene = Scene.new(scene_id.clone(), false, .None, .None, no_color, use_xterm)
+    let n: u64 = visuals.len()
+    scene.all_frames = Vec.with_capacity<Frame>(n)
+    scene.frames = Vec.with_capacity<u64>(n)
+    let i: u64 = 0u64
+    while i < n {
+        scene.all_frames.push(Frame { visual: visuals[i], duration, ticks_elapsed: 0i64 })
+        scene.frames.push(i)
+        i += 1u64
+    }
+    scene
+}
+
+/// Preexisting-color paint scene fallback (all frames share the preexisting colors).
+priv fn smoke_add_pre_paint_frames(
+    mut scene: Scene, mut ctx: EngineCtx, symbol: str, stops: [Color],
+) -> bool {
+    let frame_count: u64 = 5u64 * stops.len() + 1u64
+    scene.all_frames.reserve(frame_count)
+    scene.frames.reserve(frame_count)
+    let pre: ColorPair = scene.preexisting_colors ?? ColorPair.default()
+    let params: VisualParams = params_with_colors(pre)
+    if !smoke_push_frame(mut scene, mut ctx, symbol, 5i64, params) { return false }
+    let visual: u32 = scene.all_frames[0u64].visual
+    let i0: u64 = 1u64
+    while i0 < frame_count {
+        if !smoke_push_known_visual(mut scene, visual, 5i64) { return false }
+        i0 += 1u64
+    }
+    true
+}
+
+/// Visual ids for the shared smoke gradient scene, in `apply_gradient`
+/// fg-only cyclic order.
+priv fn smoke_gradient_visual_ids(
+    mut ctx: EngineCtx, symbols: [str], fg_colors: [Color], no_color: bool, use_xterm: bool,
+) -> Vec<u32> {
+    let sym_len: u64 = symbols.len()
+    let count: u64 = fg_colors.len()
+    let frames_n: u64 = if sym_len >= count { sym_len } else { count }
+    let out: Vec<u32> = Vec.with_capacity<u32>(frames_n)
+    if sym_len >= count {
+        let st = CyclicState {
+            overflow_count: sym_len % count, overflow_used: false,
+            smaller_index: 0u64, current_repeat_factor: 0u64,
+        }
+        let i: u64 = 0u64
+        while i < sym_len {
+            let pidx: u64 = st.next_pair(sym_len, count)
+            let params: VisualParams = params_with_colors(ColorPair.new(.Some(fg_colors[pidx]), .None))
+            out.push(VisualPool.intern(mut ctx.visuals, symbols[i].clone(), params, no_color, use_xterm))
+            i += 1u64
+        }
+    } else {
+        let st = CyclicState {
+            overflow_count: count % sym_len, overflow_used: false,
+            smaller_index: 0u64, current_repeat_factor: 0u64,
+        }
+        let i: u64 = 0u64
+        while i < count {
+            let sidx: u64 = st.next_pair(count, sym_len)
+            let params: VisualParams = params_with_colors(ColorPair.new(.Some(fg_colors[i]), .None))
+            out.push(VisualPool.intern(mut ctx.visuals, symbols[sidx].clone(), params, no_color, use_xterm))
+            i += 1u64
+        }
+    }
+    out
+}
+
+priv fn smoke_make_scene(
+    no_color: bool, use_xterm: bool, always: bool, uses_pre: bool, pre_fg: Option<Color>,
+    pre_bg: Option<Color>, pre_bold: bool, scene_id: str,
+) -> Scene {
+    let scene = Scene.new(scene_id.clone(), false, .None, .None, no_color, use_xterm)
+    if always && uses_pre {
+        scene.preexisting_colors = .Some(ColorPair.new(pre_fg, pre_bg))
+        scene.preexisting_bold = pre_bold
+    }
+    scene
+}
+
+/// Activate the effect's "smoke" scene without re-searching scene ids or
+/// dispatching SceneActivated (smoke never subscribes to that event).
+priv fn smoke_activate_smoke(mut ctx: EngineCtx, id: u32) {
+    let idx: u64 = id.to_u64()
+    let visual: Option<u32> = ctx.arena[idx].animation.scenes[1u64].activate()
+    if visual is .Some(v) {
+        ctx.arena[idx].animation.active_scene = .Some("smoke")
+        ctx.arena[idx].animation.active_scene_slot = .Some(1u64)
+        ctx.arena[idx].animation.active_scene_current_step = 0i64
+        ctx.arena[idx].animation.current_character_visual = v
+    }
+}
+
+/// Local equivalent of spanning_tree.PrimsWeighted: identical RNG draws,
+/// bucket order, neighbor order and link insertion order, with dense weight
+/// storage, reused neighbor lists and a min-bucket cursor.
+priv struct SmokePrims {
+    limit_to_text_boundary: bool
+    weights: Vec<i64>,
+    pending_links: Vec<Vec<WeightedLink>>,
+    pending_total: u64,
+    min_bucket: u64,
+    complete: bool,
+}
+
+pub fn SmokePrims.new(
+    mut ctx: EngineCtx, limit_to_text_boundary: bool,
+) -> Option<SmokePrims> {
+    let rng_start: Rng = ctx.rng
+    let coord: Coord = ctx.canvas.random_coord(mut rng_start, false, limit_to_text_boundary)
+    ctx.rng = rng_start
+    let start: u32 = match ctx.get_character_by_input_coord(coord) {
+        .Some(c) => c,
+        .None => return .None,
+    }
+    let filter: CharacterFilter = CharacterFilter {
+        input_chars: true,
+        inner_fill_chars: true,
+        outer_fill_chars: true,
+        added_chars: false,
+    }
+    let ordered: Vec<u32> = ctx.collect_characters(filter)
+    ordered.sort_by { a, b => st_cmp_neg_row_col(ctx.arena[a.to_u64()].input_coord, ctx.arena[b.to_u64()].input_coord) }
+    let weights: Vec<i64> = Vec.filled<i64>(ctx.arena.len(), 0i64)
+    let i: u64 = 0u64
+    while i < ordered.len() {
+        let rng: Rng = ctx.rng
+        let w: i64 = rng.randint(0i64, 99i64)
+        ctx.rng = rng
+        weights[ordered[i].to_u64()] = w
+        i += 1u64
+    }
+    let pending_links: Vec<Vec<WeightedLink>> = Vec.with_capacity<Vec<WeightedLink>>(100u64)
+    let bi: u64 = 0u64
+    while bi < 100u64 {
+        pending_links.push([])
+        bi += 1u64
+    }
+    let gen = SmokePrims {
+        limit_to_text_boundary,
+        weights,
+        pending_links,
+        pending_total: 0u64,
+        min_bucket: 100u64,
+        complete: false,
+    }
+    gen.add_links(mut ctx, start)
+    .Some(gen)
+}
+
+priv fn SmokePrims.add_links(mut g: SmokePrims, mut ctx: EngineCtx, char_id: u32) {
+    let ch: Neighbors = ctx.arena[char_id.to_u64()].neighbors
+    let candidates: [Option<u32>] = [ch.north, ch.east, ch.south, ch.west]
+    let i: u64 = 0u64
+    while i < 4u64 {
+        match candidates[i] {
+            .Some(neighbor) => {
+                let keep_text: bool = !g.limit_to_text_boundary
+                    || ctx.canvas.coord_is_in_text(ctx.arena[neighbor.to_u64()].input_coord)
+                let keep_unlinked: bool = ctx.arena[neighbor.to_u64()].links.len() == 0u64
+                if keep_text && keep_unlinked {
+                    let weight: i64 = g.weights[neighbor.to_u64()]
+                    let bucket: u64 = if weight < 0i64 {
+                        0u64
+                    } else if weight >= 100i64 {
+                        99u64
+                    } else {
+                        weight.to_u64()
+                    }
+                    g.pending_links[bucket].push(WeightedLink {
+                        char_a: char_id, char_b: neighbor, weight,
+                    })
+                    g.pending_total += 1u64
+                    if bucket < g.min_bucket { g.min_bucket = bucket }
+                }
+            }
+            .None => {}
+        }
+        i += 1u64
+    }
+}
+
+priv fn SmokePrims.lowest_link(mut g: SmokePrims, mut ctx: EngineCtx) -> Option<WeightedLink> {
+    loop {
+        while g.min_bucket < 100u64 && g.pending_links[g.min_bucket].len() == 0u64 {
+            g.min_bucket += 1u64
+        }
+        if g.min_bucket >= 100u64 { return .None }
+        let bucket: u64 = g.min_bucket
+        let len: u64 = g.pending_links[bucket].len()
+        let rng: Rng = ctx.rng
+        let pick: u64 = rng.choice_index(len)
+        ctx.rng = rng
+        let link: WeightedLink = match g.pending_links[bucket].try_remove(pick) {
+            .Some(v) => v,
+            .None => return .None,
+        }
+        g.pending_total -= 1u64
+        if ctx.arena[link.char_b.to_u64()].links.len() == 0u64 {
+            return .Some(link)
+        }
+    }
+}
+
+pub fn SmokePrims.step(mut g: SmokePrims, mut ctx: EngineCtx) {
+    if g.pending_total > 0u64 {
+        let next_link: Option<WeightedLink> = g.lowest_link(mut ctx)
+        match next_link {
+            .Some(link) => {
+                link_characters(mut ctx, link.char_a, link.char_b)
+                g.add_links(mut ctx, link.char_b)
+            }
+            .None => {
+                g.complete = true
+            }
+        }
+    } else {
+        g.complete = true
+    }
+}
+
+/// Build this character's paint/smoke scenes and SceneComplete->paint event
+/// on first activation. Scene construction consumes no RNG and no frame is
+/// rendered or stepped for an unbuilt character, so lazy construction keeps
+/// observable frame behavior identical while skipping unvisited cells.
+priv fn smoke_ensure_scenes(mut e: Smoke, mut ctx: EngineCtx, id: u32) -> bool {
+    let idx: u64 = id.to_u64()
+    if ctx.arena[idx].animation.scenes.len() > 0u64 { return true }
+    let input_coord: Coord = ctx.arena[idx].input_coord
+    let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+    let input_fg: Option<Color> = ctx.arena[idx].animation.input_fg_color
+    let input_bg: Option<Color> = ctx.arena[idx].animation.input_bg_color
+    let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+    let no_color: bool = ctx.arena[idx].animation.no_color
+    let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+    let always: bool = ctx.arena[idx].animation.existing_color_handling is ExistingColorHandling.Always
+    let pre_fg: Option<Color> = ctx.arena[idx].animation.input_fg_color
+    let pre_bg: Option<Color> = ctx.arena[idx].animation.input_bg_color
+    let pre_bold: bool = ctx.arena[idx].animation.input_bold
+    let blk: Color = hex_or("000000")
+    let dynamic: bool = e.dynamic
+
+    let paint_final_fg: Color = if dynamic {
+        blk
+    } else {
+        match e.final_mapping.get(input_coord) {
+            .Some(c) => c,
+            .None => blk,
+        }
+    }
+    let paint_extra: ColorPair = if dynamic {
+        ColorPair.new(input_fg, input_bg)
+    } else {
+        ColorPair.new(.Some(paint_final_fg), .None)
+    }
+    let smoke_symbols_view: [str] = e.config.smoke_symbols.view_of()
+    let paint_stops_view: [Color] = e.config.final_gradient_stops.view_of()
+
+    let paint_scene: Scene = if dynamic {
+        let scene: Scene = smoke_make_scene(
+            no_color, use_xterm, always, uses_pre, pre_fg, pre_bg, pre_bold, "paint",
+        )
+        let params: VisualParams = params_with_colors(paint_extra)
+        if !smoke_push_frame(mut scene, mut ctx, input_symbol.clone(), 5i64, params) {
+            return false
+        }
+        scene
+    } else if always && uses_pre {
+        let scene: Scene = smoke_make_scene(
+            no_color, use_xterm, always, uses_pre, pre_fg, pre_bg, pre_bold, "paint",
+        )
+        if !smoke_add_pre_paint_frames(
+            mut scene, mut ctx, input_symbol.clone(), paint_stops_view,
+        ) {
+            return false
+        }
+        scene
+    } else {
+        let key = SmokePaintKey { color: paint_final_fg, symbol: input_symbol.clone() }
+        let tpl_idx: u64 = match e.paint_cache.lookup(key) {
+            .Some(v) => v,
+            .None => {
+                let ids: Vec<u32> = smoke_paint_visual_ids(
+                    mut ctx, input_symbol.clone(), paint_stops_view,
+                    paint_final_fg, no_color, use_xterm,
+                )
+                let new_idx: u64 = e.paint_templates.len()
+                e.paint_templates.push(ids)
+                let insert_key = SmokePaintKey {
+                    color: paint_final_fg, symbol: input_symbol.clone(),
+                }
+                e.paint_cache.insert(insert_key, new_idx)
+                new_idx
+            }
+        }
+        smoke_scene_from_visual_ids_ex(
+            "paint", e.paint_templates[tpl_idx].view_of(), 5i64, no_color, use_xterm,
+        )
+    }
+
+    let smoke_scene: Scene = if !dynamic && !(always && uses_pre) {
+        smoke_scene_from_visual_ids_ex(
+            "smoke", e.smoke_template_vis.view_of(), 3i64, no_color, use_xterm,
+        )
+    } else {
+        let scene: Scene = smoke_make_scene(
+            no_color, use_xterm, always, uses_pre, pre_fg, pre_bg, pre_bold, "smoke",
+        )
+        if dynamic {
+            let params: VisualParams = params_with_colors(paint_extra)
+            let syi: u64 = 0u64
+            while syi < smoke_symbols_view.len() {
+                if !smoke_push_frame(
+                    mut scene, mut ctx, smoke_symbols_view[syi].clone(), 10i64, params,
+                ) {
+                    return false
+                }
+                syi += 1u64
+            }
+        } else if !scene.apply_gradient(
+            mut ctx.visuals, smoke_symbols_view, 3i64, e.smoke_spectrum.view_of(), [],
+        ) {
+            return false
+        }
+        scene
+    }
+    ctx.arena[idx].animation.scenes.push(paint_scene)
+    ctx.arena[idx].animation.scenes.push(smoke_scene)
+    let actions: Vec<EventAction> = [EventAction.ActivateScene("paint")].to_vec()
+    ctx.arena[idx].event_handler.registered_events.push(RegisteredEvent {
+        event: Event.SceneComplete,
+        caller: CallerKey.Scene("smoke"),
+        actions,
+    })
+    ctx.arena[idx].event_handler.subscribed |= 64u8
+    true
+}
+
+impl Effect for Smoke {
+    fn build(mut e: Smoke, mut ctx: EngineCtx) -> Option<EngineError> {
+        let limit_to_text_boundary: bool = !e.config.use_whole_canvas
+        let gen_alg: SmokePrims = match SmokePrims.new(
+            mut ctx, limit_to_text_boundary,
+        ) {
+            .Some(g) => g,
+            .None => return error_other("Unable to find a starting character."),
+        }
+        let fill_start_coord: Coord = {
+            let rng: Rng = ctx.rng
+            let coord: Coord = ctx.canvas.random_coord(mut rng, false, limit_to_text_boundary)
+            ctx.rng = rng
+            coord
+        }
+        let fill_start_char: Option<u32> = ctx.get_character_by_input_coord(fill_start_coord)
+        let fill_alg: SmokeBfs = match SmokeBfs.new(
+            mut ctx, fill_start_char, limit_to_text_boundary,
+        ) {
+            .Some(b) => b,
+            .None => return error_other("Unable to find a starting character."),
+        }
+
+        let final_gradient: Gradient = match Gradient.new(
+            e.config.final_gradient_stops.view_of(), e.config.final_gradient_steps.view_of(), false, false,
+        ) {
+            .Some(g) => g,
+            .None => return error_other("invalid final gradient"),
+        }
+        let final_gradient_mapping: CoordColorMap = match final_gradient.build_coordinate_color_mapping(
+            ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left, ctx.canvas.text_right,
+            e.config.final_gradient_direction,
+        ) {
+            .Some(m) => m,
+            .None => return error_other("invalid final gradient mapping"),
+        }
+        let blk: Color = hex_or("000000")
+        // Gradient(*smoke_gradient_stops, *final_gradient_stops[::-1], steps=(3, 4))
+        let smoke_gradient_colors: Vec<Color> = Vec.with_capacity<Color>(
+            e.config.smoke_gradient_stops.len() + e.config.final_gradient_stops.len(),
+        )
+        let si: u64 = 0u64
+        while si < e.config.smoke_gradient_stops.len() {
+            smoke_gradient_colors.push(e.config.smoke_gradient_stops[si])
+            si += 1u64
+        }
+        let ri: i64 = e.config.final_gradient_stops.len().to_i64() - 1i64
+        while ri >= 0i64 {
+            smoke_gradient_colors.push(e.config.final_gradient_stops[ri.to_u64()])
+            ri -= 1i64
+        }
+        let smoke_gradient: Gradient = match Gradient.new(
+            smoke_gradient_colors.view_of(), [3i64, 4i64], false, false,
+        ) {
+            .Some(g) => g,
+            .None => return error_other("invalid smoke gradient"),
+        }
+
+        let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        let starting_color: Color = e.config.starting_color
+        let smoke_symbols_view: [str] = e.config.smoke_symbols.view_of()
+        let smoke_spectrum_view: [Color] = smoke_gradient.spectrum.view_of()
+        let base_no_color: bool = ctx.config.no_color
+        let base_use_xterm: bool = ctx.config.xterm_colors
+        let smoke_template_vis: Vec<u32> = if dynamic {
+            []
+        } else {
+            smoke_gradient_visual_ids(
+                mut ctx, smoke_symbols_view, smoke_spectrum_view, base_no_color, base_use_xterm,
+            )
+        }
+        let filter: CharacterFilter = CharacterFilter {
+            input_chars: true,
+            inner_fill_chars: true,
+            outer_fill_chars: true,
+            added_chars: false,
+        }
+        let characters: Vec<u32> = ctx.get_characters(
+            filter, CharacterSort.TopToBottomLeftToRight,
+        )
+        e.final_mapping = final_gradient_mapping
+        e.smoke_template_vis = smoke_template_vis
+        e.smoke_spectrum = smoke_gradient.spectrum.clone()
+        e.dynamic = dynamic
+        let base_colors: ColorPair = if dynamic {
+            ColorPair.new(.Some(blk), .None)
+        } else {
+            ColorPair.new(.Some(starting_color), .None)
+        }
+        let ci: u64 = 0u64
+        while ci < characters.len() {
+            let id: u32 = characters[ci]
+            let idx: u64 = id.to_u64()
+            ctx.set_character_visibility(id, true)
+            let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+            let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+            ctx.arena[idx].animation.set_appearance(
+                mut ctx.visuals, input_symbol.clone(), uses_pre,
+                .Some(input_symbol), .Some(base_colors),
+            )
+            ci += 1u64
+        }
+
+        while !gen_alg.complete {
+            gen_alg.step(mut ctx)
+        }
+
+        // Trigger effects on the starting char since it is never 'explored'.
+        let starting_char: u32 = fill_alg.starting_char
+        if !smoke_ensure_scenes(mut e, mut ctx, starting_char) {
+            return error_other("build scenes failed")
+        }
+        smoke_activate_smoke(mut ctx, starting_char)
+        ctx.active_insert(starting_char)
+
+        e.fill_alg = .Some(fill_alg)
+        .None
+    }
+
+    fn next_frame(mut e: Smoke, mut ctx: EngineCtx) -> Option<str> {
+        let fill_alg: SmokeBfs = match e.fill_alg.take() {
+            .Some(a) => a,
+            .None => return .None,
+        }
+        let result: Option<str> = if !fill_alg.complete || ctx.active_characters.len() > 0u64 {
+            if !fill_alg.complete {
+                fill_alg.step(ctx)
+                let i: u64 = 0u64
+                while i < fill_alg.explored_last_step.len() {
+                    let id: u32 = fill_alg.explored_last_step[i]
+                    if !smoke_ensure_scenes(mut e, mut ctx, id) {
+                        e.fill_alg = .Some(fill_alg)
+                        return .None
+                    }
+                    smoke_activate_smoke(mut ctx, id)
+                    i += 1u64
+                }
+                let added_n: u64 = fill_alg.explored_last_step.len()
+                if added_n > 0u64 {
+                    // Sort the new ids and merge with the already-sorted active
+                    // set instead of repeated linear active_insert scans.
+                    fill_alg.explored_last_step.sort()
+                    let merged: Vec<u32> = Vec.with_capacity<u32>(ctx.active_characters.len() + added_n)
+                    let ai: u64 = 0u64
+                    let ni: u64 = 0u64
+                    while ai < ctx.active_characters.len() && ni < added_n {
+                        let a_id: u32 = ctx.active_characters[ai]
+                        let n_id: u32 = fill_alg.explored_last_step[ni]
+                        if a_id < n_id {
+                            merged.push(a_id)
+                            ai += 1u64
+                        } else if n_id < a_id {
+                            merged.push(n_id)
+                            ni += 1u64
+                        } else {
+                            merged.push(a_id)
+                            ai += 1u64
+                            ni += 1u64
+                        }
+                    }
+                    while ai < ctx.active_characters.len() {
+                        merged.push(ctx.active_characters[ai])
+                        ai += 1u64
+                    }
+                    while ni < added_n {
+                        merged.push(fill_alg.explored_last_step[ni])
+                        ni += 1u64
+                    }
+                    ctx.active_characters = merged
+                }
+            }
+            EngineCtx.update<Smoke>(mut ctx, mut e)
+            .Some(ctx.frame())
+        } else {
+            .None
+        }
+        e.fill_alg = .Some(fill_alg)
+        result
+    }
+}

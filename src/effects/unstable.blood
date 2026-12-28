@@ -1,0 +1,931 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// unstable, ported from ttfx legacy `src/effects/unstable.rs` (MIT),
+/// itself ported from TerminalTextEffects.
+namespace ttfx
+
+priv fn unstable_error_other(msg: str) -> Option<EngineError> {
+    .Some(EngineError.Other(msg.clone()))
+}
+
+priv fn unstable_hex_or(hex: str) -> Color {
+    Color.from_hex(hex) ?? Color.from_rgb(0u8, 0u8, 0u8)
+}
+
+priv fn unstable_neutral_gray() -> Color {
+    unstable_hex_or("808080")
+}
+
+priv fn unstable_color_params(colors: ColorPair) -> VisualParams {
+    let p: VisualParams = VisualParams.default()
+    p.colors = .Some(colors)
+    p
+}
+
+priv fn unstable_rumble_offset(index: u64) -> i64 {
+    if index == 0u64 {
+        -1i64
+    } else if index == 1u64 {
+        0i64
+    } else {
+        1i64
+    }
+}
+
+pub struct UnstableConfig {
+    pub unstable_color: Color
+    pub explosion_ease: Easing
+    pub explosion_speed: f64
+    pub reassembly_ease: Easing
+    pub reassembly_speed: f64
+    pub final_gradient_stops: Vec<Color>
+    pub final_gradient_steps: Vec<i64>
+    pub final_gradient_direction: GradientDirection
+}
+
+pub fn UnstableConfig.default() -> UnstableConfig {
+    let stops: Vec<Color> = []
+    stops.push(unstable_hex_or("8A008A"))
+    stops.push(unstable_hex_or("00D1FF"))
+    stops.push(unstable_hex_or("FFFFFF"))
+    UnstableConfig {
+        unstable_color: unstable_hex_or("ff9200"),
+        explosion_ease: Easing.OutExpo,
+        explosion_speed: 1.0,
+        reassembly_ease: Easing.OutExpo,
+        reassembly_speed: 1.0,
+        final_gradient_stops: stops,
+        final_gradient_steps: [12i64].to_vec(),
+        final_gradient_direction: GradientDirection.Vertical,
+    }
+}
+
+@derive(Copy, std.Eq, std.Show)
+enum UnstablePhase {
+    Rumble
+    Explosion
+    Reassembly
+}
+
+priv struct UnstableSeq {
+    symbol: str
+    kind: u8
+    a: u64
+    b: u64
+    extra_pair: ColorPair
+    flags: u8
+    visuals: Vec<u32>
+}
+
+priv const UNSTABLE_NO_ID: u64 = 0xFFFF_FFFF_FFFF_FFFFu64
+
+pub struct Unstable {
+    pub config: UnstableConfig
+    jumbled_coords: Vec<Coord>
+    characters: Vec<u32>
+    characters_sorted: Vec<u32>
+    char_rumble_seq: Vec<u64>
+    explosion_hold_time: i64
+    phase: UnstablePhase
+    max_rumble_steps: i64
+    current_rumble_steps: i64
+    rumble_mod_delay: i64
+    rumble_grad_index: Map<Color, u64>
+    rumble_grad_spectra: Vec<Vec<Color>>
+    final_grad_index: Map<Color, u64>
+    final_grad_spectra: Vec<Vec<Color>>
+    seq_index: Map<u64, u64>
+    seq_cache: Vec<UnstableSeq>
+}
+
+pub fn Unstable.new(config: UnstableConfig) -> Unstable {
+    Unstable {
+        config: config.clone(),
+        jumbled_coords: [],
+        characters: [],
+        characters_sorted: [],
+        char_rumble_seq: [],
+        explosion_hold_time: 30i64,
+        phase: UnstablePhase.Rumble,
+        max_rumble_steps: 150i64,
+        current_rumble_steps: 0i64,
+        rumble_mod_delay: 18i64,
+        rumble_grad_index: Map.new<Color, u64>(),
+        rumble_grad_spectra: [],
+        final_grad_index: Map.new<Color, u64>(),
+        final_grad_spectra: [],
+        seq_index: Map.new<u64, u64>(),
+        seq_cache: [],
+    }
+}
+
+priv fn unstable_gradient_index(
+    mut keys: Map<Color, u64>, mut spectra: Vec<Vec<Color>>,
+    color: Color, unstable_color: Color, base_first: bool,
+) -> Option<u64> {
+    match keys.lookup(color) {
+        .Some(idx) => .Some(idx),
+        .None => {
+            let g: Gradient = if base_first {
+                match Gradient.with_steps([unstable_color, color], 12i64, false) {
+                    .Some(v) => v,
+                    .None => return .None,
+                }
+            } else {
+                match Gradient.with_steps([color, unstable_color], 12i64, false) {
+                    .Some(v) => v,
+                    .None => return .None,
+                }
+            }
+            let idx: u64 = spectra.len()
+            spectra.push(g.spectrum)
+            keys.insert(color, idx)
+            .Some(idx)
+        }
+    }
+}
+
+priv fn unstable_new_path_with_waypoint(
+    mut ctx: EngineCtx, id: u32, speed: f64, ease: Option<Easing>, path_id_in: str, coord: Coord,
+) -> Option<u64> {
+    let idx: u64 = id.to_u64()
+    if path_id_in.len() > 0u64 {
+        let j: u64 = 0u64
+        while j < ctx.arena[idx].motion.paths.len() {
+            if ctx.arena[idx].motion.paths[j].path_id == path_id_in { return .None }
+            j += 1u64
+        }
+    }
+    let path_id: str = if path_id_in.len() == 0u64 {
+        let current_id: u64 = ctx.arena[idx].motion.paths.len()
+        let chosen: str = "${current_id}"
+        chosen
+    } else {
+        path_id_in.clone()
+    }
+    let p: Path = match Path.new(path_id, speed, ease, .None, 0i64, false) {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    p.waypoints.push(Waypoint { waypoint_id: "0", coord: coord, bezier_control: [] })
+    let pidx: u64 = ctx.arena[idx].motion.paths.len()
+    ctx.arena[idx].motion.paths.push(p)
+    .Some(pidx)
+}
+
+@overflow(wrap)
+priv fn unstable_color_key(c: Color) -> u64 {
+    let h: u64 = 14695981039346656037u64
+    h = (h ^ c.xterm.to_i64().to_u64()) * 1099511628211u64
+    h = (h ^ c.hex_key) * 1099511628211u64
+    h = (h ^ c.hex_len.to_u64()) * 1099511628211u64
+    let rgb: u64 = c.red.to_u64() | (c.green.to_u64() << 8u64) | (c.blue.to_u64() << 16u64)
+    (h ^ rgb) * 1099511628211u64
+}
+
+@overflow(wrap)
+priv fn unstable_seq_key(symbol: str, kind: u8, a: u64, b: u64, ck: u64, flags: u8) -> u64 {
+    let h: u64 = 14695981039346656037u64 ^ flags.to_u64()
+    let bytes: [u8] = symbol
+    let i: u64 = 0u64
+    while i < bytes.len() {
+        h = (h ^ bytes[i].to_u64()) * 1099511628211u64
+        i += 1u64
+    }
+    h = (h ^ kind.to_u64()) * 1099511628211u64
+    h = (h ^ a) * 1099511628211u64
+    h = (h ^ b) * 1099511628211u64
+    (h ^ ck) * 1099511628211u64
+}
+
+priv fn unstable_seq_index(
+    mut e: Unstable, mut ctx: EngineCtx, symbol: str, kind: u8, a: u64, b: u64,
+    extra_pair: ColorPair, flags: u8,
+) -> u64 {
+    let ck: u64 = if kind == 2u8 {
+        let fg_key: u64 = match extra_pair.fg_color {
+            .Some(c) => unstable_color_key(c),
+            .None => 0x1111u64,
+        }
+        let bg_key: u64 = match extra_pair.bg_color {
+            .Some(c) => unstable_color_key(c),
+            .None => 0x2222u64,
+        }
+        (fg_key ^ (bg_key * 31u64)) & 0xFFFF_FFFF_FFFF_FFFFu64
+    } else { 0u64 }
+    let base: u64 = unstable_seq_key(symbol, kind, a, b, ck, flags)
+    let probe: u64 = base
+    let found: bool = false
+    let found_idx: u64 = 0u64
+    loop {
+        match e.seq_index.lookup(probe) {
+            .Some(ci) => {
+                let same: bool = e.seq_cache[ci].symbol == symbol
+                    && e.seq_cache[ci].kind == kind
+                    && e.seq_cache[ci].a == a
+                    && e.seq_cache[ci].b == b
+                    && e.seq_cache[ci].flags == flags
+                    && (kind != 2u8 || e.seq_cache[ci].extra_pair == extra_pair)
+                if same { found = true; found_idx = ci; break }
+                probe += 1u64
+            }
+            .None => break,
+        }
+    }
+    if found { return found_idx }
+    let no_color: bool = (flags & 1u8) != 0u8
+    let use_xterm: bool = (flags & 2u8) != 0u8
+    let pre_bold: bool = (flags & 4u8) != 0u8
+    let fg_len: u64 = if a != UNSTABLE_NO_ID {
+        if kind == 0u8 { e.rumble_grad_spectra[a].len() } else { e.final_grad_spectra[a].len() }
+    } else { 0u64 }
+    let bg_len: u64 = if b != UNSTABLE_NO_ID {
+        if kind == 0u8 { e.rumble_grad_spectra[b].len() } else { e.final_grad_spectra[b].len() }
+    } else { 0u64 }
+    let max_len: u64 = if fg_len > bg_len { fg_len } else { bg_len }
+    let total: u64 = max_len + if kind == 2u8 { 1u64 } else { 0u64 }
+    let visuals: Vec<u32> = Vec.with_capacity<u32>(total)
+    let i: u64 = 0u64
+    while i < max_len {
+        let fgv: Option<Color> = if i < fg_len {
+            if kind == 0u8 { .Some(e.rumble_grad_spectra[a][i]) } else { .Some(e.final_grad_spectra[a][i]) }
+        } else { .None }
+        let bgv: Option<Color> = if i < bg_len {
+            if kind == 0u8 { .Some(e.rumble_grad_spectra[b][i]) } else { .Some(e.final_grad_spectra[b][i]) }
+        } else { .None }
+        let p: VisualParams = VisualParams.default()
+        p.colors = .Some(ColorPair.new(fgv, bgv))
+        if pre_bold { p.bold = true }
+        visuals.push(ctx.visuals.intern(symbol, p, no_color, use_xterm))
+        i += 1u64
+    }
+    if kind == 2u8 {
+        let p: VisualParams = VisualParams.default()
+        p.colors = .Some(extra_pair)
+        if pre_bold { p.bold = true }
+        visuals.push(ctx.visuals.intern(symbol, p, no_color, use_xterm))
+    }
+    let ci: u64 = e.seq_cache.len()
+    e.seq_cache.push(UnstableSeq {
+        symbol: symbol.clone(), kind: kind, a: a, b: b, extra_pair: extra_pair,
+        flags: flags, visuals: visuals,
+    })
+    e.seq_index.insert(probe, ci)
+    ci
+}
+
+priv fn unstable_seq_index_pre(
+    mut e: Unstable, mut ctx: EngineCtx, symbol: str, count: u64,
+    pre_pair: ColorPair, flags: u8,
+) -> u64 {
+    let fg_key: u64 = match pre_pair.fg_color { .Some(c) => unstable_color_key(c), .None => 0x1111u64 }
+    let bg_key: u64 = match pre_pair.bg_color { .Some(c) => unstable_color_key(c), .None => 0x2222u64 }
+    let ck: u64 = (fg_key ^ (bg_key * 31u64)) & 0xFFFF_FFFF_FFFF_FFFFu64
+    let base: u64 = unstable_seq_key(symbol, 3u8, count, 0u64, ck, flags)
+    let probe: u64 = base
+    let found: bool = false
+    let found_idx: u64 = 0u64
+    loop {
+        match e.seq_index.lookup(probe) {
+            .Some(ci) => {
+                let same: bool = e.seq_cache[ci].symbol == symbol
+                    && e.seq_cache[ci].kind == 3u8
+                    && e.seq_cache[ci].a == count
+                    && e.seq_cache[ci].b == 0u64
+                    && e.seq_cache[ci].flags == flags
+                    && e.seq_cache[ci].extra_pair == pre_pair
+                if same { found = true; found_idx = ci; break }
+                probe += 1u64
+            }
+            .None => break,
+        }
+    }
+    if found { return found_idx }
+    let no_color: bool = (flags & 1u8) != 0u8
+    let use_xterm: bool = (flags & 2u8) != 0u8
+    let pre_bold: bool = (flags & 4u8) != 0u8
+    let visuals: Vec<u32> = Vec.with_capacity<u32>(count)
+    let p: VisualParams = VisualParams.default()
+    p.colors = .Some(pre_pair)
+    if pre_bold { p.bold = true }
+    let vis: u32 = ctx.visuals.intern(symbol, p, no_color, use_xterm)
+    let i: u64 = 0u64
+    while i < count { visuals.push(vis); i += 1u64 }
+    let ci: u64 = e.seq_cache.len()
+    e.seq_cache.push(UnstableSeq {
+        symbol: symbol.clone(), kind: 3u8, a: count, b: 0u64, extra_pair: pre_pair,
+        flags: flags, visuals: visuals,
+    })
+    e.seq_index.insert(probe, ci)
+    ci
+}
+
+priv fn unstable_seq_for_scene(
+    mut e: Unstable, mut ctx: EngineCtx, symbol: str, kind: u8, a: u64, b: u64,
+    extra_pair: ColorPair, flags: u8, pre_colors: Option<ColorPair>, pre_count: u64,
+) -> u64 {
+    match pre_colors {
+        .Some(pre) => unstable_seq_index_pre(mut e, mut ctx, symbol, pre_count, pre, flags),
+        .None => unstable_seq_index(mut e, mut ctx, symbol, kind, a, b, extra_pair, flags),
+    }
+}
+
+priv fn unstable_scene_push_cached(
+    mut ctx: EngineCtx, id: u32, explicit_id: str, e: Unstable, seq_idx: u64, duration: i64,
+    no_color: bool, use_xterm: bool, pre_colors: Option<ColorPair>, pre_bold: bool,
+) -> u64 {
+    let n: u64 = e.seq_cache[seq_idx].visuals.len()
+    let all_frames: Vec<Frame> = Vec.with_capacity<Frame>(n)
+    let frames: Vec<u64> = Vec.with_capacity<u64>(n)
+    let map: Vec<u64> = []
+    let fi: u64 = 0u64
+    while fi < n {
+        all_frames.push(Frame { visual: e.seq_cache[seq_idx].visuals[fi], duration: duration, ticks_elapsed: 0i64 })
+        frames.push(fi)
+        fi += 1u64
+    }
+    let scene = Scene {
+        scene_id: explicit_id.clone(), is_looping: false, sync: .None, ease: .None,
+        no_color: no_color, use_xterm_colors: use_xterm,
+        all_frames: all_frames, frames: frames, frame_head: 0u64,
+        played_frames: [], frame_index_map: map,
+        easing_total_steps: n.to_i64() * duration, easing_current_step: 0i64,
+        preexisting_colors: pre_colors, preexisting_bold: pre_bold,
+    }
+    let idx: u64 = id.to_u64()
+    let existing: Option<u64> = .None
+    let j: u64 = 0u64
+    while j < ctx.arena[idx].animation.scenes.len() {
+        if ctx.arena[idx].animation.scenes[j].scene_id == explicit_id {
+            existing = .Some(j)
+            break
+        }
+        j += 1u64
+    }
+    match existing {
+        .Some(sidx) => {
+            ctx.arena[idx].animation.scenes[sidx] = scene
+            sidx
+        }
+        .None => {
+            let sidx: u64 = ctx.arena[idx].animation.scenes.len()
+            ctx.arena[idx].animation.scenes.push(scene)
+            sidx
+        }
+    }
+}
+
+priv fn unstable_scene_activate_idx(mut ctx: EngineCtx, id: u32, sidx: u64) {
+    let idx: u64 = id.to_u64()
+    let frames_len: u64 = ctx.arena[idx].animation.scenes[sidx].frame_count()
+    if frames_len == 0u64 { return }
+    let fbase: u64 = ctx.arena[idx].animation.scenes[sidx].frame_head
+    let frame_idx: u64 = ctx.arena[idx].animation.scenes[sidx].frames[fbase]
+    let vis: u32 = ctx.arena[idx].animation.scenes[sidx].all_frames[frame_idx].visual
+    let sid: str = ctx.arena[idx].animation.scenes[sidx].scene_id.clone()
+    ctx.arena[idx].animation.active_scene = .Some(sid)
+    ctx.arena[idx].animation.active_scene_slot = .Some(sidx)
+    ctx.arena[idx].animation.active_scene_current_step = 0i64
+    ctx.arena[idx].animation.current_character_visual = vis
+}
+
+priv fn unstable_fast_step(mut ctx: EngineCtx, id: u32) {
+    let idx: u64 = id.to_u64()
+    let sidx: u64 = match ctx.arena[idx].animation.active_scene_slot {
+        .Some(v) => {
+            if v < ctx.arena[idx].animation.scenes.len() { v } else { return }
+        }
+        .None => return,
+    }
+    let fc0: u64 = ctx.arena[idx].animation.scenes[sidx].frame_count()
+    if fc0 == 0u64 { return }
+    let head: u64 = ctx.arena[idx].animation.scenes[sidx].frames[ctx.arena[idx].animation.scenes[sidx].frame_head]
+    let vis: u32 = ctx.arena[idx].animation.scenes[sidx].all_frames[head].visual
+    ctx.arena[idx].animation.scenes[sidx].all_frames[head].ticks_elapsed += 1i64
+    let ticks: i64 = ctx.arena[idx].animation.scenes[sidx].all_frames[head].ticks_elapsed
+    let dur: i64 = ctx.arena[idx].animation.scenes[sidx].all_frames[head].duration
+    if ticks == dur {
+        ctx.arena[idx].animation.scenes[sidx].all_frames[head].ticks_elapsed = 0i64
+        ctx.arena[idx].animation.scenes[sidx].played_frames.push(head)
+        ctx.arena[idx].animation.scenes[sidx].frame_head += 1u64
+        if ctx.arena[idx].animation.scenes[sidx].frame_head >= ctx.arena[idx].animation.scenes[sidx].frames.len() {
+            ctx.arena[idx].animation.scenes[sidx].frames.clear()
+            ctx.arena[idx].animation.scenes[sidx].frame_head = 0u64
+            if ctx.arena[idx].animation.scenes[sidx].is_looping {
+                let i: u64 = 0u64
+                while i < ctx.arena[idx].animation.scenes[sidx].played_frames.len() {
+                    let f: u64 = ctx.arena[idx].animation.scenes[sidx].played_frames[i]
+                    ctx.arena[idx].animation.scenes[sidx].frames.push(f)
+                    i += 1u64
+                }
+                ctx.arena[idx].animation.scenes[sidx].played_frames.clear()
+            }
+        }
+    }
+    ctx.arena[idx].animation.current_character_visual = vis
+    let fc: u64 = ctx.arena[idx].animation.scenes[sidx].frame_count()
+    let looping: bool = ctx.arena[idx].animation.scenes[sidx].is_looping
+    if !(fc == 0u64 || looping) { return }
+    if !looping {
+        let i: u64 = ctx.arena[idx].animation.scenes[sidx].frame_head
+        while i < ctx.arena[idx].animation.scenes[sidx].frames.len() {
+            let f: u64 = ctx.arena[idx].animation.scenes[sidx].frames[i]
+            ctx.arena[idx].animation.scenes[sidx].all_frames[f].ticks_elapsed = 0i64
+            ctx.arena[idx].animation.scenes[sidx].played_frames.push(f)
+            i += 1u64
+        }
+        ctx.arena[idx].animation.scenes[sidx].frames.clear()
+        ctx.arena[idx].animation.scenes[sidx].frame_head = 0u64
+        let j: u64 = 0u64
+        while j < ctx.arena[idx].animation.scenes[sidx].played_frames.len() {
+            let f: u64 = ctx.arena[idx].animation.scenes[sidx].played_frames[j]
+            ctx.arena[idx].animation.scenes[sidx].frames.push(f)
+            j += 1u64
+        }
+        ctx.arena[idx].animation.scenes[sidx].played_frames.clear()
+        ctx.arena[idx].animation.scenes[sidx].easing_current_step = 0i64
+        ctx.arena[idx].animation.active_scene = .None
+        ctx.arena[idx].animation.active_scene_slot = .None
+    }
+}
+
+priv fn unstable_fenwick_init(n: u64) -> Vec<i64> {
+    let bit: Vec<i64> = Vec.with_capacity<i64>(n + 1u64)
+    bit.push(0i64)
+    let i: u64 = 1u64
+    while i <= n {
+        let ii: i64 = i.to_i64()
+        bit.push(ii & (0i64 - ii))
+        i += 1u64
+    }
+    bit
+}
+
+priv fn unstable_fenwick_take(mut bit: Vec<i64>, n: u64, rank: i64) -> u64 {
+    let step: u64 = 1u64
+    while step * 2u64 <= n { step = step * 2u64 }
+    let slot: u64 = 0u64
+    let s: u64 = step
+    let kk: i64 = rank
+    while s > 0u64 {
+        let t: u64 = slot + s
+        if t <= n && bit[t] < kk {
+            slot = t
+            kk -= bit[t]
+        }
+        s >>= 1u64
+    }
+    let jj: u64 = slot + 1u64
+    let jv: u64 = jj
+    while jv <= n {
+        bit[jv] -= 1i64
+        let jvi: i64 = jv.to_i64()
+        let low: u64 = (jvi & (0i64 - jvi)).to_u64()
+        jv += low
+    }
+    slot
+}
+
+impl Effect for Unstable {
+    fn build(mut e: Unstable, mut ctx: EngineCtx) -> Option<EngineError> {
+        let cfg: UnstableConfig = e.config.clone()
+        let final_gradient: Gradient = match Gradient.new(
+            cfg.final_gradient_stops.clone(), cfg.final_gradient_steps.clone(), false, false,
+        ) {
+            .Some(g) => g,
+            .None => return unstable_error_other("invalid final gradient"),
+        }
+        let mapping: CoordColorMap = match final_gradient.build_coordinate_color_mapping(
+            ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left, ctx.canvas.text_right,
+            cfg.final_gradient_direction,
+        ) {
+            .Some(m) => m,
+            .None => return unstable_error_other("invalid gradient mapping"),
+        }
+        let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        let characters: Vec<u32> = ctx.get_characters(
+            CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+        )
+        let character_coords: Vec<Coord> = Vec.with_capacity<Coord>(characters.len())
+        let start_pairs: Vec<ColorPair> = Vec.with_capacity<ColorPair>(characters.len())
+        let final_pairs: Vec<ColorPair> = Vec.with_capacity<ColorPair>(characters.len())
+        let neutral: Color = unstable_neutral_gray()
+        let ci: u64 = 0u64
+        while ci < characters.len() {
+            let id: u32 = characters[ci]
+            let idx: u64 = id.to_u64()
+            let input_coord: Coord = ctx.arena[idx].input_coord
+            let input_fg: Option<Color> = ctx.arena[idx].animation.input_fg_color
+            let input_bg: Option<Color> = ctx.arena[idx].animation.input_bg_color
+            let start_colors: ColorPair = if dynamic {
+                let start_fg: Color = match input_fg {
+                    .Some(c) => c,
+                    .None => neutral,
+                }
+                ColorPair.new(.Some(start_fg), input_bg)
+            } else {
+                match mapping.get(input_coord) {
+                    .Some(c) => ColorPair.new(.Some(c), .None),
+                    .None => return unstable_error_other("missing gradient coordinate"),
+                }
+            }
+            let final_colors: ColorPair = if dynamic {
+                ColorPair.new(input_fg, input_bg)
+            } else {
+                start_colors
+            }
+            character_coords.push(input_coord)
+            start_pairs.push(start_colors)
+            final_pairs.push(final_colors)
+            ci += 1u64
+        }
+
+        e.jumbled_coords = Vec.with_capacity<Coord>(characters.len())
+        e.rumble_grad_index.clear()
+        e.rumble_grad_spectra.clear()
+        e.final_grad_index.clear()
+        e.final_grad_spectra.clear()
+        e.seq_index.clear()
+        e.seq_cache.clear()
+        e.char_rumble_seq = []
+        let bit: Vec<i64> = unstable_fenwick_init(characters.len())
+        let n_chars: u64 = characters.len()
+
+        ci = 0u64
+        while ci < characters.len() {
+            let id: u32 = characters[ci]
+            let idx: u64 = id.to_u64()
+            let remaining: u64 = n_chars - ci
+            let pos_rng: Rng = ctx.rng
+            let pos: i64 = pos_rng.randint(0i64, 3i64)
+            ctx.rng = pos_rng
+            let edge_rng: Rng = ctx.rng
+            let edge_coord: Coord = if pos == 0i64 {
+                let row: i64 = ctx.canvas.random_row(mut edge_rng, false)
+                Coord.new(ctx.canvas.left, row)
+            } else if pos == 1i64 {
+                let row: i64 = ctx.canvas.random_row(mut edge_rng, false)
+                Coord.new(ctx.canvas.right, row)
+            } else if pos == 2i64 {
+                let col: i64 = ctx.canvas.random_column(mut edge_rng, false)
+                Coord.new(col, ctx.canvas.bottom)
+            } else {
+                let col: i64 = ctx.canvas.random_column(mut edge_rng, false)
+                Coord.new(col, ctx.canvas.top)
+            }
+            ctx.rng = edge_rng
+            let remove_rng: Rng = ctx.rng
+            let remove_index_i: i64 = remove_rng.randint(0i64, remaining.to_i64() - 1i64)
+            ctx.rng = remove_rng
+            let pos0: u64 = unstable_fenwick_take(mut bit, n_chars, remove_index_i + 1i64)
+            let jumbled_coord: Coord = character_coords[pos0]
+            e.jumbled_coords.push(jumbled_coord)
+
+            let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+            let input_coord: Coord = ctx.arena[idx].input_coord
+            let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+            let no_color: bool = ctx.arena[idx].animation.no_color
+            let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+            let always_pre: bool = ctx.arena[idx].animation.existing_color_handling is ExistingColorHandling.Always && uses_pre
+            let pre_colors: Option<ColorPair> = if always_pre {
+                .Some(ColorPair.new(ctx.arena[idx].animation.input_fg_color, ctx.arena[idx].animation.input_bg_color))
+            } else { .None }
+            let pre_bold: bool = if always_pre { ctx.arena[idx].animation.input_bold } else { false }
+            let seq_flags: u8 = (if no_color { 1u8 } else { 0u8 })
+                | (if use_xterm { 2u8 } else { 0u8 })
+                | (if pre_bold { 4u8 } else { 0u8 })
+            ctx.arena[idx].motion.set_coordinate(jumbled_coord)
+
+            ctx.arena[idx].motion.paths.reserve(2u64)
+            let exp_pidx: Option<u64> = unstable_new_path_with_waypoint(
+                mut ctx, id, cfg.explosion_speed, .Some(cfg.explosion_ease), "explosion", edge_coord,
+            )
+            match exp_pidx {
+                .Some(_) => {},
+                .None => return unstable_error_other("could not create explosion path"),
+            }
+            let rea_pidx: Option<u64> = unstable_new_path_with_waypoint(
+                mut ctx, id, cfg.reassembly_speed, .Some(cfg.reassembly_ease), "reassembly", input_coord,
+            )
+            match rea_pidx {
+                .Some(_) => {},
+                .None => return unstable_error_other("could not create reassembly path"),
+            }
+
+            let start_pair: ColorPair = start_pairs[ci]
+            let run_idx: u64 = 0u64
+            if dynamic {
+                let start_fg: Color = match start_pair.fg_color {
+                    .Some(c) => c,
+                    .None => neutral,
+                }
+                let fg_idx: u64 = match unstable_gradient_index(
+                    mut e.rumble_grad_index, mut e.rumble_grad_spectra,
+                    start_fg, cfg.unstable_color, false,
+                ) {
+                    .Some(v) => v,
+                    .None => return unstable_error_other("invalid rumble fg gradient"),
+                }
+                let bg_idx: Option<u64> = match start_pair.bg_color {
+                    .Some(bg) => match unstable_gradient_index(
+                        mut e.rumble_grad_index, mut e.rumble_grad_spectra,
+                        bg, cfg.unstable_color, false,
+                    ) {
+                        .Some(v) => .Some(v),
+                        .None => return unstable_error_other("invalid rumble bg gradient"),
+                    },
+                    .None => .None,
+                }
+                let b_id: u64 = match bg_idx {
+                    .Some(v) => v,
+                    .None => UNSTABLE_NO_ID,
+                }
+                let si: u64 = unstable_seq_for_scene(
+                    mut e, mut ctx, input_symbol, 0u8, fg_idx, b_id,
+                    ColorPair.default(), seq_flags, pre_colors, 13u64,
+                )
+                e.char_rumble_seq.push(si)
+                run_idx = unstable_scene_push_cached(
+                    mut ctx, id, "rumble", e, si, 10i64, no_color, use_xterm, pre_colors, pre_bold,
+                )
+            } else {
+                let final_pair: ColorPair = final_pairs[ci]
+                let final_fg: Color = match final_pair.fg_color {
+                    .Some(c) => c,
+                    .None => neutral,
+                }
+                let gi: u64 = match unstable_gradient_index(
+                    mut e.rumble_grad_index, mut e.rumble_grad_spectra,
+                    final_fg, cfg.unstable_color, false,
+                ) {
+                    .Some(v) => v,
+                    .None => return unstable_error_other("invalid rumble gradient"),
+                }
+                let si: u64 = unstable_seq_for_scene(
+                    mut e, mut ctx, input_symbol, 0u8, gi, UNSTABLE_NO_ID,
+                    ColorPair.default(), seq_flags, pre_colors, 13u64,
+                )
+                e.char_rumble_seq.push(si)
+                run_idx = unstable_scene_push_cached(
+                    mut ctx, id, "rumble", e, si, 10i64, no_color, use_xterm, pre_colors, pre_bold,
+                )
+            }
+
+            if dynamic {
+                let final_pair: ColorPair = final_pairs[ci]
+                let final_fg_opt: Option<Color> = final_pair.fg_color
+                let final_bg_opt: Option<Color> = final_pair.bg_color
+                if final_fg_opt is .None && final_bg_opt is .None {
+                    let gi: u64 = match unstable_gradient_index(
+                        mut e.final_grad_index, mut e.final_grad_spectra,
+                        neutral, cfg.unstable_color, true,
+                    ) {
+                        .Some(v) => v,
+                        .None => return unstable_error_other("invalid final gradient"),
+                    }
+                    let si: u64 = unstable_seq_for_scene(
+                        mut e, mut ctx, input_symbol, 2u8, gi, UNSTABLE_NO_ID,
+                        ColorPair.default(), seq_flags, pre_colors, 14u64,
+                    )
+                    let _ = unstable_scene_push_cached(
+                        mut ctx, id, "final", e, si, 3i64, no_color, use_xterm, pre_colors, pre_bold,
+                    )
+                } else {
+                    let fg_idx: Option<u64> = match final_fg_opt {
+                        .Some(fg) => match unstable_gradient_index(
+                            mut e.final_grad_index, mut e.final_grad_spectra,
+                            fg, cfg.unstable_color, true,
+                        ) {
+                            .Some(v) => .Some(v),
+                            .None => return unstable_error_other("invalid final fg gradient"),
+                        },
+                        .None => .None,
+                    }
+                    let bg_idx: Option<u64> = match final_bg_opt {
+                        .Some(bg) => match unstable_gradient_index(
+                            mut e.final_grad_index, mut e.final_grad_spectra,
+                            bg, cfg.unstable_color, true,
+                        ) {
+                            .Some(v) => .Some(v),
+                            .None => return unstable_error_other("invalid final bg gradient"),
+                        },
+                        .None => .None,
+                    }
+                    let add_extra: bool = final_fg_opt is .None
+                    let extra_pair: ColorPair = ColorPair.new(.None, final_bg_opt)
+                    let kind: u8 = if add_extra { 2u8 } else { 1u8 }
+                    let a_id: u64 = match fg_idx { .Some(v) => v, .None => UNSTABLE_NO_ID }
+                    let b_id: u64 = match bg_idx { .Some(v) => v, .None => UNSTABLE_NO_ID }
+                    let pre_count: u64 = if add_extra { 14u64 } else { 13u64 }
+                    let si: u64 = unstable_seq_for_scene(
+                        mut e, mut ctx, input_symbol, kind, a_id, b_id, extra_pair, seq_flags,
+                        pre_colors, pre_count,
+                    )
+                    let _ = unstable_scene_push_cached(
+                        mut ctx, id, "final", e, si, 3i64, no_color, use_xterm, pre_colors, pre_bold,
+                    )
+                }
+            } else {
+                let final_pair: ColorPair = final_pairs[ci]
+                let final_fg: Color = match final_pair.fg_color {
+                    .Some(c) => c,
+                    .None => neutral,
+                }
+                let gi: u64 = match unstable_gradient_index(
+                    mut e.final_grad_index, mut e.final_grad_spectra,
+                    final_fg, cfg.unstable_color, true,
+                ) {
+                    .Some(v) => v,
+                    .None => return unstable_error_other("invalid final gradient"),
+                }
+                let si: u64 = unstable_seq_for_scene(
+                    mut e, mut ctx, input_symbol, 1u8, gi, UNSTABLE_NO_ID,
+                    ColorPair.default(), seq_flags, pre_colors, 13u64,
+                )
+                let _ = unstable_scene_push_cached(
+                    mut ctx, id, "final", e, si, 3i64, no_color, use_xterm, pre_colors, pre_bold,
+                )
+            }
+
+            unstable_scene_activate_idx(mut ctx, id, run_idx)
+            if dynamic {
+                let start_pair2: ColorPair = start_pairs[ci]
+                ctx.set_appearance(
+                    id, input_symbol, uses_pre, .Some(input_symbol.clone()), .Some(start_pair2),
+                )
+            }
+            if !ctx.arena[idx].is_visible {
+                ctx.arena[idx].is_visible = true
+                ctx.visible_positions[idx] = ctx.visible_ids.len()
+                ctx.visible_ids.push(id)
+            }
+            ci += 1u64
+        }
+        e.explosion_hold_time = 30i64
+        e.phase = UnstablePhase.Rumble
+        e.max_rumble_steps = 150i64
+        e.current_rumble_steps = 0i64
+        e.rumble_mod_delay = 18i64
+        e.characters = characters
+        e.characters_sorted = []
+        .None
+    }
+
+    fn next_frame(mut e: Unstable, mut ctx: EngineCtx) -> Option<str> {
+        let next_frame: Option<str> = .None
+        if e.phase is UnstablePhase.Rumble {
+            if e.current_rumble_steps < e.max_rumble_steps {
+                let step_idx: i64 = e.current_rumble_steps / 10i64
+                let fi: u64 = if step_idx > 12i64 { 12u64 } else { step_idx.to_u64() }
+                let active_step: bool = e.current_rumble_steps < 130i64
+                let finishing: bool = e.current_rumble_steps == 129i64
+                if e.current_rumble_steps > 30i64
+                    && e.current_rumble_steps % e.rumble_mod_delay == 0i64 {
+                    let row_rng: Rng = ctx.rng
+                    let row_index: u64 = row_rng.choice_index(3u64)
+                    ctx.rng = row_rng
+                    let row_offset: i64 = unstable_rumble_offset(row_index)
+                    let col_rng: Rng = ctx.rng
+                    let col_index: u64 = col_rng.choice_index(3u64)
+                    ctx.rng = col_rng
+                    let column_offset: i64 = unstable_rumble_offset(col_index)
+                    let ci: u64 = 0u64
+                    while ci < e.characters.len() {
+                        let id: u32 = e.characters[ci]
+                        let idx: u64 = id.to_u64()
+                        let current: Coord = ctx.arena[idx].motion.current_coord
+                        ctx.arena[idx].motion.set_coordinate(
+                            Coord.new(current.column + column_offset, current.row + row_offset),
+                        )
+                        if active_step {
+                            let seq_idx: u64 = e.char_rumble_seq[ci]
+                            ctx.arena[idx].animation.current_character_visual = e.seq_cache[seq_idx].visuals[fi]
+                            if finishing {
+                                ctx.arena[idx].animation.active_scene = .None
+                                ctx.arena[idx].animation.active_scene_slot = .None
+                            }
+                        }
+                        ci += 1u64
+                    }
+                    next_frame = .Some(ctx.frame())
+                    let ri: u64 = 0u64
+                    while ri < e.characters.len() {
+                        let id: u32 = e.characters[ri]
+                        let jumbled: Coord = e.jumbled_coords[ri]
+                        ctx.arena[id.to_u64()].motion.set_coordinate(jumbled)
+                        ri += 1u64
+                    }
+                    e.rumble_mod_delay -= 1i64
+                    if e.rumble_mod_delay < 1i64 { e.rumble_mod_delay = 1i64 }
+                } else {
+                    if active_step {
+                        let ci: u64 = 0u64
+                        while ci < e.characters.len() {
+                            let id: u32 = e.characters[ci]
+                            let idx: u64 = id.to_u64()
+                            let seq_idx: u64 = e.char_rumble_seq[ci]
+                            ctx.arena[idx].animation.current_character_visual = e.seq_cache[seq_idx].visuals[fi]
+                            if finishing {
+                                ctx.arena[idx].animation.active_scene = .None
+                                ctx.arena[idx].animation.active_scene_slot = .None
+                            }
+                            ci += 1u64
+                        }
+                    }
+                    next_frame = .Some(ctx.frame())
+                }
+                e.current_rumble_steps += 1i64
+            } else {
+                e.phase = UnstablePhase.Explosion
+                let ci: u64 = 0u64
+                while ci < e.characters.len() {
+                    let id: u32 = e.characters[ci]
+                    EngineCtx.activate_path<Unstable>(mut ctx, mut e, id, "explosion")
+                    ci += 1u64
+                }
+                e.characters_sorted = e.characters.clone()
+                e.characters_sorted.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+                ctx.active_characters.clear()
+                let ai: u64 = 0u64
+                while ai < e.characters_sorted.len() {
+                    ctx.active_characters.push(e.characters_sorted[ai])
+                    ai += 1u64
+                }
+            }
+        }
+
+        if e.phase is UnstablePhase.Explosion {
+            if ctx.active_characters.len() > 0u64 {
+                let si: u64 = 0u64
+                while si < ctx.active_characters.len() {
+                    let id: u32 = ctx.active_characters[si]
+                    EngineCtx.motion_move<Unstable>(mut ctx, mut e, id)
+                    si += 1u64
+                }
+                let write: u64 = 0u64
+                let ai: u64 = 0u64
+                while ai < ctx.active_characters.len() {
+                    let id: u32 = ctx.active_characters[ai]
+                    let target: Coord = ctx.arena[id.to_u64()].motion.paths[0u64].waypoints[0u64].coord
+                    let current: Coord = ctx.arena[id.to_u64()].motion.current_coord
+                    if current != target {
+                        ctx.active_characters[write] = id
+                        write += 1u64
+                    }
+                    ai += 1u64
+                }
+                ctx.active_characters.truncate(write)
+                next_frame = .Some(ctx.frame())
+            } else if e.explosion_hold_time != 0i64 {
+                e.explosion_hold_time -= 1i64
+                next_frame = .Some(ctx.frame())
+            } else {
+                e.phase = UnstablePhase.Reassembly
+                ctx.active_characters.clear()
+                let ci: u64 = 0u64
+                while ci < e.characters.len() {
+                    let id: u32 = e.characters[ci]
+                    let sidx_opt: Option<u64> = ctx.arena[id.to_u64()].animation.scene_index("final")
+                    match sidx_opt {
+                        .Some(sidx) => unstable_scene_activate_idx(mut ctx, id, sidx),
+                        .None => {},
+                    }
+                    EngineCtx.activate_path<Unstable>(mut ctx, mut e, id, "reassembly")
+                    ci += 1u64
+                }
+                let ai0: u64 = 0u64
+                while ai0 < e.characters_sorted.len() {
+                    ctx.active_characters.push(e.characters_sorted[ai0])
+                    ai0 += 1u64
+                }
+            }
+        }
+
+        if e.phase is UnstablePhase.Reassembly && ctx.active_characters.len() > 0u64 {
+            let si: u64 = 0u64
+            while si < ctx.active_characters.len() {
+                let id: u32 = ctx.active_characters[si]
+                EngineCtx.motion_move<Unstable>(mut ctx, mut e, id)
+                unstable_fast_step(mut ctx, id)
+                si += 1u64
+            }
+            let write: u64 = 0u64
+            let ai: u64 = 0u64
+            while ai < ctx.active_characters.len() {
+                let id: u32 = ctx.active_characters[ai]
+                let target: Coord = ctx.arena[id.to_u64()].motion.paths[1u64].waypoints[0u64].coord
+                let current: Coord = ctx.arena[id.to_u64()].motion.current_coord
+                let complete: bool = ctx.arena[id.to_u64()].animation.active_scene_is_complete()
+                if current != target || !complete {
+                    ctx.active_characters[write] = id
+                    write += 1u64
+                }
+                ai += 1u64
+            }
+            ctx.active_characters.truncate(write)
+            next_frame = .Some(ctx.frame())
+        }
+
+        next_frame
+    }
+}

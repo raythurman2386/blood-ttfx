@@ -47,10 +47,8 @@ Blood implementation.
 ## Reproduction
 
 ```sh
-export PATH=/tmp/opencode/blood-toolchain:/tmp/opencode/clang-root/bin:$PATH
-export LD_LIBRARY_PATH=/tmp/opencode/clang-root/usr/lib64
-export BLOOD_CC=/tmp/opencode/clang-root/bin/clang
-export HOME=/tmp/opencode/blood-home
+# Requires Blood 0.0.19 and Clang on PATH (set BLOOD_CC if needed)
+blood pkg fetch
 blood build ttfx_cli.main -o target/ttfx-blood
 blood test .
 export COLUMNS=80 LINES=24
@@ -60,8 +58,9 @@ export COLUMNS=80 LINES=24
 ./tools/parity/stdout_check.sh
 ```
 
-The reference binary is `/tmp/opencode/ttfx-src/target/release/ttfx` in this environment
-(`TTFX_FX=0` forces the legacy engine). Python TTE source was not fetched for this run
+Set `TTFX_BIN` to the reference ttfx 0.5.1 binary (or use the default
+`/tmp/opencode/ttfx-src/target/release/ttfx` in the development environment);
+`TTFX_FX=0` forces the legacy engine. Python TTE source was not fetched for this run
 (the partial clone failed to materialize its promisor blobs); the parity chain therefore
 uses ttfx's legacy engine, which its CI verifies byte-identically against the pinned TTE.
 
@@ -71,7 +70,7 @@ All 37 effects, their options, particle pools, spanning trees and Wave 0 infrast
 ported and parity-verified. Remaining gaps are host-only features:
 
 - Differential TTY cell writer; TTY-only behaviors are implemented in
-  `host/tty_runtime.blood` (raw-mode any-key exit, SIGINT/SIGTERM/SIGHUP/SIGQUIT cleanup,
+  `host/src/tty_runtime.blood` (raw-mode any-key exit, SIGINT/SIGTERM/SIGHUP/SIGQUIT cleanup,
   per-frame size polling for resize restart, hold interruption) but are not yet compared
   against ttfx's `tools/tests/*_behavior.py`. Live TTY behavior needs a PTY harness and is
   outside `tools/demo/smoke.sh`.

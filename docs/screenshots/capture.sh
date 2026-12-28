@@ -71,7 +71,7 @@ def _default_root() -> Path:
     if "__file__" in globals():
         here = Path(__file__).resolve()
         for cand in [here.parent, *here.parents]:
-            if (cand / "engine.blood").exists() and (cand / "target" / "ttfx-blood").exists():
+            if (cand / "src/engine/engine.blood").exists() and (cand / "target" / "ttfx-blood").exists():
                 return cand
     return Path("/mnt/development/blood-ttfx")
 
@@ -125,7 +125,7 @@ def read_frames(effect_args: list[str], cols: int = COLS, rows: int = ROWS,
 def _xterm_hex(n: int) -> str:
     global _XTERM
     if _XTERM is None:
-        _XTERM = re.findall(r'"([0-9a-f]{6})"', (ROOT / "hexterm.blood").read_text())
+        _XTERM = re.findall(r'"([0-9a-f]{6})"', (ROOT / "src/core/hexterm.blood").read_text())
     return "#" + _XTERM[n] if n < len(_XTERM) else "#000000"
 
 

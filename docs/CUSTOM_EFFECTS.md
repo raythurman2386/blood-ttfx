@@ -24,13 +24,13 @@ pub trait Effect {
 
 ## Worked example: `pulse`
 
-`custom_effect.blood` defines `PulseConfig`, `Pulse`, implements `Effect`, and includes an
+`src/effects/pulse.blood` defines `PulseConfig`, `Pulse`, implements `Effect`, and includes an
 engine test. It colors every input character with one color for one frame.
 
 To expose a custom effect on the CLI:
 
-1. Put the effect in a core `.blood` file under `namespace ttfx` (like `custom_effect.blood`).
-2. Add a value parser and dispatch branch in `host/main.blood` (see `parse_pulse_args` and
+1. Put the effect in a core `.blood` file under `namespace ttfx` (like `src/effects/pulse.blood`).
+2. Add a value parser and dispatch branch in `host/src/main.blood` (see `parse_pulse_args` and
    the `effect_name == "pulse"` branch):
 
    ```blood
@@ -50,7 +50,7 @@ there is no vtable overhead or dynamic registration. Rebuilds are incremental.
 ## A more ambitious effect
 
 For effects built from the existing engine primitives, follow the pattern in
-`effects_motion.blood`:
+`src/effects/motion.blood`:
 
 1. Compute final colors with `Gradient.new` / `build_coordinate_color_mapping`.
 2. Create scenes with `Animation.new_scene`, add frames/gradients with `add_frame` /

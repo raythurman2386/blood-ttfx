@@ -1,0 +1,707 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// binarypath, ported from ttfx legacy `src/effects/binarypath.rs` (MIT).
+namespace ttfx
+
+pub struct BinaryPathConfig {
+    pub final_gradient_stops: Vec<Color>
+    pub final_gradient_steps: Vec<i64>
+    pub final_gradient_direction: GradientDirection
+    pub binary_colors: Vec<Color>
+    pub movement_speed: f64
+    pub active_binary_groups: f64
+}
+
+pub fn BinaryPathConfig.default() -> BinaryPathConfig {
+    let stops: Vec<Color> = [hex_or("00d500"), hex_or("007500")].to_vec()
+    let colors: Vec<Color> = [
+        hex_or("044E29"), hex_or("157e38"), hex_or("45bf55"), hex_or("95ed87"),
+    ].to_vec()
+    BinaryPathConfig {
+        final_gradient_stops: stops,
+        final_gradient_steps: [12i64].to_vec(),
+        final_gradient_direction: GradientDirection.Radial,
+        binary_colors: colors,
+        movement_speed: 1.0,
+        active_binary_groups: 0.08,
+    }
+}
+
+@derive(Copy, std.Eq, std.Show)
+enum BinaryPathPhase { Travel, Wipe }
+
+@derive(Copy, std.Eq, std.Show)
+enum BinaryPathOrientation { Col, Row }
+
+struct BinaryPathRepresentation {
+    character: u32
+    binary_characters: Vec<u32>
+    pending_index: u64
+    input_coord: Coord
+    is_active: bool
+}
+
+pub struct BinaryPath {
+    pub config: BinaryPathConfig
+    pending_binary_representations: Vec<BinaryPathRepresentation>
+    last_frame_provided: bool
+    active_binary_reps: Vec<BinaryPathRepresentation>
+    complete: bool
+    phase: BinaryPathPhase
+    final_wipe_chars: Vec<Vec<u32>>
+    max_active_binary_groups: i64
+}
+
+pub fn BinaryPath.new(config: BinaryPathConfig) -> BinaryPath {
+    BinaryPath {
+        config: config.clone(),
+        pending_binary_representations: [],
+        last_frame_provided: false,
+        active_binary_reps: [],
+        complete: false,
+        phase: BinaryPathPhase.Travel,
+        final_wipe_chars: [],
+        max_active_binary_groups: 0i64,
+    }
+}
+
+/// Bit length of Rust `format!("{code_point:08b}")`: at least 8 bits.
+priv fn binarypath_binary_len(code_point: u32) -> u64 {
+    if code_point == 0u32 { return 8u64 }
+    let bits: u64 = 64u64 - code_point.to_u64().leading_zeros()
+    if bits < 8u64 { 8u64 } else { bits }
+}
+
+/// Build the branch path for one BinaryRepresentation. All RNG draws are in
+/// legacy order: random_coord (4 randints + choice), orientation choice, then
+/// one randint per branch step.
+priv fn binarypath_path_coords(mut ctx: EngineCtx, input_coord: Coord) -> Vec<Coord> {
+    let path_coords: Vec<Coord> = Vec.with_capacity<Coord>(64u64)
+    let rng: Rng = ctx.rng
+    let col_left: i64 = ctx.canvas.left
+    let col_right: i64 = ctx.canvas.right
+    let row_bottom: i64 = ctx.canvas.bottom
+    let row_top: i64 = ctx.canvas.top
+    // Canvas.random_coord(outside_scope=true, within_text_boundary=false).
+    let above_col: i64 = rng.randint(col_left, col_right)
+    let below_col: i64 = rng.randint(col_left, col_right)
+    let left_row: i64 = rng.randint(row_bottom, row_top)
+    let right_row: i64 = rng.randint(row_bottom, row_top)
+    let start_pick: u64 = rng.choice_index(4u64)
+    let starting_coord: Coord = if start_pick == 0u64 {
+        Coord.new(above_col, row_top + 1i64)
+    } else if start_pick == 1u64 {
+        Coord.new(below_col, row_bottom - 1i64)
+    } else if start_pick == 2u64 {
+        Coord.new(col_left - 1i64, left_row)
+    } else {
+        Coord.new(col_right + 1i64, right_row)
+    }
+    path_coords.push(starting_coord)
+    let orient_pick: u64 = rng.choice_index(2u64)
+    let last_orientation: BinaryPathOrientation = if orient_pick == 0u64 {
+        BinaryPathOrientation.Col
+    } else {
+        BinaryPathOrientation.Row
+    }
+    let canvas_limit: i64 = (col_right.to_f64() * 0.2).to_i64()
+    let base_limit: i64 = if canvas_limit > 10i64 { canvas_limit } else { 10i64 }
+    let next_coord: Coord = starting_coord
+    let last_coord: Coord = starting_coord
+    while last_coord != input_coord {
+        let column_direction: i64 = if last_coord.column > input_coord.column {
+            -1i64
+        } else if last_coord.column == input_coord.column {
+            0i64
+        } else {
+            1i64
+        }
+        let row_direction: i64 = if last_coord.row > input_coord.row {
+            -1i64
+        } else if last_coord.row == input_coord.row {
+            0i64
+        } else {
+            1i64
+        }
+        let max_column_distance: i64 = (last_coord.column - input_coord.column).abs()
+        let max_row_distance: i64 = (last_coord.row - input_coord.row).abs()
+        if last_orientation is BinaryPathOrientation.Col && max_row_distance > 0i64 {
+            let limit: i64 = if max_row_distance < base_limit { max_row_distance } else { base_limit }
+            let step: i64 = rng.randint(1i64, limit)
+            next_coord = Coord.new(last_coord.column, last_coord.row + step * row_direction)
+            last_orientation = BinaryPathOrientation.Row
+        } else if last_orientation is BinaryPathOrientation.Row && max_column_distance > 0i64 {
+            let limit: i64 = if max_column_distance < 4i64 { max_column_distance } else { 4i64 }
+            let step: i64 = rng.randint(1i64, limit)
+            next_coord = Coord.new(last_coord.column + step * column_direction, last_coord.row)
+            last_orientation = BinaryPathOrientation.Col
+        } else {
+            next_coord = input_coord
+        }
+        path_coords.push(next_coord)
+        last_coord = next_coord
+    }
+    // Upstream appends next_coord and input_coord after the loop; both equal
+    // the final coordinate already present, adding two zero-length segments.
+    ctx.rng = rng
+    path_coords
+}
+
+priv fn binarypath_dim_color(mut cache: Vec<(Color, Color)>, c: Color) -> Color {
+    let i: u64 = 0u64
+    while i < cache.len() {
+        if cache[i].0 == c { return cache[i].1 }
+        i += 1u64
+    }
+    let dim: Color = adjust_color_brightness(c, 0.5)
+    cache.push((c, dim))
+    dim
+}
+
+/// Cached gradient spectra keyed by final color (collapse: white->dim, 7 steps;
+/// brighten: dim->final, 10 steps). Returns the cache slot index.
+priv fn binarypath_gradient_slot(
+    mut dim_cache: Vec<(Color, Color)>, mut cache: Vec<(Color, Vec<Color>)>,
+    final_color: Color, collapse: bool,
+) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < cache.len() {
+        if cache[i].0 == final_color { return .Some(i) }
+        i += 1u64
+    }
+    let dim: Color = binarypath_dim_color(mut dim_cache, final_color)
+    let grad: Option<Gradient> = if collapse {
+        Gradient.with_steps([hex_or("ffffff"), dim], 7i64, false)
+    } else {
+        Gradient.with_steps([dim, final_color], 10i64, false)
+    }
+    match grad {
+        .Some(g) => {
+            cache.push((final_color, g.spectrum))
+            .Some(cache.len() - 1u64)
+        }
+        .None => .None,
+    }
+}
+
+impl Effect for BinaryPath {
+    fn build(mut e: BinaryPath, mut ctx: EngineCtx) -> Option<EngineError> {
+        e.final_wipe_chars = ctx.get_characters_grouped(
+            CharacterFilter.default(), CharacterGroup.DiagonalTopRightToBottomLeft,
+        )
+        // Wipe consumes groups from the front; keep them reversed for O(1) pop.
+        e.final_wipe_chars.reverse()
+        let cfg: BinaryPathConfig = e.config.clone()
+        let final_gradient: Gradient = match Gradient.new(
+            cfg.final_gradient_stops.clone(), cfg.final_gradient_steps.clone(), false, false,
+        ) {
+            .Some(g) => g,
+            .None => return error_other("invalid final gradient"),
+        }
+        let final_gradient_mapping: CoordColorMap = match final_gradient.build_coordinate_color_mapping(
+            ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left, ctx.canvas.text_right,
+            cfg.final_gradient_direction,
+        ) {
+            .Some(m) => m,
+            .None => return error_other("invalid gradient mapping"),
+        }
+        let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        let characters: Vec<u32> = ctx.get_characters(
+            CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+        )
+
+        // character_final_color_map, dense by arena id.
+        let arena_len: u64 = ctx.arena.len()
+        let final_colors_by_id: Vec<Option<ColorPair>> = Vec.filled<Option<ColorPair>>(arena_len, .None)
+        let ci_init: u64 = 0u64
+        while ci_init < characters.len() {
+            let id: u32 = characters[ci_init]
+            let final_colors: ColorPair = if dynamic {
+                let ch_fg: Option<Color> = ctx.arena[id.to_u64()].animation.input_fg_color
+                let ch_bg: Option<Color> = ctx.arena[id.to_u64()].animation.input_bg_color
+                ColorPair.new(ch_fg, ch_bg)
+            } else {
+                let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+                match final_gradient_mapping.get(input_coord) {
+                    .Some(c) => ColorPair.new(.Some(c), .None),
+                    .None => return error_other("missing gradient coordinate"),
+                }
+            }
+            final_colors_by_id[id.to_u64()] = .Some(final_colors)
+            ci_init += 1u64
+        }
+
+        // One BinaryRepresentation per input character; add one arena char per bit.
+        let estimated_added: u64 = characters.len() * 8u64
+        ctx.arena.reserve(estimated_added)
+        ctx.visible_positions.reserve(estimated_added)
+        ctx.added_characters.reserve(estimated_added)
+        e.pending_binary_representations.reserve(characters.len())
+        let zero_vis: Option<u32> = .None
+        let one_vis: Option<u32> = .None
+        let default_params: VisualParams = VisualParams.default()
+        let ri: u64 = 0u64
+        while ri < characters.len() {
+            let id: u32 = characters[ri]
+            let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+            let vis_id: u32 = ctx.arena[id.to_u64()].animation.current_character_visual
+            let symbol: str = ctx.visuals.visuals[vis_id.to_u64()].symbol.clone()
+            let code_point: u32 = if symbol.len() > 0u64 {
+                std.text.decode_char(symbol, 0u64).c
+            } else {
+                0u32
+            }
+            let bit_len: u64 = binarypath_binary_len(code_point)
+            let bin_chars: Vec<u32> = Vec.with_capacity<u32>(bit_len)
+            let bi: u64 = 0u64
+            while bi < bit_len {
+                let shift: u32 = (bit_len - 1u64 - bi).to_u32()
+                let bit: u32 = (code_point >> shift) & 1u32
+                let bch: str = if bit == 1u32 { "1" } else { "0" }
+                let init_vis: u32 = if bit == 1u32 {
+                    match one_vis {
+                        .Some(v) => v,
+                        .None => {
+                            let v: u32 = ctx.visuals.intern("1", default_params, false, false)
+                            one_vis = .Some(v)
+                            v
+                        }
+                    }
+                } else {
+                    match zero_vis {
+                        .Some(v) => v,
+                        .None => {
+                            let v: u32 = ctx.visuals.intern("0", default_params, false, false)
+                            zero_vis = .Some(v)
+                            v
+                        }
+                    }
+                }
+                let added_id: u32 = ctx.next_character_id
+                let ch: Char = Char {
+                    character_id: added_id,
+                    input_symbol: bch.clone(),
+                    input_coord: Coord.new(0i64, 0i64),
+                    input_ansi_fg_sequence: .None,
+                    input_ansi_bg_sequence: .None,
+                    is_visible: false,
+                    animation: Animation {
+                        scenes: [], active_scene: .None, active_scene_slot: .None,
+                        use_xterm_colors: ctx.config.xterm_colors,
+                        no_color: ctx.config.no_color,
+                        existing_color_handling: ctx.config.existing_color_handling,
+                        input_fg_color: .None, input_bg_color: .None, input_bold: false,
+                        active_scene_current_step: 0i64,
+                        current_character_visual: init_vis,
+                    },
+                    motion: Motion.new(Coord.new(0i64, 0i64)),
+                    event_handler: EventHandler.new(),
+                    layer: 0i64, is_fill_character: false, uses_input_preexisting_colors: false,
+                    links: [],
+                    neighbors: Neighbors.default(),
+                }
+                ctx.next_character_id += 1u32
+                let added: u32 = ctx.arena.len().to_u32()
+                ctx.arena.push(ch)
+                ctx.visible_positions.push(0xFFFF_FFFF_FFFF_FFFFu64)
+                ctx.added_characters.push(added)
+                bin_chars.push(added)
+                bi += 1u64
+            }
+            e.pending_binary_representations.push(BinaryPathRepresentation {
+                character: id,
+                binary_characters: bin_chars,
+                pending_index: 0u64,
+                input_coord: input_coord,
+                is_active: false,
+            })
+            ri += 1u64
+        }
+
+        // Branch paths, layers, binary colors and one-frame color scenes.
+        let movement_speed: f64 = cfg.movement_speed
+        let path_id: str = "0"
+        let waypoint_ids: Vec<str> = []
+        let bin_visuals: Vec<Option<u32>> = Vec.filled<Option<u32>>(e.config.binary_colors.len() * 2u64, .None)
+        let rep_i: u64 = 0u64
+        while rep_i < e.pending_binary_representations.len() {
+            let input_coord: Coord = e.pending_binary_representations[rep_i].input_coord
+            let bin_chars: Vec<u32> = e.pending_binary_representations[rep_i].binary_characters.clone()
+            if movement_speed <= 0.0 {
+                return error_other("could not create path")
+            }
+            let path_coords: Vec<Coord> = binarypath_path_coords(mut ctx, input_coord)
+            // Waypoint id strings "0".."n-1" are shared across paths; extend once.
+            while waypoint_ids.len() < path_coords.len() {
+                let wid: u64 = waypoint_ids.len()
+                waypoint_ids.push("${wid}")
+            }
+            let base_segments: Vec<Segment> = Vec.with_capacity<Segment>(path_coords.len())
+            let origin_segment: Segment = Segment.new(PATH_ORIGIN, 0u32, 0.0)
+            base_segments.push(origin_segment)
+            let total_distance: f64 = 0.0
+            let pi: u64 = 1u64
+            while pi < path_coords.len() {
+                let coord: Coord = path_coords[pi]
+                let prev_coord: Coord = path_coords[pi - 1u64]
+                let dist: f64 = find_length_of_line(prev_coord, coord, true)
+                total_distance += dist
+                let end: u32 = pi.to_u32()
+                base_segments.push(Segment.new(end - 1u32, end, dist))
+                pi += 1u64
+            }
+            let max_steps: i64 = round_half_even(total_distance / movement_speed)
+            let bi: u64 = 0u64
+            while bi < bin_chars.len() {
+                let bin_effectchar: u32 = bin_chars[bi]
+                let path_waypoints: Vec<Waypoint> = Vec.with_capacity<Waypoint>(path_coords.len())
+                let pwi: u64 = 0u64
+                while pwi < path_coords.len() {
+                    path_waypoints.push(Waypoint {
+                        waypoint_id: waypoint_ids[pwi].clone(),
+                        coord: path_coords[pwi],
+                        bezier_control: [],
+                    })
+                    pwi += 1u64
+                }
+                let path: Path = Path {
+                    path_id: path_id.clone(),
+                    waypoint_ids_dense: false,
+                    speed: movement_speed,
+                    ease: .None,
+                    layer: .None,
+                    hold_time: 0i64,
+                    loop_: false,
+                    segments: base_segments.clone(),
+                    waypoints: path_waypoints,
+                    total_distance: total_distance,
+                    current_step: 0i64,
+                    max_steps: max_steps,
+                    hold_time_remaining: 0i64,
+                    last_distance_reached: 0.0,
+                    origin_segment: .Some(origin_segment),
+                    origin_waypoint: .Some(Waypoint.new("origin", path_coords[0], [])),
+                }
+                // Equivalent to Motion.new_path + waypoints + activate_path on a
+                // fresh added character (no waypoint/path events are observed).
+                ctx.arena[bin_effectchar.to_u64()].motion.paths.push(path)
+                ctx.arena[bin_effectchar.to_u64()].motion.current_coord = path_coords[0]
+                ctx.arena[bin_effectchar.to_u64()].motion.active_path = .Some(path_id.clone())
+                ctx.arena[bin_effectchar.to_u64()].motion.active_path_slot = .Some(0u64)
+                ctx.arena[bin_effectchar.to_u64()].layer = 1i64
+                let rng: Rng = ctx.rng
+                let color_index: u64 = rng.choice_index(e.config.binary_colors.len())
+                ctx.rng = rng
+                let color: Color = e.config.binary_colors[color_index]
+                let bvis_id: u32 = ctx.arena[bin_effectchar.to_u64()].animation.current_character_visual
+                let is_one: bool = ctx.visuals.visuals[bvis_id.to_u64()].symbol.byte(0u64) == 49u8
+                let cache_slot: u64 = color_index * 2u64 + (if is_one { 1u64 } else { 0u64 })
+                let visual: u32 = match bin_visuals[cache_slot] {
+                    .Some(v) => v,
+                    .None => {
+                        let sym: str = if is_one { "1" } else { "0" }
+                        let params: VisualParams = VisualParams.default()
+                        params.colors = .Some(ColorPair.new(.Some(color), .None))
+                        let v: u32 = ctx.visuals.intern(
+                            sym, params,
+                            ctx.arena[bin_effectchar.to_u64()].animation.no_color,
+                            ctx.arena[bin_effectchar.to_u64()].animation.use_xterm_colors,
+                        )
+                        bin_visuals[cache_slot] = .Some(v)
+                        v
+                    }
+                }
+                // The single-frame color scene immediately settles to its only
+                // visual; set that visual directly (no observable scene events).
+                ctx.arena[bin_effectchar.to_u64()].animation.current_character_visual = visual
+                bi += 1u64
+            }
+            rep_i += 1u64
+        }
+
+        // collapse_scn and brighten_scn for every input character.
+        let dim_cache: Vec<(Color, Color)> = []
+        let collapse_cache: Vec<(Color, Vec<Color>)> = []
+        let brighten_cache: Vec<(Color, Vec<Color>)> = []
+        let ci: u64 = 0u64
+        while ci < characters.len() {
+            let id: u32 = characters[ci]
+            let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
+            let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+            let final_colors: ColorPair = match final_colors_by_id[id.to_u64()] {
+                .Some(cp) => cp,
+                .None => return error_other("missing final color"),
+            }
+            let final_fg_color: Option<Color> = final_colors.fg_color
+            let final_bg_color: Option<Color> = final_colors.bg_color
+
+            let collapse_fg_idx: i64 = match final_fg_color {
+                .Some(c) => match binarypath_gradient_slot(
+                    mut dim_cache, mut collapse_cache, c, true,
+                ) {
+                    .Some(i) => i.to_i64(),
+                    .None => return error_other("invalid collapse fg gradient"),
+                },
+                .None => -1i64,
+            }
+            let collapse_bg_idx: i64 = match final_bg_color {
+                .Some(c) => match binarypath_gradient_slot(
+                    mut dim_cache, mut collapse_cache, c, true,
+                ) {
+                    .Some(i) => i.to_i64(),
+                    .None => return error_other("invalid collapse bg gradient"),
+                },
+                .None => -1i64,
+            }
+            let anim_no_color: bool = ctx.arena[id.to_u64()].animation.no_color
+            let anim_use_xterm: bool = ctx.arena[id.to_u64()].animation.use_xterm_colors
+            ctx.arena[id.to_u64()].animation.scenes.reserve(2u64)
+            let collapse_sidx: u64 = ctx.arena[id.to_u64()].animation.scenes.len()
+            let collapse_scn: Scene = Scene.new(
+                "collapse_scn", false, .None, .Some(Easing.InQuad), anim_no_color, anim_use_xterm,
+            )
+            if ctx.arena[id.to_u64()].animation.existing_color_handling is ExistingColorHandling.Always
+                && uses_pre
+            {
+                collapse_scn.preexisting_colors = .Some(ColorPair.new(
+                    ctx.arena[id.to_u64()].animation.input_fg_color,
+                    ctx.arena[id.to_u64()].animation.input_bg_color,
+                ))
+                collapse_scn.preexisting_bold = ctx.arena[id.to_u64()].animation.input_bold
+            }
+            ctx.arena[id.to_u64()].animation.scenes.push(collapse_scn)
+            if collapse_fg_idx >= 0i64 || collapse_bg_idx >= 0i64 {
+                let fg_len: u64 = if collapse_fg_idx >= 0i64 {
+                    collapse_cache[collapse_fg_idx.to_u64()].1.len()
+                } else { 0u64 }
+                let bg_len: u64 = if collapse_bg_idx >= 0i64 {
+                    collapse_cache[collapse_bg_idx.to_u64()].1.len()
+                } else { 0u64 }
+                let count: u64 = if fg_len >= bg_len { fg_len } else { bg_len }
+                ctx.arena[id.to_u64()].animation.scenes[collapse_sidx].all_frames.reserve(count)
+                ctx.arena[id.to_u64()].animation.scenes[collapse_sidx].frames.reserve(count)
+                ctx.arena[id.to_u64()].animation.scenes[collapse_sidx].frame_index_map.reserve(count * 3u64)
+                let fi: u64 = 0u64
+                while fi < count {
+                    let cp: ColorPair = ColorPair.new(
+                        if collapse_fg_idx >= 0i64 {
+                            .Some(collapse_cache[collapse_fg_idx.to_u64()].1[fi])
+                        } else { .None },
+                        if collapse_bg_idx >= 0i64 {
+                            .Some(collapse_cache[collapse_bg_idx.to_u64()].1[fi])
+                        } else { .None },
+                    )
+                    let params: VisualParams = params_with_colors(cp)
+                    let ok: bool = ctx.arena[id.to_u64()].animation.scenes[collapse_sidx].add_frame(
+                        mut ctx.visuals, input_symbol.clone(), 3i64, params,
+                    )
+                    if !ok { return error_other("apply_gradient failed") }
+                    fi += 1u64
+                }
+            } else {
+                let params: VisualParams = color_pair_params(ColorPair.default())
+                ctx.arena[id.to_u64()].animation.scenes[collapse_sidx].all_frames.reserve(1u64)
+                ctx.arena[id.to_u64()].animation.scenes[collapse_sidx].frames.reserve(1u64)
+                ctx.arena[id.to_u64()].animation.scenes[collapse_sidx].frame_index_map.reserve(3u64)
+                let ok: bool = ctx.arena[id.to_u64()].animation.scenes[collapse_sidx].add_frame(
+                    mut ctx.visuals, input_symbol.clone(), 3i64, params,
+                )
+                if !ok { return error_other("add_frame failed") }
+            }
+
+            let brighten_fg_idx: i64 = match final_fg_color {
+                .Some(c) => match binarypath_gradient_slot(
+                    mut dim_cache, mut brighten_cache, c, false,
+                ) {
+                    .Some(i) => i.to_i64(),
+                    .None => return error_other("invalid brighten fg gradient"),
+                },
+                .None => -1i64,
+            }
+            let brighten_bg_idx: i64 = match final_bg_color {
+                .Some(c) => match binarypath_gradient_slot(
+                    mut dim_cache, mut brighten_cache, c, false,
+                ) {
+                    .Some(i) => i.to_i64(),
+                    .None => return error_other("invalid brighten bg gradient"),
+                },
+                .None => -1i64,
+            }
+            let brighten_sidx: u64 = ctx.arena[id.to_u64()].animation.scenes.len()
+            let brighten_scn: Scene = Scene.new(
+                "brighten_scn", false, .None, .None, anim_no_color, anim_use_xterm,
+            )
+            if ctx.arena[id.to_u64()].animation.existing_color_handling is ExistingColorHandling.Always
+                && uses_pre
+            {
+                brighten_scn.preexisting_colors = .Some(ColorPair.new(
+                    ctx.arena[id.to_u64()].animation.input_fg_color,
+                    ctx.arena[id.to_u64()].animation.input_bg_color,
+                ))
+                brighten_scn.preexisting_bold = ctx.arena[id.to_u64()].animation.input_bold
+            }
+            ctx.arena[id.to_u64()].animation.scenes.push(brighten_scn)
+            if brighten_fg_idx >= 0i64 || brighten_bg_idx >= 0i64 {
+                let fg_len: u64 = if brighten_fg_idx >= 0i64 {
+                    brighten_cache[brighten_fg_idx.to_u64()].1.len()
+                } else { 0u64 }
+                let bg_len: u64 = if brighten_bg_idx >= 0i64 {
+                    brighten_cache[brighten_bg_idx.to_u64()].1.len()
+                } else { 0u64 }
+                let count: u64 = if fg_len >= bg_len { fg_len } else { bg_len }
+                ctx.arena[id.to_u64()].animation.scenes[brighten_sidx].all_frames.reserve(count)
+                ctx.arena[id.to_u64()].animation.scenes[brighten_sidx].frames.reserve(count)
+                ctx.arena[id.to_u64()].animation.scenes[brighten_sidx].frame_index_map.reserve(count * 2u64)
+                let fi: u64 = 0u64
+                while fi < count {
+                    let cp: ColorPair = ColorPair.new(
+                        if brighten_fg_idx >= 0i64 {
+                            .Some(brighten_cache[brighten_fg_idx.to_u64()].1[fi])
+                        } else { .None },
+                        if brighten_bg_idx >= 0i64 {
+                            .Some(brighten_cache[brighten_bg_idx.to_u64()].1[fi])
+                        } else { .None },
+                    )
+                    let params: VisualParams = params_with_colors(cp)
+                    let ok: bool = ctx.arena[id.to_u64()].animation.scenes[brighten_sidx].add_frame(
+                        mut ctx.visuals, input_symbol.clone(), 2i64, params,
+                    )
+                    if !ok { return error_other("apply_gradient failed") }
+                    fi += 1u64
+                }
+            } else {
+                let params: VisualParams = color_pair_params(ColorPair.default())
+                ctx.arena[id.to_u64()].animation.scenes[brighten_sidx].all_frames.reserve(1u64)
+                ctx.arena[id.to_u64()].animation.scenes[brighten_sidx].frames.reserve(1u64)
+                ctx.arena[id.to_u64()].animation.scenes[brighten_sidx].frame_index_map.reserve(2u64)
+                let ok: bool = ctx.arena[id.to_u64()].animation.scenes[brighten_sidx].add_frame(
+                    mut ctx.visuals, input_symbol.clone(), 2i64, params,
+                )
+                if !ok { return error_other("add_frame failed") }
+            }
+            ci += 1u64
+        }
+
+        let computed: i64 = (
+            e.config.active_binary_groups * e.pending_binary_representations.len().to_f64()
+        ).to_i64()
+        e.max_active_binary_groups = if computed < 1i64 { 1i64 } else { computed }
+        .None
+    }
+
+    fn next_frame(mut e: BinaryPath, mut ctx: EngineCtx) -> Option<str> {
+        if !e.complete || ctx.active_characters.len() > 0u64 {
+            if e.phase is BinaryPathPhase.Travel {
+                while e.active_binary_reps.len().to_i64() < e.max_active_binary_groups
+                    && e.pending_binary_representations.len() > 0u64
+                {
+                    let rng: Rng = ctx.rng
+                    let index_i: i64 = rng.randrange(0i64, e.pending_binary_representations.len().to_i64())
+                    ctx.rng = rng
+                    let index: u64 = index_i.to_u64()
+                    match e.pending_binary_representations.try_remove(index) {
+                        .Some(next_binary_rep) => {
+                            next_binary_rep.is_active = true
+                            e.active_binary_reps.push(next_binary_rep)
+                        }
+                        .None => {},
+                    }
+                }
+
+                if e.active_binary_reps.len() > 0u64 {
+                    let i: u64 = 0u64
+                    while i < e.active_binary_reps.len() {
+                        let has_pending: bool = e.active_binary_reps[i].pending_index
+                            < e.active_binary_reps[i].binary_characters.len()
+                        if has_pending {
+                            let pidx: u64 = e.active_binary_reps[i].pending_index
+                            let next_char: u32 = e.active_binary_reps[i].binary_characters[pidx]
+                            e.active_binary_reps[i].pending_index = pidx + 1u64
+                            ctx.active_insert(next_char)
+                            ctx.set_character_visibility(next_char, true)
+                        } else {
+                            let travel_complete: bool = true
+                            let bci: u64 = 0u64
+                            let bin_len: u64 = e.active_binary_reps[i].binary_characters.len()
+                            let target_coord: Coord = e.active_binary_reps[i].input_coord
+                            while bci < bin_len {
+                                let bin_char: u32 = e.active_binary_reps[i].binary_characters[bci]
+                                let cur: Coord = ctx.arena[bin_char.to_u64()].motion.current_coord
+                                if cur != target_coord {
+                                    travel_complete = false
+                                    break
+                                }
+                                bci += 1u64
+                            }
+                            if travel_complete {
+                                let bci2: u64 = 0u64
+                                while bci2 < bin_len {
+                                    let bin_char: u32 = e.active_binary_reps[i].binary_characters[bci2]
+                                    ctx.set_character_visibility(bin_char, false)
+                                    bci2 += 1u64
+                                }
+                                let source_char: u32 = e.active_binary_reps[i].character
+                                e.active_binary_reps[i].is_active = false
+                                ctx.set_character_visibility(source_char, true)
+                                EngineCtx.activate_scene<BinaryPath>(
+                                    mut ctx, mut e, source_char, "collapse_scn",
+                                )
+                                ctx.active_insert(source_char)
+                            }
+                        }
+                        if !e.active_binary_reps[i].is_active {
+                            match e.active_binary_reps.try_remove(i) {
+                                .Some(_) => {},
+                                .None => { i += 1u64 },
+                            }
+                        } else {
+                            i += 1u64
+                        }
+                    }
+                }
+
+                if ctx.active_characters.len() == 0u64 {
+                    e.phase = BinaryPathPhase.Wipe
+                }
+            }
+
+            if e.phase is BinaryPathPhase.Wipe {
+                let w: u64 = 0u64
+                while w < 2u64 {
+                    if e.final_wipe_chars.len() > 0u64 {
+                        let popped: Option<Vec<u32>> = try {
+                            Option.Some(e.final_wipe_chars.pop()?)
+                        } catch { _ => Option.None }
+                        match popped {
+                            .Some(next_group) => {
+                                let gi: u64 = 0u64
+                                while gi < next_group.len() {
+                                    let character: u32 = next_group[gi]
+                                    EngineCtx.activate_scene<BinaryPath>(
+                                        mut ctx, mut e, character, "brighten_scn",
+                                    )
+                                    ctx.set_character_visibility(character, true)
+                                    ctx.active_insert(character)
+                                    gi += 1u64
+                                }
+                            }
+                            .None => {},
+                        }
+                    } else {
+                        e.complete = true
+                    }
+                    w += 1u64
+                }
+            }
+
+            EngineCtx.update<BinaryPath>(mut ctx, mut e)
+            return .Some(ctx.frame())
+        }
+
+        if !e.last_frame_provided {
+            e.last_frame_provided = true
+            return .Some(ctx.frame())
+        }
+        .None
+    }
+}

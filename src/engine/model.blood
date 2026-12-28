@@ -121,22 +121,29 @@ priv fn mix_hash(h_in: u64, v: u64) -> u64 {
 }
 
 @overflow(wrap)
-priv fn color_hash(h_in: u64, c: Color) -> u64 {
-    let h1: u64 = mix_hash(h_in, c.xterm.to_i64().to_u64())
-    let h2: u64 = mix_hash(h1, c.hex_key)
-    let h3: u64 = mix_hash(h2, c.hex_len.to_u64())
-    let rgb: u64 = c.red.to_u64() | (c.green.to_u64() << 8u64) | (c.blue.to_u64() << 16u64)
-    mix_hash(h3, rgb)
+@inline
+priv fn color_pack(c: Color) -> u64 {
+    let meta: u64 = c.red.to_u64()
+        | (c.green.to_u64() << 8u64)
+        | (c.blue.to_u64() << 16u64)
+        | (c.hex_len.to_u64() << 24u64)
+        | (c.xterm.to_i64().to_u64() << 32u64)
+    (c.hex_key ^ (meta * 0x9E3779B97F4A7C15u64)) | 1u64
 }
 
 @overflow(wrap)
 priv fn visual_key_hash(symbol: str, p: VisualParams, flags: u8) -> u64 {
     let h: u64 = 14695981039346656037u64 ^ flags.to_u64()
-    let bytes: [u8] = symbol
-    let i: u64 = 0u64
-    while i < bytes.len() {
-        h = (h ^ bytes[i].to_u64()) * 1099511628211u64
-        i += 1u64
+    let slen: u64 = symbol.len()
+    if slen == 1u64 {
+        h = (h ^ symbol.byte(0u64).to_u64()) * 1099511628211u64
+    } else {
+        let bytes: [u8] = symbol
+        let i: u64 = 0u64
+        while i < bytes.len() {
+            h = (h ^ bytes[i].to_u64()) * 1099511628211u64
+            i += 1u64
+        }
     }
     let bits: u64 = 0u64
     if p.bold { bits |= 1u64 }
@@ -150,15 +157,10 @@ priv fn visual_key_hash(symbol: str, p: VisualParams, flags: u8) -> u64 {
     h = mix_hash(h, bits)
     match p.colors {
         .Some(cp) => {
-            h = mix_hash(h, 0xC010C010u64)
-            match cp.fg_color {
-                .Some(c) => { h = mix_hash(h, 1u64); h = color_hash(h, c) }
-                .None => { h = mix_hash(h, 2u64) }
-            }
-            match cp.bg_color {
-                .Some(c) => { h = mix_hash(h, 3u64); h = color_hash(h, c) }
-                .None => { h = mix_hash(h, 4u64) }
-            }
+            let fg: u64 = match cp.fg_color { .Some(c) => color_pack(c), .None => 0x5A17_0001u64 }
+            let bg: u64 = match cp.bg_color { .Some(c) => color_pack(c), .None => 0x5A17_0002u64 }
+            h = mix_hash(h, fg ^ 0xC010_C010u64)
+            h = mix_hash(h, bg)
         }
         .None => { h = mix_hash(h, 0xF00DF00Du64) }
     }
@@ -213,36 +215,103 @@ pub struct Frame {
 /// Interned visuals: one formatted ANSI string per distinct (symbol, params, color mode).
 pub struct VisualPool {
     pub visuals: Vec<VisualData>
-    index: Map<u64, u32>
+    table: Vec<(u64, u32)>
 }
+
+priv const VISUAL_TABLE_EMPTY: u32 = 0xFFFF_FFFFu32
 
 pub fn VisualPool.new() -> VisualPool {
-    VisualPool { visuals: [], index: Map.new<u64, u32>() }
+    VisualPool { visuals: [], table: [] }
 }
 
+@overflow(wrap)
+@inline
+priv fn visual_table_slot(key: u64) -> u64 {
+    let x: u64 = key ^ (key >> 33u64)
+    let y: u64 = x * 0xFF51AFD7ED558CCDu64
+    y ^ (y >> 33u64)
+}
+
+@inline
+priv fn VisualPool.table_get(pool: VisualPool, key: u64) -> Option<u32> {
+    let cap: u64 = pool.table.len()
+    if cap == 0u64 { return .None }
+    let mask: u64 = cap - 1u64
+    let slot: u64 = visual_table_slot(key) & mask
+    loop {
+        let entry: (u64, u32) = pool.table[slot]
+        if entry.1 == VISUAL_TABLE_EMPTY { return .None }
+        if entry.0 == key { return .Some(entry.1) }
+        slot = (slot + 1u64) & mask
+    }
+}
+
+priv fn VisualPool.table_put_raw(mut pool: VisualPool, key: u64, id: u32) {
+    let cap: u64 = pool.table.len()
+    let mask: u64 = cap - 1u64
+    let slot: u64 = visual_table_slot(key) & mask
+    while pool.table[slot].1 != VISUAL_TABLE_EMPTY {
+        slot = (slot + 1u64) & mask
+    }
+    pool.table[slot] = (key, id)
+}
+
+priv fn VisualPool.table_insert(mut pool: VisualPool, key: u64, id: u32) {
+    let n: u64 = pool.visuals.len()
+    let cap_old: u64 = pool.table.len()
+    if cap_old == 0u64 || n * 4u64 >= cap_old * 3u64 {
+        let cap: u64 = 64u64
+        while cap < n * 2u64 { cap *= 2u64 }
+        let fresh = VisualPool { visuals: [], table: Vec.filled<(u64, u32)>(cap, (0u64, VISUAL_TABLE_EMPTY)) }
+        let i: u64 = 0u64
+        while i < cap_old {
+            let entry: (u64, u32) = pool.table[i]
+            if entry.1 != VISUAL_TABLE_EMPTY { fresh.table_put_raw(entry.0, entry.1) }
+            i += 1u64
+        }
+        fresh.table_put_raw(key, id)
+        pool.table = fresh.table
+        return
+    }
+    pool.table_put_raw(key, id)
+}
+
+priv fn VisualPool.intern_new(
+    mut pool: VisualPool, key: u64, symbol: str, p: VisualParams, flags: u8, no_color: bool, use_xterm: bool,
+) -> u32 {
+    let prefix: str = format_prefix(p, no_color, use_xterm)
+    let plen: u64 = prefix.len()
+    let formatted: str = if plen == 0u64 {
+        symbol.clone()
+    } else {
+        let s: str = std.text.with_capacity(plen + symbol.len() + 4u64)
+        s.push(prefix)
+        s.push(symbol)
+        s.push("\x1b[0m")
+        s
+    }
+    let id: u32 = pool.visuals.len().to_u32()
+    pool.visuals.push(VisualData { symbol: symbol.clone(), formatted, params: p, flags })
+    pool.table_insert(key, id)
+    id
+}
+
+@inline
 pub fn VisualPool.intern(mut pool: VisualPool, symbol: str, p: VisualParams, no_color: bool, use_xterm: bool) -> u32 {
     let flags: u8 = (if no_color { 1u8 } else { 0u8 }) | (if use_xterm { 2u8 } else { 0u8 })
     let key: u64 = visual_key_hash(symbol, p, flags)
     loop {
-        match pool.index.lookup(key) {
+        match pool.table_get(key) {
             .Some(v) => {
                 let id: u64 = v.to_u64()
                 let same: bool = pool.visuals[id].flags == flags
                     && pool.visuals[id].params == p
-                    && pool.visuals[id].symbol == symbol
+                    && str_equal_fast(pool.visuals[id].symbol, symbol)
                 if same { return v }
                 key = key + 1u64
             }
             .None => {
-                let prefix: str = format_prefix(p, no_color, use_xterm)
-                let formatted: str = ""
-                if prefix.len() > 0u64 { formatted.push(prefix) }
-                formatted.push(symbol)
-                if prefix.len() > 0u64 { formatted.push("\x1b[0m") }
-                let id: u32 = pool.visuals.len().to_u32()
-                pool.visuals.push(VisualData { symbol: symbol.clone(), formatted, params: p, flags })
-                pool.index.insert(key, id)
-                return id
+                return pool.intern_new(key, symbol, p, flags, no_color, use_xterm)
             }
         }
     }
@@ -279,6 +348,7 @@ pub fn Scene.new(
 }
 
 /// Scene.add_frame.
+@inline
 pub fn Scene.add_frame(mut s: Scene, mut pool: VisualPool, symbol: str, duration: i64, p_in: VisualParams) -> bool {
     if duration < 1i64 { return false }
     let p: VisualParams = p_in
@@ -291,12 +361,13 @@ pub fn Scene.add_frame(mut s: Scene, mut pool: VisualPool, symbol: str, duration
     let k: i64 = 0i64
     while k < duration {
         s.frame_index_map.push(frame_index)
-        s.easing_total_steps += 1i64
         k += 1i64
     }
+    s.easing_total_steps += duration
     true
 }
 
+@inline
 pub fn Scene.frame_count(s: Scene) -> u64 {
     if s.frames.len() > s.frame_head { s.frames.len() - s.frame_head } else { 0u64 }
 }
@@ -309,27 +380,34 @@ pub fn Scene.activate(s: Scene) -> Option<u32> {
 }
 
 /// Scene.get_next_visual: tick the head frame, retiring it (and looping).
+@inline
 pub fn Scene.get_next_visual(mut s: Scene) -> Option<u32> {
-    if s.frame_count() == 0u64 { return .None }
+    let frames_len: u64 = if s.frames.len() > s.frame_head { s.frames.len() - s.frame_head } else { 0u64 }
+    if frames_len == 0u64 { return .None }
     let head: u64 = s.frames[s.frame_head]
     let next_visual: u32 = s.all_frames[head].visual
-    s.all_frames[head].ticks_elapsed += 1i64
-    if s.all_frames[head].ticks_elapsed == s.all_frames[head].duration {
+    let elapsed: i64 = s.all_frames[head].ticks_elapsed + 1i64
+    let duration: i64 = s.all_frames[head].duration
+    if elapsed == duration {
         s.all_frames[head].ticks_elapsed = 0i64
         s.played_frames.push(head)
-        s.frame_head += 1u64
-        if s.frame_head >= s.frames.len() {
+        let new_head: u64 = s.frame_head + 1u64
+        s.frame_head = new_head
+        if new_head >= s.frames.len() {
             s.frames.clear()
             s.frame_head = 0u64
             if s.is_looping {
                 let i: u64 = 0u64
                 while i < s.played_frames.len() {
-                    s.frames.push(s.played_frames[i])
+                    let f: u64 = s.played_frames[i]
+                    s.frames.push(f)
                     i += 1u64
                 }
                 s.played_frames.clear()
             }
         }
+    } else {
+        s.all_frames[head].ticks_elapsed = elapsed
     }
     .Some(next_visual)
 }
@@ -392,6 +470,11 @@ pub fn Scene.apply_gradient(
     if !fg_has && !bg_has { return false }
     let sym_len: u64 = symbols.len()
     if sym_len == 0u64 { return false }
+    if duration < 1i64 { return false }
+    let pre_colors: Option<ColorPair> = s.preexisting_colors
+    let pre_bold: bool = s.preexisting_bold
+    let no_color: bool = s.no_color
+    let use_xterm: bool = s.use_xterm_colors
     if fg_has && !bg_has {
         let count: u64 = fg_colors.len()
         let frames_n: u64 = if sym_len >= count { sym_len } else { count }
@@ -404,7 +487,15 @@ pub fn Scene.apply_gradient(
             while i < sym_len {
                 let pidx: u64 = st.next_pair(sym_len, count)
                 let params: VisualParams = params_with_colors(ColorPair.new(.Some(fg_colors[pidx]), .None))
-                if !s.add_frame(mut pool, symbols[i].clone(), duration, params) { return false }
+                if pre_colors is .Some(pre) { params.colors = .Some(pre) }
+                if pre_bold { params.bold = true }
+                let visual: u32 = pool.intern(symbols[i], params, no_color, use_xterm)
+                let frame_index: u64 = s.all_frames.len()
+                s.all_frames.push(Frame { visual, duration, ticks_elapsed: 0i64 })
+                s.frames.push(frame_index)
+                let k: i64 = 0i64
+                while k < duration { s.frame_index_map.push(frame_index); k += 1i64 }
+                s.easing_total_steps += duration
                 i += 1u64
             }
         } else {
@@ -413,7 +504,15 @@ pub fn Scene.apply_gradient(
             while i < count {
                 let sidx: u64 = st.next_pair(count, sym_len)
                 let params: VisualParams = params_with_colors(ColorPair.new(.Some(fg_colors[i]), .None))
-                if !s.add_frame(mut pool, symbols[sidx].clone(), duration, params) { return false }
+                if pre_colors is .Some(pre) { params.colors = .Some(pre) }
+                if pre_bold { params.bold = true }
+                let visual: u32 = pool.intern(symbols[sidx], params, no_color, use_xterm)
+                let frame_index: u64 = s.all_frames.len()
+                s.all_frames.push(Frame { visual, duration, ticks_elapsed: 0i64 })
+                s.frames.push(frame_index)
+                let k: i64 = 0i64
+                while k < duration { s.frame_index_map.push(frame_index); k += 1i64 }
+                s.easing_total_steps += duration
                 i += 1u64
             }
         }
@@ -431,7 +530,15 @@ pub fn Scene.apply_gradient(
             while i < sym_len {
                 let pidx: u64 = st.next_pair(sym_len, count)
                 let params: VisualParams = params_with_colors(ColorPair.new(.None, .Some(bg_colors[pidx])))
-                if !s.add_frame(mut pool, symbols[i].clone(), duration, params) { return false }
+                if pre_colors is .Some(pre) { params.colors = .Some(pre) }
+                if pre_bold { params.bold = true }
+                let visual: u32 = pool.intern(symbols[i], params, no_color, use_xterm)
+                let frame_index: u64 = s.all_frames.len()
+                s.all_frames.push(Frame { visual, duration, ticks_elapsed: 0i64 })
+                s.frames.push(frame_index)
+                let k: i64 = 0i64
+                while k < duration { s.frame_index_map.push(frame_index); k += 1i64 }
+                s.easing_total_steps += duration
                 i += 1u64
             }
         } else {
@@ -440,7 +547,15 @@ pub fn Scene.apply_gradient(
             while i < count {
                 let sidx: u64 = st.next_pair(count, sym_len)
                 let params: VisualParams = params_with_colors(ColorPair.new(.None, .Some(bg_colors[i])))
-                if !s.add_frame(mut pool, symbols[sidx].clone(), duration, params) { return false }
+                if pre_colors is .Some(pre) { params.colors = .Some(pre) }
+                if pre_bold { params.bold = true }
+                let visual: u32 = pool.intern(symbols[sidx], params, no_color, use_xterm)
+                let frame_index: u64 = s.all_frames.len()
+                s.all_frames.push(Frame { visual, duration, ticks_elapsed: 0i64 })
+                s.frames.push(frame_index)
+                let k: i64 = 0i64
+                while k < duration { s.frame_index_map.push(frame_index); k += 1i64 }
+                s.easing_total_steps += duration
                 i += 1u64
             }
         }
@@ -473,7 +588,15 @@ pub fn Scene.apply_gradient(
         while i2 < sym_len {
             let pidx: u64 = st.next_pair(sym_len, pair_len)
             let params: VisualParams = params_with_colors(pairs[pidx])
-            if !s.add_frame(mut pool, symbols[i2].clone(), duration, params) { return false }
+            if pre_colors is .Some(pre) { params.colors = .Some(pre) }
+            if pre_bold { params.bold = true }
+            let visual: u32 = pool.intern(symbols[i2], params, no_color, use_xterm)
+            let frame_index: u64 = s.all_frames.len()
+            s.all_frames.push(Frame { visual, duration, ticks_elapsed: 0i64 })
+            s.frames.push(frame_index)
+            let k: i64 = 0i64
+            while k < duration { s.frame_index_map.push(frame_index); k += 1i64 }
+            s.easing_total_steps += duration
             i2 += 1u64
         }
     } else {
@@ -482,7 +605,15 @@ pub fn Scene.apply_gradient(
         while i2 < pair_len {
             let sidx: u64 = st.next_pair(pair_len, sym_len)
             let params: VisualParams = params_with_colors(pairs[i2])
-            if !s.add_frame(mut pool, symbols[sidx].clone(), duration, params) { return false }
+            if pre_colors is .Some(pre) { params.colors = .Some(pre) }
+            if pre_bold { params.bold = true }
+            let visual: u32 = pool.intern(symbols[sidx], params, no_color, use_xterm)
+            let frame_index: u64 = s.all_frames.len()
+            s.all_frames.push(Frame { visual, duration, ticks_elapsed: 0i64 })
+            s.frames.push(frame_index)
+            let k: i64 = 0i64
+            while k < duration { s.frame_index_map.push(frame_index); k += 1i64 }
+            s.easing_total_steps += duration
             i2 += 1u64
         }
     }
@@ -524,7 +655,7 @@ pub fn Animation.new(input_symbol: str, mut pool: VisualPool) -> Animation {
 pub fn Animation.scene_index(a: Animation, scene_id: str) -> Option<u64> {
     let i: u64 = 0u64
     while i < a.scenes.len() {
-        if a.scenes[i].scene_id == scene_id { return .Some(i) }
+        if str_equal_fast(a.scenes[i].scene_id, scene_id) { return .Some(i) }
         i += 1u64
     }
     .None
@@ -552,7 +683,8 @@ pub fn Animation.new_scene(
         scene.preexisting_colors = .Some(ColorPair.new(a.input_fg_color, a.input_bg_color))
         scene.preexisting_bold = a.input_bold
     }
-    if a.scene_index(scene_id) is .Some(idx) {
+    let existing: Option<u64> = if scene_id_in.len() == 0u64 { .None } else { a.scene_index(scene_id) }
+    if existing is .Some(idx) {
         a.scenes[idx] = scene
     } else {
         a.scenes.push(scene)
@@ -561,6 +693,7 @@ pub fn Animation.new_scene(
 }
 
 /// Animation.active_scene_is_complete: no scene, no remaining frames, or looping.
+@inline
 pub fn Animation.active_scene_is_complete(a: Animation) -> bool {
     if a.active_scene is .None { return true }
     match a.active_scene_slot {
@@ -698,9 +831,54 @@ pub fn EventHandler.clear(mut h: EventHandler) {
     h.subscribed = 0u8
 }
 
-/// EventHandler.push. Returns false when an identical action (same variant and
-/// payload, including callback id/args) is already registered for the same
-/// `(event, caller)`; distinct actions for that key still append.
+@overflow(wrap)
+@inline
+pub fn hash_str_into(h_in: u64, s: str) -> u64 {
+    let h: u64 = h_in
+    let n: u64 = s.len()
+    let i: u64 = 0u64
+    while i < n {
+        h = (h ^ s.byte(i).to_u64()) * 1099511628211u64
+        i += 1u64
+    }
+    h
+}
+
+@overflow(wrap)
+pub fn event_caller_hash(event: Event, caller: CallerKey) -> u64 {
+    let h0: u64 = 14695981039346656037u64 ^ event_bit(event).to_u64()
+    let h1: u64 = match caller {
+        CallerKey.Scene(s) => hash_str_into(mix_hash(h0, 1u64), s),
+        CallerKey.Path(s) => hash_str_into(mix_hash(h0, 2u64), s),
+        CallerKey.Waypoint(w) => {
+            let h: u64 = mix_hash(h0, 3u64)
+            h = mix_hash(h, w.coord.column.to_u64())
+            h = mix_hash(h, w.coord.row.to_u64())
+            h = hash_str_into(h, w.waypoint_id)
+            let bi: u64 = 0u64
+            while bi < w.bezier_control.len() {
+                let c: Coord = w.bezier_control[bi]
+                h = mix_hash(h, c.column.to_u64())
+                h = mix_hash(h, c.row.to_u64())
+                bi += 1u64
+            }
+            h
+        }
+    }
+    if h1 == 0u64 || h1 == 0xFFFF_FFFF_FFFF_FFFFu64 { 1u64 } else { h1 }
+}
+
+pub fn EventHandler.find_index(h: EventHandler, event: Event, caller: CallerKey) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < h.registered_events.len() {
+        if h.registered_events[i].event == event && h.registered_events[i].caller == caller {
+            return .Some(i)
+        }
+        i += 1u64
+    }
+    .None
+}
+
 pub fn EventHandler.push(mut h: EventHandler, event: Event, caller: CallerKey, action: EventAction) -> bool {
     let i: u64 = 0u64
     while i < h.registered_events.len() {
@@ -733,6 +911,7 @@ pub fn event_bit(e: Event) -> u8 {
     }
 }
 
+@inline
 pub fn EventHandler.subscribes(h: EventHandler, e: Event) -> bool {
     (h.subscribed & event_bit(e)) != 0u8
 }
@@ -745,6 +924,7 @@ pub struct Waypoint {
     pub bezier_control: Vec<Coord>
 }
 
+@inline
 pub fn Waypoint.new(waypoint_id: str, coord: Coord, bezier_control: Vec<Coord>) -> Waypoint {
     Waypoint { waypoint_id: waypoint_id.clone(), coord, bezier_control: bezier_control.clone() }
 }
@@ -764,6 +944,7 @@ pub fn Segment.new(start: u32, end: u32, distance: f64) -> Segment {
 
 pub struct Path {
     pub path_id: str
+    waypoint_ids_dense: bool
     pub speed: f64
     pub ease: Option<Easing>
     pub layer: Option<i64>
@@ -785,11 +966,112 @@ pub const PATH_ORIGIN: u32 = 0xFFFF_FFFFu32
 pub fn Path.new(path_id: str, speed: f64, ease: Option<Easing>, layer: Option<i64>, hold_time: i64, loop_: bool) -> Option<Path> {
     if speed <= 0.0 { return .None }
     .Some(Path {
-        path_id: path_id.clone(), speed, ease, layer, hold_time, loop_, segments: [], waypoints: [],
+        path_id: path_id.clone(),
+        waypoint_ids_dense: true,
+        speed, ease, layer, hold_time, loop_, segments: [], waypoints: [],
         total_distance: 0.0, current_step: 0i64, max_steps: 0i64,
         hold_time_remaining: hold_time, last_distance_reached: 0.0,
         origin_segment: .None, origin_waypoint: .None,
     })
+}
+
+/// Advance a path one tick in place and return the new coordinate. Keeps the
+/// hot stepping loop on the Path value instead of re-indexing the arena many
+/// times per character tick.
+pub fn Path.step_at(mut p: Path, fallback: Coord) -> Coord {
+    let segs_len: u64 = p.segments.len()
+    if segs_len == 0u64 {
+        match p.origin_waypoint {
+            .Some(w) => return w.coord,
+            .None => return fallback,
+        }
+    }
+    if p.max_steps == 0i64 || p.current_step >= p.max_steps || p.total_distance == 0.0 {
+        let last_end: u32 = p.segments[segs_len - 1u64].end
+        return p.waypoint_coord_at(last_end)
+    }
+    let new_step: i64 = p.current_step + 1i64
+    p.current_step = new_step
+    let ratio: f64 = new_step.to_f64() / p.max_steps.to_f64()
+    let ease_opt: Option<Easing> = p.ease
+    let distance_factor: f64 = match ease_opt {
+        .Some(ease) => ease.ease(ratio),
+        .None => ratio,
+    }
+    let distance_to_travel: f64 = distance_factor * p.total_distance
+    p.last_distance_reached = distance_to_travel
+    let active_segment_index: Option<u64> = .None
+    let i: u64 = 0u64
+    while i < segs_len {
+        let seg_distance: f64 = p.segments[i].distance
+        if distance_to_travel <= seg_distance {
+            active_segment_index = .Some(i)
+            p.segments[i].enter_event_triggered = true
+            break
+        }
+        distance_to_travel -= seg_distance
+        if !p.segments[i].enter_event_triggered || !p.segments[i].exit_event_triggered {
+            p.segments[i].enter_event_triggered = true
+            p.segments[i].exit_event_triggered = true
+        }
+        i += 1u64
+    }
+    let active_idx: u64 = match active_segment_index {
+        .Some(v) => v,
+        .None => {
+            let last_idx: u64 = segs_len - 1u64
+            distance_to_travel += p.segments[last_idx].distance
+            last_idx
+        }
+    }
+    let seg: Segment = p.segments[active_idx]
+    let seg_distance: f64 = seg.distance
+    let has_ease: bool = ease_opt is .Some(_)
+    let t: f64 = if seg_distance == 0.0 {
+        0.0
+    } else if has_ease {
+        distance_to_travel / seg_distance
+    } else {
+        let r: f64 = distance_to_travel / seg_distance
+        if r < 1.0 { r } else { 1.0 }
+    }
+    p.segment_coord_at(seg.start, seg.end, t)
+}
+
+/// Coordinate-only waypoint accessors used by the motion fast path; avoid the
+/// owned Waypoint clone (and its string/control-vector refcount traffic).
+pub fn Path.waypoint_coord_at(p: Path, index: u32) -> Coord {
+    if index == PATH_ORIGIN {
+        match p.origin_waypoint {
+            .Some(w) => return w.coord,
+            .None => return Coord.new(0i64, 0i64),
+        }
+    }
+    p.waypoints[index.to_u64()].coord
+}
+
+/// Evaluate the interpolated coordinate on a segment without cloning either
+/// endpoint Waypoint.
+pub fn Path.segment_coord_at(p: Path, seg_start: u32, seg_end: u32, t: f64) -> Coord {
+    let start_coord: Coord = Path.waypoint_coord_at(p, seg_start)
+    if seg_end == PATH_ORIGIN {
+        match p.origin_waypoint {
+            .Some(w) => {
+                if w.bezier_control.len() > 0u64 {
+                    return find_coord_on_bezier_curve(start_coord, w.bezier_control, w.coord, t)
+                }
+                return find_coord_on_line(start_coord, w.coord, t)
+            }
+            .None => return find_coord_on_line(start_coord, Coord.new(0i64, 0i64), t),
+        }
+    }
+    let idx: u64 = seg_end.to_u64()
+    let end_coord: Coord = p.waypoints[idx].coord
+    if p.waypoints[idx].bezier_control.len() > 0u64 {
+        find_coord_on_bezier_curve(start_coord, p.waypoints[idx].bezier_control, end_coord, t)
+    } else {
+        find_coord_on_line(start_coord, end_coord, t)
+    }
 }
 
 pub fn Path.waypoint_at(p: Path, index: u32) -> Waypoint {
@@ -810,24 +1092,30 @@ pub fn Path.new_waypoint(
     let waypoint_id: str = if waypoint_id_in.len() == 0u64 {
         let current_id: u64 = p.waypoints.len()
         let chosen: str = "${current_id}"
-        loop {
-            let found: bool = false
-            let i: u64 = 0u64
-            while i < p.waypoints.len() {
-                if p.waypoints[i].waypoint_id == chosen { found = true; break }
-                i += 1u64
+        if p.waypoint_ids_dense {
+            chosen
+        } else {
+            loop {
+                let found: bool = false
+                let i: u64 = 0u64
+                while i < p.waypoints.len() {
+                    if str_equal_fast(p.waypoints[i].waypoint_id, chosen) { found = true; break }
+                    i += 1u64
+                }
+                if !found { break }
+                current_id += 1u64
+                chosen = "${current_id}"
             }
-            if !found { break }
-            current_id += 1u64
-            chosen = "${current_id}"
+            chosen
         }
-        chosen
     } else {
         let i: u64 = 0u64
         while i < p.waypoints.len() {
-            if p.waypoints[i].waypoint_id == waypoint_id_in { return .None }
+            if str_equal_fast(p.waypoints[i].waypoint_id, waypoint_id_in) { return .None }
             i += 1u64
         }
+        let auto_id: str = "${p.waypoints.len()}"
+        if !str_equal_fast(waypoint_id_in, auto_id) { p.waypoint_ids_dense = false }
         waypoint_id_in.clone()
     }
     let wp = Waypoint.new(waypoint_id, coord, bezier_control)
@@ -835,18 +1123,22 @@ pub fn Path.new_waypoint(
     .Some(wp)
 }
 
+@inline
 fn Path.add_waypoint(mut p: Path, waypoint: Waypoint) {
     p.waypoints.push(waypoint.clone())
-    if p.waypoints.len() < 2u64 { return }
-    let prev: Waypoint = p.waypoints[p.waypoints.len() - 2u64].clone()
-    let cur: Waypoint = p.waypoints[p.waypoints.len() - 1u64].clone()
-    let distance_from_previous: f64 = if cur.bezier_control.len() > 0u64 {
-        find_length_of_bezier_curve(prev.coord, cur.bezier_control, cur.coord)
+    let count: u64 = p.waypoints.len()
+    if count < 2u64 { return }
+    let prev_idx: u64 = count - 2u64
+    let cur_idx: u64 = count - 1u64
+    let prev_coord: Coord = p.waypoints[prev_idx].coord
+    let cur_coord: Coord = p.waypoints[cur_idx].coord
+    let distance_from_previous: f64 = if p.waypoints[cur_idx].bezier_control.len() > 0u64 {
+        find_length_of_bezier_curve(prev_coord, p.waypoints[cur_idx].bezier_control, cur_coord)
     } else {
-        find_length_of_line(prev.coord, cur.coord, true)
+        find_length_of_line(prev_coord, cur_coord, true)
     }
     p.total_distance += distance_from_previous
-    let end: u32 = (p.waypoints.len() - 1u64).to_u32()
+    let end: u32 = cur_idx.to_u32()
     let start: u32 = end - 1u32
     p.segments.push(Segment.new(start, end, distance_from_previous))
     p.max_steps = round_half_even(p.total_distance / p.speed)
@@ -859,12 +1151,17 @@ pub struct Motion {
     pub active_path: Option<str>
     pub active_path_slot: Option<u64>
     pub completed_path: Option<str>
+    path_lookup: Vec<(u64, u64)>
 }
+
+priv const PATH_LOOKUP_MIN: u64 = 16u64
+priv const PATH_LOOKUP_TOMB: u64 = 0xFFFF_FFFF_FFFF_FFFFu64
 
 pub fn Motion.new(input_coord: Coord) -> Motion {
     Motion {
         paths: [], current_coord: input_coord, previous_coord: Coord.new(-1i64, -1i64),
         active_path: .None, active_path_slot: .None, completed_path: .None,
+        path_lookup: [],
     }
 }
 
@@ -872,10 +1169,83 @@ pub fn Motion.set_coordinate(mut m: Motion, coord: Coord) {
     m.current_coord = coord
 }
 
-pub fn Motion.path_index(m: Motion, path_id: str) -> Option<u64> {
+priv fn Motion.path_lookup_build(mut m: Motion) {
+    let n: u64 = m.paths.len()
+    let cap: u64 = 32u64
+    while cap < n * 2u64 { cap *= 2u64 }
+    m.path_lookup = Vec.filled<(u64, u64)>(cap, (0u64, 0u64))
+    let mask: u64 = cap - 1u64
     let i: u64 = 0u64
-    while i < m.paths.len() {
-        if m.paths[i].path_id == path_id { return .Some(i) }
+    while i < n {
+        let h: u64 = str_hash_fnv(m.paths[i].path_id)
+        let slot: u64 = h & mask
+        while m.path_lookup[slot].0 != 0u64 {
+            slot = (slot + 1u64) & mask
+        }
+        m.path_lookup[slot] = (h, i)
+        i += 1u64
+    }
+}
+
+priv fn Motion.path_lookup_sync(mut m: Motion) {
+    if m.path_lookup.len() > 0u64 && m.paths.len() == 0u64 {
+        m.path_lookup.clear()
+    }
+}
+
+priv fn Motion.path_lookup_add(mut m: Motion, idx: u64) {
+    if m.path_lookup.len() == 0u64 {
+        if m.paths.len() >= PATH_LOOKUP_MIN { m.path_lookup_build() }
+        return
+    }
+    if m.paths.len() * 4u64 >= m.path_lookup.len() * 3u64 {
+        m.path_lookup_build()
+        return
+    }
+    let h: u64 = str_hash_fnv(m.paths[idx].path_id)
+    let mask: u64 = m.path_lookup.len() - 1u64
+    let slot: u64 = h & mask
+    loop {
+        let tag: u64 = m.path_lookup[slot].0
+        if tag == 0u64 || tag == PATH_LOOKUP_TOMB {
+            m.path_lookup[slot] = (h, idx)
+            return
+        }
+        slot = (slot + 1u64) & mask
+    }
+}
+
+pub fn Motion.path_index(m: Motion, path_id: str) -> Option<u64> {
+    let n: u64 = m.paths.len()
+    if m.path_lookup.len() > 0u64 && n > 0u64 {
+        let h: u64 = str_hash_fnv(path_id)
+        let mask: u64 = m.path_lookup.len() - 1u64
+        let slot: u64 = h & mask
+        loop {
+            let entry: (u64, u64) = m.path_lookup[slot]
+            if entry.0 == 0u64 { return .None }
+            if entry.0 == h && entry.1 < n {
+                let idx: u64 = entry.1
+                if str_equal_fast(m.paths[idx].path_id, path_id) {
+                    return .Some(idx)
+                }
+            }
+            slot = (slot + 1u64) & mask
+        }
+    }
+    if n < PATH_LOOKUP_MIN {
+        let i: u64 = 0u64
+        while i < n {
+            if str_equal_fast(m.paths[i].path_id, path_id) { return .Some(i) }
+            i += 1u64
+        }
+        return .None
+    }
+    let i: u64 = 0u64
+    while i < n {
+        if str_equal_fast(m.paths[i].path_id, path_id) {
+            return .Some(i)
+        }
         i += 1u64
     }
     .None
@@ -884,6 +1254,7 @@ pub fn Motion.path_index(m: Motion, path_id: str) -> Option<u64> {
 pub fn Motion.new_path(
     mut m: Motion, speed: f64, ease: Option<Easing>, layer: Option<i64>, hold_time: i64, loop_: bool, path_id_in: str,
 ) -> Option<str> {
+    m.path_lookup_sync()
     let path_id: str = if path_id_in.len() == 0u64 {
         let current_id: u64 = m.paths.len()
         let chosen: str = "${current_id}"
@@ -898,7 +1269,12 @@ pub fn Motion.new_path(
         path_id_in.clone()
     }
     match Path.new(path_id.clone(), speed, ease, layer, hold_time, loop_) {
-        .Some(p) => { m.paths.push(p); .Some(path_id) }
+        .Some(p) => {
+            let idx: u64 = m.paths.len()
+            m.paths.push(p)
+            m.path_lookup_add(idx)
+            .Some(path_id)
+        }
         .None => .None,
     }
 }
@@ -921,7 +1297,29 @@ pub fn Motion.deactivate_path(mut m: Motion, path_id: Option<str>) {
 
 pub fn Motion.path_remove(mut m: Motion, path_id: str) {
     match m.path_index(path_id) {
-        .Some(idx) => { let _r: Option<Path> = try { Option.Some(m.paths.remove(idx)?) } catch { _ => Option.None } }
+        .Some(idx) => {
+            let removed_hash: u64 = str_hash_fnv(path_id)
+            let was_last: bool = idx + 1u64 == m.paths.len()
+            let _r: Option<Path> = try { Option.Some(m.paths.remove(idx)?) } catch { _ => Option.None }
+            if m.path_lookup.len() > 0u64 {
+                if was_last {
+                    let mask: u64 = m.path_lookup.len() - 1u64
+                    let slot: u64 = removed_hash & mask
+                    loop {
+                        let entry: (u64, u64) = m.path_lookup[slot]
+                        if entry.0 == 0u64 { break }
+                        if entry.0 == removed_hash && entry.1 == idx {
+                            m.path_lookup[slot] = (PATH_LOOKUP_TOMB, 0u64)
+                            break
+                        }
+                        slot = (slot + 1u64) & mask
+                    }
+                } else {
+                    m.path_lookup.clear()
+                    if m.paths.len() >= PATH_LOOKUP_MIN { m.path_lookup_build() }
+                }
+            }
+        }
         .None => {},
     }
 }
@@ -977,6 +1375,7 @@ pub fn Char.new(character_id: u32, symbol: str, input_column: i64, input_row: i6
     }
 }
 
+@inline
 pub fn Char.is_active(c: Char) -> bool {
     if c.motion.active_path is .Some(_) { return true }
     !c.animation.active_scene_is_complete()

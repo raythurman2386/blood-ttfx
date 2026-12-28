@@ -4,7 +4,7 @@
 Package {
     name: "ttfx-cli"
     version: "0.3.0"
-    src: "."
+    src: "src"
     entry: "ttfx_cli.main"
     caps: [.Fs, .Net, .Process, .Stdio, .Env, .Clock, .Tty, .Random, .Scheduler]
     test_caps: [.Fs, .Net, .Process, .Env, .Stdio, .Clock, .Tty, .Random, .Scheduler]

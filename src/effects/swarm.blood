@@ -1,0 +1,923 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// swarm, ported from ttfx legacy `src/effects/swarm.rs` (MIT), itself ported from
+/// TerminalTextEffects.
+namespace ttfx
+
+pub struct SwarmConfig {
+    pub base_color: Vec<Color>
+    pub flash_color: Color
+    pub swarm_size: f64
+    pub swarm_coordination: f64
+    pub swarm_area_count_range: (i64, i64)
+    pub final_gradient_stops: Vec<Color>
+    pub final_gradient_steps: Vec<i64>
+    pub final_gradient_direction: GradientDirection
+}
+
+priv fn swarm_hex_or(hex: str) -> Color {
+    Color.from_hex(hex) ?? Color.from_rgb(0u8, 0u8, 0u8)
+}
+
+pub fn SwarmConfig.default() -> SwarmConfig {
+    let base: Vec<Color> = [swarm_hex_or("31a0d4")].to_vec()
+    let stops: Vec<Color> = [swarm_hex_or("31b900"), swarm_hex_or("f0ff65")].to_vec()
+    SwarmConfig {
+        base_color: base,
+        flash_color: swarm_hex_or("f2ea79"),
+        swarm_size: 0.1,
+        swarm_coordination: 0.80,
+        swarm_area_count_range: (2i64, 4i64),
+        final_gradient_stops: stops,
+        final_gradient_steps: [12i64].to_vec(),
+        final_gradient_direction: GradientDirection.Horizontal,
+    }
+}
+
+pub struct Swarm {
+    pub config: SwarmConfig
+    swarms: Vec<Vec<u32>>
+    character_final_color_map: Vec<Option<ColorPair>>
+    call_next: bool
+    active_swarm_area: str
+    current_swarm: Vec<u32>
+}
+
+pub fn Swarm.new(config: SwarmConfig) -> Swarm {
+    Swarm {
+        config: config.clone(),
+        swarms: [],
+        character_final_color_map: [],
+        call_next: true,
+        active_swarm_area: "0_swarm_area",
+        current_swarm: [],
+    }
+}
+
+/// SwarmIterator.make_swarms.
+priv fn swarm_make_swarms(mut e: Swarm, mut unswarmed_characters: Vec<u32>, swarm_size: i64) -> bool {
+    while unswarmed_characters.len() > 0u64 {
+        let new_swarm: Vec<u32> = []
+        let k: i64 = 0i64
+        while k < swarm_size && unswarmed_characters.len() > 0u64 {
+            let id: u32 = unswarmed_characters.pop() ?? 0u32
+            new_swarm.push(id)
+            k += 1i64
+        }
+        e.swarms.push(new_swarm)
+    }
+    if e.swarms.len() == 0u64 { return false }
+    let final_swarm: Vec<u32> = e.swarms.pop() ?? []
+    if final_swarm.len().to_i64() < floor_div(swarm_size, 2i64) {
+        if e.swarms.len() == 0u64 { return false }
+        let last: u64 = e.swarms.len() - 1u64
+        let k: u64 = 0u64
+        while k < final_swarm.len() {
+            e.swarms[last].push(final_swarm[k])
+            k += 1u64
+        }
+    } else {
+        e.swarms.push(final_swarm)
+    }
+    true
+}
+
+/// int(s[0]) on a path id string (effect_swarm.py's first-character parse).
+priv fn swarm_first_char_digit(s: str) -> i64 {
+    let b: u8 = s.byte(0u64)
+    (b - 48u8).to_i64()
+}
+
+@derive(std.Eq, std.Hash)
+priv struct SwarmSeqKey {
+    symbol: str
+    grad_id: u64
+    flags: u8
+}
+
+priv fn swarm_flags(no_color: bool, use_xterm: bool) -> u8 {
+    (if no_color { 1u8 } else { 0u8 }) | (if use_xterm { 2u8 } else { 0u8 })
+}
+
+priv fn swarm_pre_info(ctx: EngineCtx, id: u32, uses_pre: bool) -> (Option<ColorPair>, bool) {
+    let idx: u64 = id.to_u64()
+    if ctx.arena[idx].animation.existing_color_handling is ExistingColorHandling.Always && uses_pre {
+        (
+            .Some(ColorPair.new(
+                ctx.arena[idx].animation.input_fg_color,
+                ctx.arena[idx].animation.input_bg_color,
+            )),
+            ctx.arena[idx].animation.input_bold,
+        )
+    } else {
+        (.None, false)
+    }
+}
+
+priv fn swarm_visual_cached(
+    mut cache: Map<VisualKey, u32>, mut ctx: EngineCtx, symbol: str, p: VisualParams,
+    no_color: bool, use_xterm: bool,
+) -> u32 {
+    let flags: u8 = swarm_flags(no_color, use_xterm)
+    let key = VisualKey { symbol: symbol.clone(), params: p, flags: flags }
+    match cache.lookup(key.clone()) {
+        .Some(v) => v,
+        .None => {
+            let v: u32 = ctx.visuals.intern(symbol, p, no_color, use_xterm)
+            cache.insert(key, v)
+            v
+        }
+    }
+}
+
+priv fn swarm_scene_id(slot: u64) -> str {
+    if slot == 0u64 { "0" } else if slot == 1u64 { "1" } else { "${slot}" }
+}
+
+priv fn swarm_push_scene(
+    mut ctx: EngineCtx, id: u32, scene_id: str, sync: Option<SyncMetric>,
+    pre: Option<ColorPair>, pre_bold: bool, move all_frames: Vec<Frame>, move frames: Vec<u64>,
+    easing_steps: i64,
+) -> u64 {
+    let idx: u64 = id.to_u64()
+    let slot: u64 = ctx.arena[idx].animation.scenes.len()
+    let no_color: bool = ctx.arena[idx].animation.no_color
+    let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+    let has_pre: bool = pre is .Some(_)
+    let sc = Scene {
+        scene_id: scene_id.clone(), is_looping: false, sync: sync, ease: .None,
+        no_color: no_color, use_xterm_colors: use_xterm,
+        all_frames: all_frames, frames: frames, frame_head: 0u64, played_frames: [],
+        frame_index_map: [], easing_total_steps: easing_steps, easing_current_step: 0i64,
+        preexisting_colors: pre, preexisting_bold: if has_pre { pre_bold } else { false },
+    }
+    ctx.arena[idx].animation.scenes.push(sc)
+    slot
+}
+
+priv fn swarm_target_grad_index(
+    mut keys: Map<Color, u64>, mut seqs: Vec<Vec<Color>>, flash: Color, target: Color,
+) -> u64 {
+    match keys.lookup(target) {
+        .Some(id) => id,
+        .None => {
+            let id: u64 = seqs.len()
+            match Gradient.with_steps([flash, target], 10i64, false) {
+                .Some(g) => seqs.push(g.spectrum),
+                .None => seqs.push([]),
+            }
+            keys.insert(target, id)
+            id
+        }
+    }
+}
+
+priv fn swarm_seq_get(
+    mut ctx: EngineCtx, mut seq_index: Map<SwarmSeqKey, u64>,
+    mut seq_starts: Vec<u64>, mut seq_lens: Vec<u64>, mut seq_visuals: Vec<u32>,
+    symbol: str, grad_id: u64, flags: u8, no_color: bool, use_xterm: bool, colors: [Color],
+) -> u64 {
+    let key = SwarmSeqKey { symbol: symbol.clone(), grad_id: grad_id, flags: flags }
+    match seq_index.lookup(key.clone()) {
+        .Some(id) => id,
+        .None => {
+            let start: u64 = seq_visuals.len()
+            let i: u64 = 0u64
+            while i < colors.len() {
+                let p: VisualParams = VisualParams.default()
+                p.colors = .Some(ColorPair.new(.Some(colors[i]), .None))
+                let v: u32 = ctx.visuals.intern(symbol.clone(), p, no_color, use_xterm)
+                seq_visuals.push(v)
+                i += 1u64
+            }
+            let id: u64 = seq_starts.len()
+            seq_starts.push(start)
+            seq_lens.push(seq_visuals.len() - start)
+            seq_index.insert(key.clone(), id)
+            id
+        }
+    }
+}
+
+priv fn swarm_single_waypoint_path(
+    path_id: str, speed: f64, ease: Option<Easing>, waypoint_id: str, coord: Coord,
+    dense: bool,
+) -> Path {
+    Path {
+        path_id: path_id.clone(),
+        waypoint_ids_dense: dense,
+        speed: speed,
+        ease: ease,
+        layer: .None,
+        hold_time: 0i64,
+        loop_: false,
+        segments: [],
+        waypoints: [Waypoint {
+            waypoint_id: waypoint_id.clone(), coord: coord, bezier_control: [],
+        }].to_vec(),
+        total_distance: 0.0,
+        current_step: 0i64,
+        max_steps: 0i64,
+        hold_time_remaining: 0i64,
+        last_distance_reached: 0.0,
+        origin_segment: .None,
+        origin_waypoint: .None,
+    }
+}
+
+/// Insertion-ordered swarm area coordinate map: overwrite keeps position.
+priv fn swarm_area_map_set(mut m: Vec<(Coord, Vec<Coord>)>, key: Coord, val: Vec<Coord>) {
+    let i: u64 = 0u64
+    while i < m.len() {
+        if m[i].0 == key {
+            m[i].1 = val.clone()
+            return
+        }
+        i += 1u64
+    }
+    m.push((key, val.clone()))
+}
+
+/// Effect-local stand-in for upstream's process-wide find_coords_on_circle lru_cache.
+/// Returns the slot of an existing entry (preserving its mutated contents) or appends a
+/// freshly computed circle.
+priv fn swarm_circle_cache_slot(mut cache: Vec<(Coord, Vec<Coord>)>, key: Coord, radius: i64) -> u64 {
+    let i: u64 = 0u64
+    while i < cache.len() {
+        if cache[i].0 == key { return i }
+        i += 1u64
+    }
+    cache.push((key, find_coords_on_circle(key, radius, 0i64, true)))
+    cache.len() - 1u64
+}
+
+
+/// Reference glibc cos differs by 1 ulp from the pure-Blood math kernel at the
+/// rational angles p = 1/3, 1/2, 2/3. Those are the only rational in-out sine
+/// progress values whose coordinate interpolation can land on an exact
+/// half-integer tie for integer endpoints, so compensate the exact reference
+/// InOutSine values on those steps after the engine tick.
+priv fn swarm_inout_tie_ease(p: f64) -> Option<f64> {
+    if p == 1.0 / 3.0 {
+        .Some(0.24999999999999994)
+    } else if p == 0.5 {
+        .Some(0.49999999999999994)
+    } else if p == 2.0 / 3.0 {
+        .Some(0.7499999999999999)
+    } else {
+        .None
+    }
+}
+
+priv fn swarm_fix_inout_ties(mut ctx: EngineCtx) {
+    let count: u64 = ctx.active_characters.len()
+    let ai: u64 = 0u64
+    while ai < count {
+        let id: u32 = ctx.active_characters[ai]
+        if id < ctx.arena.len().to_u32() {
+            let pidx_opt: Option<u64> = match ctx.arena[id.to_u64()].motion.active_path_slot {
+                .Some(pi) => {
+                    if pi < ctx.arena[id.to_u64()].motion.paths.len() { .Some(pi) } else { .None }
+                }
+                .None => .None,
+            }
+            match pidx_opt {
+                .Some(pidx) => {
+                    let is_in_out: bool = match ctx.arena[id.to_u64()].motion.paths[pidx].ease {
+                        .Some(Easing.InOutSine) => true,
+                        _ => false,
+                    }
+                    if is_in_out {
+                        let max_steps: i64 = ctx.arena[id.to_u64()].motion.paths[pidx].max_steps
+                        let current_step: i64 = ctx.arena[id.to_u64()].motion.paths[pidx].current_step
+                        if max_steps > 0i64 && current_step > 0i64 && current_step < max_steps {
+                            let p: f64 = current_step.to_f64() / max_steps.to_f64()
+                            match swarm_inout_tie_ease(p) {
+                                .Some(ease_val) => {
+                                    let total: f64 = ctx.arena[id.to_u64()].motion.paths[pidx].total_distance
+                                    let dist: f64 = ease_val * total
+                                    ctx.arena[id.to_u64()].motion.paths[pidx].last_distance_reached = dist
+                                    let segs_len: u64 = ctx.arena[id.to_u64()].motion.paths[pidx].segments.len()
+                                    if segs_len > 0u64 {
+                                        let seg_start: u32 = ctx.arena[id.to_u64()].motion.paths[pidx].segments[0].start
+                                        let seg_end: u32 = ctx.arena[id.to_u64()].motion.paths[pidx].segments[0].end
+                                        let seg_dist: f64 = ctx.arena[id.to_u64()].motion.paths[pidx].segments[0].distance
+                                        let t: f64 = if seg_dist == 0.0 { 0.0 } else { dist / seg_dist }
+                                        let start_wp: Waypoint = ctx.arena[id.to_u64()].motion.paths[pidx].waypoint_at(seg_start)
+                                        let end_wp: Waypoint = ctx.arena[id.to_u64()].motion.paths[pidx].waypoint_at(seg_end)
+                                        let coord: Coord = if end_wp.bezier_control.len() > 0u64 {
+                                            find_coord_on_bezier_curve(start_wp.coord, end_wp.bezier_control, end_wp.coord, t)
+                                        } else {
+                                            find_coord_on_line(start_wp.coord, end_wp.coord, t)
+                                        }
+                                        ctx.arena[id.to_u64()].motion.current_coord = coord
+                                        match ctx.arena[id.to_u64()].animation.active_scene_slot {
+                                            .Some(sidx) => {
+                                                if sidx < ctx.arena[id.to_u64()].animation.scenes.len() {
+                                                    let sync: Option<SyncMetric> = ctx.arena[id.to_u64()].animation.scenes[sidx].sync
+                                                    if sync is .Some(SyncMetric.Distance) {
+                                                        let frames_len: u64 = ctx.arena[id.to_u64()].animation.scenes[sidx].frame_count()
+                                                        if frames_len > 0u64 {
+                                                            let fbase: u64 = ctx.arena[id.to_u64()].animation.scenes[sidx].frame_head
+                                                            let final_idx: i64 = frames_len.to_i64() - 1i64
+                                                            let total_d: f64 = total
+                                                            let total_m: f64 = if total_d > 1.0 { total_d } else { 1.0 }
+                                                            let rem_in: f64 = total_d - dist
+                                                            let remaining: f64 = if rem_in > 1.0 { rem_in } else { 1.0 }
+                                                            let reached_in: f64 = total_m - remaining
+                                                            let reached: f64 = if reached_in > 1.0 { reached_in } else { 1.0 }
+                                                            let progress: f64 = reached / total_m
+                                                            let frame_idx_raw: i64 = round_half_even(final_idx.to_f64() * progress)
+                                                            let frame_idx: i64 = if frame_idx_raw > final_idx {
+                                                                final_idx
+                                                            } else if frame_idx_raw < 0i64 {
+                                                                0i64
+                                                            } else {
+                                                                frame_idx_raw
+                                                            }
+                                                            let frame: u64 = ctx.arena[id.to_u64()].animation.scenes[sidx].frames[fbase + frame_idx.to_u64()]
+                                                            let vis: u32 = ctx.arena[id.to_u64()].animation.scenes[sidx].all_frames[frame].visual
+                                                            ctx.arena[id.to_u64()].animation.current_character_visual = vis
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            .None => {},
+                                        }
+                                    }
+                                }
+                                .None => {},
+                            }
+                        }
+                    }
+                }
+                .None => {},
+            }
+        }
+        ai += 1u64
+    }
+}
+
+impl Effect for Swarm {
+    fn build(mut e: Swarm, mut ctx: EngineCtx) -> Option<EngineError> {
+        let cfg: SwarmConfig = e.config.clone()
+        let dynamic_clear_color: Color = Color.from_hex("#ffffff") ?? Color.from_rgb(255u8, 255u8, 255u8)
+        let characters: Vec<u32> = ctx.get_characters(
+            CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+        )
+        let computed_size: i64 = round_half_even(characters.len().to_f64() * cfg.swarm_size)
+        let swarm_size: i64 = if computed_size > 1i64 { computed_size } else { 1i64 }
+        let unswarmed = characters.clone()
+        unswarmed.reverse()
+        if !swarm_make_swarms(mut e, mut unswarmed, swarm_size) {
+            return error_other("make_swarms failed")
+        }
+        let final_gradient: Gradient = match Gradient.new(
+            cfg.final_gradient_stops.clone(), cfg.final_gradient_steps.clone(), false, false,
+        ) {
+            .Some(g) => g,
+            .None => return error_other("invalid final gradient"),
+        }
+        let final_gradient_mapping: CoordColorMap = match final_gradient.build_coordinate_color_mapping(
+            ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left, ctx.canvas.text_right,
+            cfg.final_gradient_direction,
+        ) {
+            .Some(m) => m,
+            .None => return error_other("invalid gradient mapping"),
+        }
+        let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        e.character_final_color_map = Vec.filled<Option<ColorPair>>(ctx.arena.len(), .None)
+        let ci: u64 = 0u64
+        while ci < characters.len() {
+            let id: u32 = characters[ci]
+            let final_colors: ColorPair = if dynamic {
+                ColorPair.new(
+                    ctx.arena[id.to_u64()].animation.input_fg_color,
+                    ctx.arena[id.to_u64()].animation.input_bg_color,
+                )
+            } else {
+                let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+                match final_gradient_mapping.get(input_coord) {
+                    .Some(c) => ColorPair.new(.Some(c), .None),
+                    .None => return error_other("missing gradient coordinate"),
+                }
+            }
+            e.character_final_color_map[id.to_u64()] = .Some(final_colors)
+            ci += 1u64
+        }
+        let flash_color: Color = cfg.flash_color
+        let canvas_right: i64 = ctx.canvas.right
+        let canvas_top: i64 = ctx.canvas.top
+        let circle_cache: Vec<(Coord, Vec<Coord>)> = []
+        let color_seqs: Vec<Vec<Color>> = []
+        let mirror_index: Map<Color, u64> = Map.new<Color, u64>()
+        let landing_index: Map<Color, u64> = Map.new<Color, u64>()
+        let seq_index: Map<SwarmSeqKey, u64> = Map.new<SwarmSeqKey, u64>()
+        let seq_starts: Vec<u64> = []
+        let seq_lens: Vec<u64> = []
+        let seq_visuals: Vec<u32> = []
+        let pre_vis_cache: Map<VisualKey, u32> = Map.new<VisualKey, u32>()
+        let extra_vis_cache: Map<VisualKey, u32> = Map.new<VisualKey, u32>()
+        let frames_tpls: Vec<Vec<u64>> = []
+        let ftn: u64 = 0u64
+        while ftn <= 32u64 {
+            let fv: Vec<u64> = Vec.with_capacity<u64>(ftn)
+            let fj: u64 = 0u64
+            while fj < ftn {
+                fv.push(fj)
+                fj += 1u64
+            }
+            frames_tpls.push(fv)
+            ftn += 1u64
+        }
+        let si: u64 = 0u64
+        while si < e.swarms.len() {
+            let rng_base: Rng = ctx.rng
+            let base_index: u64 = rng_base.choice_index(cfg.base_color.len())
+            ctx.rng = rng_base
+            let base: Color = cfg.base_color[base_index]
+            let mirror_id: u64 = match mirror_index.lookup(base) {
+                .Some(id) => id,
+                .None => {
+                    let swarm_gradient: Gradient = match Gradient.with_steps(
+                        [base, flash_color], 7i64, false,
+                    ) {
+                        .Some(g) => g,
+                        .None => return error_other("invalid swarm gradient"),
+                    }
+                    let spec_len: u64 = swarm_gradient.spectrum.len()
+                    let mirror: Vec<Color> = Vec.with_capacity<Color>(spec_len * 2u64 + 10u64)
+                    let gi: u64 = 0u64
+                    while gi < spec_len {
+                        mirror.push(swarm_gradient.spectrum[gi])
+                        gi += 1u64
+                    }
+                    gi = 0u64
+                    while gi < 10u64 {
+                        mirror.push(flash_color)
+                        gi += 1u64
+                    }
+                    let mut_rev: i64 = spec_len.to_i64() - 1i64
+                    while mut_rev >= 0i64 {
+                        mirror.push(swarm_gradient.spectrum[mut_rev.to_u64()])
+                        mut_rev -= 1i64
+                    }
+                    let id: u64 = color_seqs.len()
+                    color_seqs.push(mirror)
+                    mirror_index.insert(base, id)
+                    id
+                }
+            }
+            let swarm_area_coordinate_map: Vec<(Coord, Vec<Coord>)> = []
+            let rng_spawn: Rng = ctx.rng
+            let swarm_spawn: Coord = ctx.canvas.random_coord(mut rng_spawn, true, false)
+            ctx.rng = rng_spawn
+            let rng_count: Rng = ctx.rng
+            let swarm_area_count: i64 = rng_count.randint(
+                cfg.swarm_area_count_range.0, cfg.swarm_area_count_range.1,
+            )
+            ctx.rng = rng_count
+            let last_focus_coord: Coord = swarm_spawn
+            let min_dim: i64 = if canvas_right < canvas_top { canvas_right } else { canvas_top }
+            let radius_raw: i64 = floor_div(min_dim, 2i64)
+            let radius: i64 = if radius_raw > 1i64 { radius_raw } else { 1i64 }
+            let radius6_raw: i64 = floor_div(min_dim, 6i64)
+            let radius6: i64 = if radius6_raw > 1i64 { radius6_raw } else { 1i64 }
+            let area_diam: i64 = radius6 * 2i64
+            let areas_done: i64 = 0i64
+            while areas_done < swarm_area_count {
+                let cslot: u64 = swarm_circle_cache_slot(mut circle_cache, last_focus_coord, radius)
+                let rng_shuf: Rng = ctx.rng
+                rng_shuf.shuffle(mut circle_cache[cslot].1)
+                ctx.rng = rng_shuf
+                let next_focus_opt: Option<Coord> = .None
+                let pi: u64 = 0u64
+                let potential_len: u64 = circle_cache[cslot].1.len()
+                while pi < potential_len {
+                    let coord: Coord = circle_cache[cslot].1[pi]
+                    if ctx.canvas.coord_is_in_canvas(coord) {
+                        next_focus_opt = .Some(coord)
+                        break
+                    }
+                    pi += 1u64
+                }
+                let next_focus_coord: Coord = match next_focus_opt {
+                    .Some(coord) => coord,
+                    .None => {
+                        let rng_fb: Rng = ctx.rng
+                        let fallback: Coord = ctx.canvas.random_coord(mut rng_fb, false, false)
+                        ctx.rng = rng_fb
+                        fallback
+                    }
+                }
+                let area_coords: Vec<Coord> = find_coords_in_circle(last_focus_coord, area_diam)
+                swarm_area_map_set(mut swarm_area_coordinate_map, last_focus_coord, area_coords)
+                last_focus_coord = next_focus_coord
+                areas_done += 1i64
+            }
+
+            let area_count_u: u64 = swarm_area_coordinate_map.len()
+            let wi: u64 = 0u64
+            while wi < e.swarms[si].len() {
+                let id: u32 = e.swarms[si][wi]
+                let idx: u64 = id.to_u64()
+                let input_coord: Coord = ctx.arena[idx].input_coord
+                let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+                let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+                let no_color: bool = ctx.arena[idx].animation.no_color
+                let use_xterm: bool = ctx.arena[idx].animation.use_xterm_colors
+                let pre_info: (Option<ColorPair>, bool) = swarm_pre_info(ctx, id, uses_pre)
+                let pre_opt: Option<ColorPair> = pre_info.0
+                let pre_bold: bool = pre_info.1
+                let flags: u8 = swarm_flags(no_color, use_xterm)
+                ctx.arena[idx].motion.set_coordinate(swarm_spawn)
+
+                let mirror_len: u64 = color_seqs[mirror_id].len()
+                let pre_vis: u32 = if pre_opt is .Some(pre) {
+                    let pp: VisualParams = VisualParams.default()
+                    pp.colors = .Some(pre)
+                    if pre_bold { pp.bold = true }
+                    swarm_visual_cached(
+                        mut pre_vis_cache, mut ctx, input_symbol.clone(), pp, no_color, use_xterm,
+                    )
+                } else { 0u32 }
+                let flash_all: Vec<Frame> = Vec.with_capacity<Frame>(mirror_len)
+                if pre_opt is .Some(_) {
+                    let fi: u64 = 0u64
+                    while fi < mirror_len {
+                        flash_all.push(Frame { visual: pre_vis, duration: 1i64, ticks_elapsed: 0i64 })
+                        fi += 1u64
+                    }
+                } else {
+                    let seq_id: u64 = swarm_seq_get(
+                        mut ctx, mut seq_index, mut seq_starts, mut seq_lens, mut seq_visuals,
+                        input_symbol.clone(), mirror_id, flags, no_color, use_xterm,
+                        color_seqs[mirror_id],
+                    )
+                    let start: u64 = seq_starts[seq_id]
+                    let fi: u64 = 0u64
+                    while fi < mirror_len {
+                        flash_all.push(Frame {
+                            visual: seq_visuals[start + fi], duration: 1i64, ticks_elapsed: 0i64,
+                        })
+                        fi += 1u64
+                    }
+                }
+                let flash_frames: Vec<u64> = if mirror_len < frames_tpls.len() {
+                    frames_tpls[mirror_len].clone()
+                } else {
+                    let fv: Vec<u64> = []
+                    let fi: u64 = 0u64
+                    while fi < mirror_len { fv.push(fi); fi += 1u64 }
+                    fv
+                }
+                let _flash_slot: u64 = swarm_push_scene(
+                    mut ctx, id, "0", .Some(SyncMetric.Distance), pre_opt, pre_bold,
+                    move flash_all, move flash_frames, mirror_len.to_i64(),
+                )
+
+                let events: Vec<RegisteredEvent> = []
+                let path_ids: Vec<str> = []
+                let path_pc_idx: Vec<i64> = []
+                let ai: u64 = 0u64
+                while ai < area_count_u {
+                    let area_coords_len: u64 = swarm_area_coordinate_map[ai].1.len()
+                    let swarm_area_name: str = "${ai}_swarm_area"
+                    let rng_origin: Rng = ctx.rng
+                    let origin_pick: u64 = rng_origin.choice_index(area_coords_len)
+                    ctx.rng = rng_origin
+                    let origin_waypoint_coord: Coord = swarm_area_coordinate_map[ai].1[origin_pick]
+                    let origin_path: Path = swarm_single_waypoint_path(
+                        swarm_area_name.clone(), 0.4, .Some(Easing.OutSine),
+                        swarm_area_name.clone(), origin_waypoint_coord, false,
+                    )
+                    ctx.arena[idx].motion.paths.push(origin_path)
+                    path_ids.push(swarm_area_name.clone())
+                    let area_act_actions: Vec<EventAction> = [
+                        EventAction.ActivateScene("0"),
+                        EventAction.SetLayer(1i64),
+                    ].to_vec()
+                    events.push(RegisteredEvent {
+                        event: Event.PathActivated,
+                        caller: CallerKey.Path(swarm_area_name.clone()),
+                        actions: area_act_actions,
+                    })
+                    let pc_idx: u64 = events.len()
+                    let area_pc_actions: Vec<EventAction> = [
+                        EventAction.DeactivateScene(.None),
+                    ].to_vec()
+                    events.push(RegisteredEvent {
+                        event: Event.PathComplete,
+                        caller: CallerKey.Path(swarm_area_name.clone()),
+                        actions: area_pc_actions,
+                    })
+                    path_pc_idx.push(pc_idx.to_i64())
+                    let inner_paths: i64 = 0i64
+                    while inner_paths < 2i64 {
+                        let rng_inner: Rng = ctx.rng
+                        let inner_pick: u64 = rng_inner.choice_index(area_coords_len)
+                        ctx.rng = rng_inner
+                        let next_coord: Coord = swarm_area_coordinate_map[ai].1[inner_pick]
+                        inner_paths += 1i64
+                        let l_idx: u64 = ctx.arena[idx].motion.paths.len()
+                        let inner_path_id: str = "${l_idx}"
+                        let wid_u: u64 = l_idx + 1u64
+                        let waypoint_id: str = "${wid_u}"
+                        let inner_path: Path = swarm_single_waypoint_path(
+                            inner_path_id.clone(), 0.18, .Some(Easing.InOutSine),
+                            waypoint_id, next_coord, false,
+                        )
+                        ctx.arena[idx].motion.paths.push(inner_path)
+                        path_ids.push(inner_path_id)
+                        path_pc_idx.push(-1i64)
+                    }
+                    ai += 1u64
+                }
+                let lp_idx: u64 = ctx.arena[idx].motion.paths.len()
+                let input_path: str = "${lp_idx}"
+                let landing_path: Path = swarm_single_waypoint_path(
+                    input_path.clone(), 0.45, .Some(Easing.InOutQuad),
+                    "0", input_coord, true,
+                )
+                ctx.arena[idx].motion.paths.push(landing_path)
+                path_ids.push(input_path.clone())
+                path_pc_idx.push(-1i64)
+
+                let final_colors: ColorPair = match e.character_final_color_map[idx] {
+                    .Some(cp) => cp,
+                    .None => return error_other("missing final color"),
+                }
+                let input_all: Vec<Frame> = []
+                if dynamic {
+                    if final_colors.fg_color is .None && final_colors.bg_color is .None {
+                        let clear_gid: u64 = swarm_target_grad_index(
+                            mut landing_index, mut color_seqs, flash_color, dynamic_clear_color,
+                        )
+                        let clen: u64 = color_seqs[clear_gid].len()
+                        if clen == 0u64 { return error_other("invalid clear gradient") }
+                        if pre_opt is .Some(_) {
+                            let fi: u64 = 0u64
+                            while fi < clen {
+                                input_all.push(Frame { visual: pre_vis, duration: 3i64, ticks_elapsed: 0i64 })
+                                fi += 1u64
+                            }
+                        } else {
+                            let seq_id: u64 = swarm_seq_get(
+                                mut ctx, mut seq_index, mut seq_starts, mut seq_lens, mut seq_visuals,
+                                input_symbol.clone(), clear_gid, flags, no_color, use_xterm,
+                                color_seqs[clear_gid],
+                            )
+                            let start: u64 = seq_starts[seq_id]
+                            let fi: u64 = 0u64
+                            while fi < clen {
+                                input_all.push(Frame {
+                                    visual: seq_visuals[start + fi], duration: 3i64, ticks_elapsed: 0i64,
+                                })
+                                fi += 1u64
+                            }
+                        }
+                        let dp: VisualParams = VisualParams.default()
+                        dp.colors = .Some(ColorPair.default())
+                        let dp_eff: VisualParams = if pre_opt is .Some(pre) {
+                            dp.colors = .Some(pre)
+                            if pre_bold { dp.bold = true }
+                            dp
+                        } else { dp }
+                        let dvis: u32 = if pre_opt is .Some(_) {
+                            pre_vis
+                        } else {
+                            swarm_visual_cached(
+                                mut extra_vis_cache, mut ctx, input_symbol.clone(), dp_eff,
+                                no_color, use_xterm,
+                            )
+                        }
+                        input_all.push(Frame { visual: dvis, duration: 3i64, ticks_elapsed: 0i64 })
+                    } else {
+                        let fg_has: bool = final_colors.fg_color is .Some(_)
+                        let bg_has: bool = final_colors.bg_color is .Some(_)
+                        let fg_gid: u64 = match final_colors.fg_color {
+                            .Some(fg) => {
+                                let g: u64 = swarm_target_grad_index(
+                                    mut landing_index, mut color_seqs, flash_color, fg,
+                                )
+                                if color_seqs[g].len() == 0u64 {
+                                    return error_other("invalid fg gradient")
+                                }
+                                g
+                            }
+                            .None => 0u64,
+                        }
+                        let bg_gid: u64 = match final_colors.bg_color {
+                            .Some(bg) => {
+                                let g: u64 = swarm_target_grad_index(
+                                    mut landing_index, mut color_seqs, flash_color, bg,
+                                )
+                                if color_seqs[g].len() == 0u64 {
+                                    return error_other("invalid bg gradient")
+                                }
+                                g
+                            }
+                            .None => 0u64,
+                        }
+                        let fg_len: u64 = if fg_has { color_seqs[fg_gid].len() } else { 0u64 }
+                        let bg_len: u64 = if bg_has { color_seqs[bg_gid].len() } else { 0u64 }
+                        let count: u64 = if fg_len >= bg_len { fg_len } else { bg_len }
+                        let fi: u64 = 0u64
+                        while fi < count {
+                            let fg_c: Option<Color> = if fg_has && fi < fg_len {
+                                .Some(color_seqs[fg_gid][fi])
+                            } else { .None }
+                            let bg_c: Option<Color> = if bg_has && fi < bg_len {
+                                .Some(color_seqs[bg_gid][fi])
+                            } else { .None }
+                            let p: VisualParams = VisualParams.default()
+                            p.colors = .Some(ColorPair.new(fg_c, bg_c))
+                            if pre_opt is .Some(pre) { p.colors = .Some(pre) }
+                            if pre_bold { p.bold = true }
+                            let vis: u32 = if pre_opt is .Some(_) {
+                                pre_vis
+                            } else {
+                                swarm_visual_cached(
+                                    mut extra_vis_cache, mut ctx, input_symbol.clone(), p,
+                                    no_color, use_xterm,
+                                )
+                            }
+                            input_all.push(Frame { visual: vis, duration: 3i64, ticks_elapsed: 0i64 })
+                            fi += 1u64
+                        }
+                    }
+                } else {
+                    let final_fg: Color = match final_colors.fg_color {
+                        .Some(c) => c,
+                        .None => return error_other("gradient mapping fg missing"),
+                    }
+                    let landing_gid: u64 = swarm_target_grad_index(
+                        mut landing_index, mut color_seqs, flash_color, final_fg,
+                    )
+                    let llen: u64 = color_seqs[landing_gid].len()
+                    if llen == 0u64 { return error_other("invalid landing gradient") }
+                    if pre_opt is .Some(_) {
+                        let fi: u64 = 0u64
+                        while fi < llen {
+                            input_all.push(Frame { visual: pre_vis, duration: 3i64, ticks_elapsed: 0i64 })
+                            fi += 1u64
+                        }
+                    } else {
+                        let seq_id: u64 = swarm_seq_get(
+                            mut ctx, mut seq_index, mut seq_starts, mut seq_lens, mut seq_visuals,
+                            input_symbol.clone(), landing_gid, flags, no_color, use_xterm,
+                            color_seqs[landing_gid],
+                        )
+                        let start: u64 = seq_starts[seq_id]
+                        let fi: u64 = 0u64
+                        while fi < llen {
+                            input_all.push(Frame {
+                                visual: seq_visuals[start + fi], duration: 3i64, ticks_elapsed: 0i64,
+                            })
+                            fi += 1u64
+                        }
+                    }
+                }
+                let input_n: u64 = input_all.len()
+                let input_frames: Vec<u64> = if input_n < frames_tpls.len() {
+                    frames_tpls[input_n].clone()
+                } else {
+                    let fv: Vec<u64> = []
+                    let fi: u64 = 0u64
+                    while fi < input_n { fv.push(fi); fi += 1u64 }
+                    fv
+                }
+                let _input_slot: u64 = swarm_push_scene(
+                    mut ctx, id, "1", .None, pre_opt, pre_bold,
+                    move input_all, move input_frames, input_n.to_i64() * 3i64,
+                )
+                let landing_pc_actions: Vec<EventAction> = [
+                    EventAction.ActivateScene("1"),
+                    EventAction.SetLayer(0i64),
+                ].to_vec()
+                events.push(RegisteredEvent {
+                    event: Event.PathComplete,
+                    caller: CallerKey.Path(input_path.clone()),
+                    actions: landing_pc_actions,
+                })
+                let landing_act_actions: Vec<EventAction> = [
+                    EventAction.ActivateScene("0"),
+                ].to_vec()
+                events.push(RegisteredEvent {
+                    event: Event.PathActivated,
+                    caller: CallerKey.Path(input_path.clone()),
+                    actions: landing_act_actions,
+                })
+                let chain_i: u64 = 1u64
+                while chain_i < path_ids.len() {
+                    let prev_path: str = path_ids[chain_i - 1u64].clone()
+                    let next_path: str = path_ids[chain_i].clone()
+                    let chain_action: EventAction = EventAction.ActivatePath(next_path)
+                    let pc_idx: i64 = path_pc_idx[chain_i - 1u64]
+                    if pc_idx >= 0i64 {
+                        events[pc_idx.to_u64()].actions.push(chain_action)
+                    } else {
+                        let one: Vec<EventAction> = [chain_action].to_vec()
+                        events.push(RegisteredEvent {
+                            event: Event.PathComplete,
+                            caller: CallerKey.Path(prev_path),
+                            actions: one,
+                        })
+                    }
+                    chain_i += 1u64
+                }
+                ctx.arena[idx].event_handler.registered_events = events
+                ctx.arena[idx].event_handler.subscribed |=
+                    event_bit(Event.PathActivated) | event_bit(Event.PathComplete)
+                wi += 1u64
+            }
+            si += 1u64
+        }
+        e.call_next = true
+        e.active_swarm_area = "0_swarm_area"
+        .None
+    }
+
+    fn next_frame(mut e: Swarm, mut ctx: EngineCtx) -> Option<str> {
+        if e.swarms.len() > 0u64 || ctx.active_characters.len() > 0u64 {
+            if e.swarms.len() > 0u64 && e.call_next {
+                e.call_next = false
+                e.current_swarm = e.swarms.pop() ?? []
+                e.active_swarm_area = "0_swarm_area"
+                let mi: u64 = 0u64
+                while mi < e.current_swarm.len() {
+                    let id: u32 = e.current_swarm[mi]
+                    EngineCtx.activate_path<Swarm>(mut ctx, mut e, id, "0_swarm_area")
+                    ctx.set_character_visibility(id, true)
+                    ctx.active_insert(id)
+                    mi += 1u64
+                }
+            }
+            if ctx.active_characters.len() < e.current_swarm.len() {
+                e.call_next = true
+            }
+            if e.current_swarm.len() > 0u64 {
+                let scan: u64 = 0u64
+                let scan_len: u64 = e.current_swarm.len()
+                while scan < scan_len {
+                    let id: u32 = e.current_swarm[scan]
+                    let active_path_id: Option<str> = ctx.arena[id.to_u64()].motion.active_path.clone()
+                    let triggered: bool = false
+                    match active_path_id {
+                        .Some(path_id) => {
+                            if path_id != e.active_swarm_area
+                                && path_id.contains("swarm_area")
+                                && swarm_first_char_digit(path_id.clone())
+                                    > swarm_first_char_digit(e.active_swarm_area.clone())
+                            {
+                                let new_area: str = path_id.clone()
+                                e.active_swarm_area = new_area.clone()
+                                let oi: u64 = 0u64
+                                while oi < scan_len {
+                                    let other: u32 = e.current_swarm[oi]
+                                    if other != id {
+                                        let rng: Rng = ctx.rng
+                                        let roll: f64 = rng.random()
+                                        ctx.rng = rng
+                                        if roll < e.config.swarm_coordination {
+                                            let area: str = new_area.clone()
+                                            EngineCtx.activate_path<Swarm>(mut ctx, mut e, other, area)
+                                        }
+                                    }
+                                    oi += 1u64
+                                }
+                                triggered = true
+                            }
+                        }
+                        .None => {},
+                    }
+                    if triggered { break }
+                    scan += 1u64
+                }
+            }
+            EngineCtx.update<Swarm>(mut ctx, mut e)
+            swarm_fix_inout_ties(mut ctx)
+            return .Some(ctx.frame())
+        }
+        .None
+    }
+}
+
+test "swarm defaults" {
+    let cfg = SwarmConfig.default()
+    assert cfg.base_color.len() == 1u64
+    assert cfg.base_color[0].rgb_ints() == (49u8, 160u8, 212u8)
+    assert cfg.flash_color.rgb_ints() == (242u8, 234u8, 121u8)
+    assert cfg.swarm_size == 0.1
+    assert cfg.swarm_coordination == 0.80
+    assert cfg.swarm_area_count_range == (2i64, 4i64)
+    assert cfg.final_gradient_stops.len() == 2u64
+    assert cfg.final_gradient_steps.len() == 1u64 && cfg.final_gradient_steps[0] == 12i64
+    assert cfg.final_gradient_direction is GradientDirection.Horizontal
+    let tcfg = TerminalConfig.default()
+    tcfg.ignore_terminal_dimensions = true
+    let ctx_opt = EngineCtx.parse("hi", tcfg, 80i64, 24i64, Rng.seeded(42u64))
+    let ctx = match ctx_opt { .Some(c) => c, .None => return }
+    let eff = Swarm.new(cfg)
+    match eff.build(mut ctx) { .Some(_) => assert false, .None => {} }
+}

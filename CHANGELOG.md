@@ -1,22 +1,52 @@
 # Changelog
 
+## Unreleased — 2026-12-28
+
+- Broad performance pass across all 37 benchmarked effects while preserving byte-exact
+  parity (460/460 effect rows vs both ttfx engines, 112/112 M0, 164/164 stdout/stderr/frame
+  checks, 89/89 tests, clean lints):
+  - Effect-local hot paths: cached gradient spectra/visual templates, dense ID-indexed
+    coord/color/state tables, direct path/scene/event construction, lazy per-character
+    setup where parity-safe, batched sorted active-set merges, head cursors and in-place
+    buffers replacing clones and O(n²) scans. Largest wins included `rings` (~26× build),
+    `spotlights` (~18× total), `slice` (~12× build), `waves` (~21× big), `decrypt` (~9× big),
+    `laseretch` (~6× big), `smoke`/`thunderstorm` (~3–4× big) and large drops for `burn`,
+    `binarypath`, `vhstape`, `errorcorrect`, `bubbles`, `unstable`, `expand`, `scattered`,
+    `blackhole`, `highlight`, `colorshift`, `swarm` and `synthgrid`.
+  - Shared engine: binary-search/append active-set operations, open-addressed path-id and
+    visual-intern tables, O(1) input-coordinate lookup, in-place path stepping, side-table
+    event lookup, leaner scene stepping and reused dirty-row render buffers.
+  - Final benchmark: startup 0.47 ms vs 0.97 ms; Blood/legacy geomean **0.58×** small
+    (37/37 at/faster), **0.81×** paragraph (29/37), **0.55×** big (35/37); Blood/fx **0.70×**
+    small, **1.74×** paragraph, **2.90×** big; all 37 frame counts agree.
+- Repository organization:
+  - Core sources moved under `src/core/`, `src/engine/`, `src/effects/`, `src/formats/`
+    and `src/tests/`; host sources moved under `host/src/` with per-effect parsers in
+    `host/src/parsers/<name>.blood`. `package.blood` manifests now point at `src`.
+  - `docs/media/ravenwood_ttfx.blood` restored as `.blood` (docs are outside package `src`,
+    so the film source is not compiled into ttfx).
+  - Added `docs/ARCHITECTURE.md`, `.editorconfig`, and expanded `.gitignore`; updated README,
+    AGENTS, parity/roadmap/custom-effect docs and helper scripts for the new layout.
+  - `tools/verify.sh` now uses the caller's Blood/Clang toolchain with an optional legacy
+    `/tmp/opencode` bundle, and `docs/screenshots/capture.sh` locates the moved sources.
+
 ## 0.3.0 — 2026-12-27
 
 - Completed full ttfx effect parity: **37/37 effects ported and verified**. Added the
-  remaining 26 effects, each in `effects_<name>.blood` with a host option parser in
-  `host/parse_<name>.blood`: `beams`, `binarypath`, `blackhole`, `bouncyballs`, `bubbles`,
+  remaining 26 effects, each in `src/effects/<name>.blood` with a host option parser in
+  `host/src/parsers/<name>.blood`: `beams`, `binarypath`, `blackhole`, `bouncyballs`, `bubbles`,
   `burn`, `crumble`, `errorcorrect`, `fireworks`, `laseretch`, `matrix`, `orbittingvolley`,
   `overflow`, `print`, `rain`, `rings`, `slice`, `slide`, `smoke`, `spotlights`, `spray`,
   `swarm`, `synthgrid`, `thunderstorm`, `unstable`, `vhstape`.
 - Added Wave 0 shared infrastructure:
-  - `particles.blood`: `ParticlePool`/`ParticleReset` with reference emit/reclaim order,
-    preallocation and max-size handling (+ `particles_tests.blood`).
-  - `spanning_tree.blood`: `link_characters`, N/E/S/W neighbor order, `PrimsSimple`,
-    `PrimsWeighted`, `RecursiveBacktracker`, `BreadthFirst` (+ `spanning_tree_tests.blood`).
-  - `engine.blood`/`host/main.blood`: virtual and live `now_wall`/`now_monotonic` clock
-    (host live-clock bridge) and `NoopEffect` (+ `wave0_tests.blood`, `host/wave0_tests.blood`).
-  - `model.blood`/`engine.blood`: identical duplicate event registration rejection.
-  - `graphics.blood`/`geometry.blood`: `CoordColorMap.default()` and `coords_in_circle`
+  - `src/engine/particles.blood`: `ParticlePool`/`ParticleReset` with reference emit/reclaim order,
+    preallocation and max-size handling (+ `src/tests/particles_tests.blood`).
+  - `src/engine/spanning_tree.blood`: `link_characters`, N/E/S/W neighbor order, `PrimsSimple`,
+    `PrimsWeighted`, `RecursiveBacktracker`, `BreadthFirst` (+ `src/tests/spanning_tree_tests.blood`).
+  - `src/engine/engine.blood`/`host/src/main.blood`: virtual and live `now_wall`/`now_monotonic` clock
+    (host live-clock bridge) and `NoopEffect` (+ `src/tests/wave0_tests.blood`, `host/src/wave0_tests.blood`).
+  - `src/engine/model.blood`/`src/engine/engine.blood`: identical duplicate event registration rejection.
+  - `src/core/graphics.blood`/`src/core/geometry.blood`: `CoordColorMap.default()` and `coords_in_circle`
     alias; per-effect tests across the new effect files.
 - Expanded golden parity to **230 cases / 460 golden rows** across all 37 effects
   (both seeds, byte-exact against ttfx default fx and legacy `TTFX_FX=0` engines);
@@ -36,13 +66,13 @@
 
 - Platform features built on the pure-Blood core:
   - `.ttfx` motion cartridges: `record` (and `-o/--output`/`--record`), validated compressed
-    frame container (`recording.blood`: zlib, CRC-32C, bounded decode), `play` with
+    frame container (`src/formats/recording.blood`: zlib, CRC-32C, bounded decode), `play` with
     `--loop/--repeat/--hold/--speed/--fps/--alt-screen/--no-eol`, raw-mode key exit and
     signal cleanup.
   - Native `screensaver` mode: centered full-screen defaults, alternate screen, raw mode,
     any-key exit, SIGINT/SIGTERM/SIGHUP/SIGQUIT cleanup, terminal resize restart, hot reload
     of `-i` input between passes, configurable `--hold`/`--max-passes`.
-  - Standalone `export` to HTML (`export.blood`): self-contained browser player with ANSI SGR
+  - Standalone `export` to HTML (`src/formats/export.blood`): self-contained browser player with ANSI SGR
     parsing, play/pause/restart/loop/speed controls, reduced-motion fallback, XSS-safe
     base64 frame embedding.
   - Motion/accessibility controls: `--speed`, `--plain`/`--reduced-motion`, `NO_COLOR`,
