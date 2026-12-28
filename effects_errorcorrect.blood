@@ -1,0 +1,397 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// errorcorrect, ported from ttfx legacy `src/effects/errorcorrect.rs` (MIT), itself
+/// ported from TerminalTextEffects (MIT).
+namespace ttfx
+
+pub struct ErrorCorrectConfig {
+    pub error_pairs: f64
+    pub swap_delay: i64
+    pub error_color: Color
+    pub correct_color: Color
+    pub movement_speed: f64
+    pub final_gradient_stops: Vec<Color>
+    pub final_gradient_steps: Vec<i64>
+    pub final_gradient_direction: GradientDirection
+}
+
+pub fn ErrorCorrectConfig.default() -> ErrorCorrectConfig {
+    let stops: Vec<Color> = []
+    stops.push(hex_or("8A008A"))
+    stops.push(hex_or("00D1FF"))
+    stops.push(hex_or("FFFFFF"))
+    ErrorCorrectConfig {
+        error_pairs: 0.1,
+        swap_delay: 6i64,
+        error_color: hex_or("e74c3c"),
+        correct_color: hex_or("45bf55"),
+        movement_speed: 0.9,
+        final_gradient_stops: stops,
+        final_gradient_steps: [12i64].to_vec(),
+        final_gradient_direction: GradientDirection.Vertical,
+    }
+}
+
+pub struct ErrorCorrect {
+    pub config: ErrorCorrectConfig
+    swapped: Vec<(u32, u32)>
+    swap_delay: i64
+    character_final_color_map: Vec<Option<ColorPair>>
+}
+
+pub fn ErrorCorrect.new(config: ErrorCorrectConfig) -> ErrorCorrect {
+    ErrorCorrect {
+        config: config.clone(),
+        swapped: [],
+        swap_delay: 0i64,
+        character_final_color_map: [],
+    }
+}
+
+fn errorcorrect_configure_swapped_character(
+    mut e: ErrorCorrect, mut ctx: EngineCtx, id: u32, correcting_colors: [Color],
+) -> bool {
+    let cfg: ErrorCorrectConfig = e.config.clone()
+    let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+    let idx: u64 = id.to_u64()
+    let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+    let input_fg: Option<Color> = ctx.arena[idx].animation.input_fg_color
+    let input_bg: Option<Color> = ctx.arena[idx].animation.input_bg_color
+    let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+
+    let first_block_wipe: str = ctx.new_scene(id, false, .None, .None, "", uses_pre)
+    let last_block_wipe: str = ctx.new_scene(id, false, .None, .None, "", uses_pre)
+
+    let start_blocks: Vec<str> = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"].to_vec()
+    let bi: u64 = 0u64
+    while bi < start_blocks.len() {
+        let params: VisualParams = color_pair_params(ColorPair.new(.Some(cfg.error_color), .None))
+        if !ctx.add_frame(id, first_block_wipe.clone(), start_blocks[bi].clone(), 3i64, params) {
+            return false
+        }
+        bi += 1u64
+    }
+
+    let final_colors: ColorPair = match e.character_final_color_map[idx] {
+        .Some(cp) => cp,
+        .None => return false,
+    }
+    let end_blocks: Vec<str> = ["▇", "▆", "▅", "▄", "▃", "▂", "▁"].to_vec()
+    if dynamic {
+        let k: u64 = 0u64
+        while k < end_blocks.len() - 1u64 {
+            let params: VisualParams = color_pair_params(ColorPair.new(.Some(cfg.correct_color), .None))
+            if !ctx.add_frame(id, last_block_wipe.clone(), end_blocks[k].clone(), 3i64, params) {
+                return false
+            }
+            k += 1u64
+        }
+        let params: VisualParams = color_pair_params(final_colors)
+        if !ctx.add_frame(id, last_block_wipe.clone(), end_blocks[end_blocks.len() - 1u64].clone(), 3i64, params) {
+            return false
+        }
+    } else {
+        let k: u64 = 0u64
+        while k < end_blocks.len() {
+            let params: VisualParams = color_pair_params(ColorPair.new(.Some(cfg.correct_color), .None))
+            if !ctx.add_frame(id, last_block_wipe.clone(), end_blocks[k].clone(), 3i64, params) {
+                return false
+            }
+            k += 1u64
+        }
+    }
+
+    let initial_scene: str = ctx.new_scene(id, false, .None, .None, "", uses_pre)
+    let initial_params: VisualParams = color_pair_params(ColorPair.new(.Some(cfg.error_color), .None))
+    if !ctx.add_frame(id, initial_scene.clone(), input_symbol.clone(), 1i64, initial_params) {
+        return false
+    }
+    EngineCtx.activate_scene<ErrorCorrect>(mut ctx, mut e, id, initial_scene)
+
+    let error_scene: str = ctx.new_scene(id, false, .None, .None, "error", uses_pre)
+    let white: Color = hex_or("ffffff")
+    let n: u64 = 0u64
+    while n < 10u64 {
+        let err_params: VisualParams = color_pair_params(ColorPair.new(.Some(cfg.error_color), .None))
+        if !ctx.add_frame(id, error_scene.clone(), "▓", 3i64, err_params) {
+            return false
+        }
+        let white_params: VisualParams = color_pair_params(ColorPair.new(.Some(white), .None))
+        if !ctx.add_frame(id, error_scene.clone(), input_symbol.clone(), 3i64, white_params) {
+            return false
+        }
+        n += 1u64
+    }
+
+    let correcting_scene: str = ctx.new_scene(id, false, .Some(SyncMetric.Distance), .None, "", uses_pre)
+    let one_block: Vec<str> = ["█"].to_vec()
+    if !ctx.apply_gradient(id, correcting_scene.clone(), one_block, 3i64, correcting_colors, []) {
+        return false
+    }
+
+    let final_scene: str = if dynamic {
+        let scene_id: str = ctx.new_scene(id, false, .None, .None, "", uses_pre)
+        let fg_colors: Vec<Color> = match input_fg {
+            .Some(fg) => match Gradient.with_steps([cfg.correct_color, fg], 10i64, false) {
+                .Some(g) => g.spectrum,
+                .None => return false,
+            },
+            .None => [],
+        }
+        let bg_colors: Vec<Color> = match input_bg {
+            .Some(bg) => match Gradient.with_steps([cfg.correct_color, bg], 10i64, false) {
+                .Some(g) => g.spectrum,
+                .None => return false,
+            },
+            .None => [],
+        }
+        if fg_colors.len() > 0u64 || bg_colors.len() > 0u64 {
+            let one: Vec<str> = [input_symbol.clone()].to_vec()
+            if !ctx.apply_gradient(id, scene_id.clone(), one, 3i64, fg_colors, bg_colors) {
+                return false
+            }
+        } else {
+            let params: VisualParams = color_pair_params(ColorPair.default())
+            if !ctx.add_frame(id, scene_id.clone(), input_symbol.clone(), 3i64, params) {
+                return false
+            }
+        }
+        scene_id
+    } else {
+        let final_fg: Color = match final_colors.fg_color {
+            .Some(c) => c,
+            .None => return false,
+        }
+        let char_final_gradient: Gradient = match Gradient.with_steps([cfg.correct_color, final_fg], 10i64, false) {
+            .Some(g) => g,
+            .None => return false,
+        }
+        let scene_id: str = ctx.new_scene(id, false, .None, .None, "", uses_pre)
+        let one: Vec<str> = [input_symbol.clone()].to_vec()
+        if !ctx.apply_gradient(id, scene_id.clone(), one, 3i64, char_final_gradient.spectrum, []) {
+            return false
+        }
+        scene_id
+    }
+
+    if !ctx.register_event(
+        id, Event.SceneComplete, CallerKey.Scene("error"),
+        EventAction.ActivateScene(first_block_wipe.clone()),
+    ) {
+        return false
+    }
+    if !ctx.register_event(
+        id, Event.SceneComplete, CallerKey.Scene(first_block_wipe.clone()),
+        EventAction.ActivateScene(correcting_scene),
+    ) {
+        return false
+    }
+    if !ctx.register_event(
+        id, Event.SceneComplete, CallerKey.Scene(first_block_wipe),
+        EventAction.ActivatePath("input_coord"),
+    ) {
+        return false
+    }
+    if !ctx.register_event(
+        id, Event.PathActivated, CallerKey.Path("input_coord"),
+        EventAction.SetLayer(1i64),
+    ) {
+        return false
+    }
+    if !ctx.register_event(
+        id, Event.PathComplete, CallerKey.Path("input_coord"),
+        EventAction.SetLayer(0i64),
+    ) {
+        return false
+    }
+    if !ctx.register_event(
+        id, Event.PathComplete, CallerKey.Path("input_coord"),
+        EventAction.ActivateScene(last_block_wipe.clone()),
+    ) {
+        return false
+    }
+    if !ctx.register_event(
+        id, Event.SceneComplete, CallerKey.Scene(last_block_wipe),
+        EventAction.ActivateScene(final_scene),
+    ) {
+        return false
+    }
+    true
+}
+
+impl Effect for ErrorCorrect {
+    fn build(mut e: ErrorCorrect, mut ctx: EngineCtx) -> Option<EngineError> {
+        let cfg: ErrorCorrectConfig = e.config.clone()
+        let final_gradient: Gradient = match Gradient.new(
+            cfg.final_gradient_stops, cfg.final_gradient_steps, false, false,
+        ) {
+            .Some(g) => g,
+            .None => return error_other("invalid final gradient"),
+        }
+        let mapping: CoordColorMap = match final_gradient.build_coordinate_color_mapping(
+            ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left, ctx.canvas.text_right,
+            cfg.final_gradient_direction,
+        ) {
+            .Some(m) => m,
+            .None => return error_other("invalid gradient mapping"),
+        }
+        let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        let characters: Vec<u32> = ctx.get_characters(
+            CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+        )
+        e.character_final_color_map = Vec.filled<Option<ColorPair>>(ctx.arena.len(), .None)
+        let ci: u64 = 0u64
+        while ci < characters.len() {
+            let id: u32 = characters[ci]
+            let idx: u64 = id.to_u64()
+            let final_colors: ColorPair = if dynamic {
+                ColorPair.new(
+                    ctx.arena[idx].animation.input_fg_color,
+                    ctx.arena[idx].animation.input_bg_color,
+                )
+            } else {
+                let input_coord: Coord = ctx.arena[idx].input_coord
+                match mapping.get(input_coord) {
+                    .Some(c) => ColorPair.new(.Some(c), .None),
+                    .None => return error_other("missing gradient coordinate"),
+                }
+            }
+            e.character_final_color_map[idx] = .Some(final_colors)
+            ci += 1u64
+        }
+        ci = 0u64
+        while ci < characters.len() {
+            let id: u32 = characters[ci]
+            let idx: u64 = id.to_u64()
+            let spawn_colors: ColorPair = match e.character_final_color_map[idx] {
+                .Some(cp) => cp,
+                .None => return error_other("missing final color"),
+            }
+            let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+            let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+            let spawn_scene: str = ctx.new_scene(id, false, .None, .None, "", uses_pre)
+            let params: VisualParams = color_pair_params(spawn_colors)
+            if !ctx.add_frame(id, spawn_scene.clone(), input_symbol, 1i64, params) {
+                return error_other("add_frame failed")
+            }
+            EngineCtx.activate_scene<ErrorCorrect>(mut ctx, mut e, id, spawn_scene)
+            ctx.set_character_visibility(id, true)
+            ci += 1u64
+        }
+
+        let all_characters: Vec<u32> = ctx.input_characters.clone()
+        let correcting_gradient: Gradient = match Gradient.with_steps(
+            [cfg.error_color, cfg.correct_color], 10i64, false,
+        ) {
+            .Some(g) => g,
+            .None => return error_other("invalid correcting gradient"),
+        }
+        let pair_count: i64 = (cfg.error_pairs * characters.len().to_f64()).to_i64()
+        let p: i64 = 0i64
+        while p < pair_count {
+            if all_characters.len() < 2u64 { break }
+            let rng1: Rng = ctx.rng
+            let index1: i64 = rng1.randrange(0i64, all_characters.len().to_i64())
+            ctx.rng = rng1
+            let char1: u32 = all_characters.remove(index1.to_u64()) ?? 0u32
+            let rng2: Rng = ctx.rng
+            let index2: i64 = rng2.randrange(0i64, all_characters.len().to_i64())
+            ctx.rng = rng2
+            let char2: u32 = all_characters.remove(index2.to_u64()) ?? 0u32
+            let char1_input_coord: Coord = ctx.arena[char1.to_u64()].input_coord
+            let char2_input_coord: Coord = ctx.arena[char2.to_u64()].input_coord
+            {
+                ctx.arena[char1.to_u64()].motion.set_coordinate(char2_input_coord)
+                let path_opt: Option<str> = ctx.arena[char1.to_u64()].motion.new_path(
+                    cfg.movement_speed, .None, .None, 0i64, false, "input_coord",
+                )
+                let path_id: str = match path_opt {
+                    .Some(pid) => pid,
+                    .None => return error_other("could not create motion path"),
+                }
+                let pidx: u64 = match ctx.arena[char1.to_u64()].motion.path_index(path_id) {
+                    .Some(v) => v,
+                    .None => return error_other("path disappeared"),
+                }
+                let wp_opt: Option<Waypoint> = ctx.arena[char1.to_u64()].motion.paths[pidx].new_waypoint(
+                    char1_input_coord, [], "",
+                )
+                if wp_opt is .None { return error_other("could not create waypoint") }
+            }
+            {
+                ctx.arena[char2.to_u64()].motion.set_coordinate(char1_input_coord)
+                let path_opt: Option<str> = ctx.arena[char2.to_u64()].motion.new_path(
+                    cfg.movement_speed, .None, .None, 0i64, false, "input_coord",
+                )
+                let path_id: str = match path_opt {
+                    .Some(pid) => pid,
+                    .None => return error_other("could not create motion path"),
+                }
+                let pidx: u64 = match ctx.arena[char2.to_u64()].motion.path_index(path_id) {
+                    .Some(v) => v,
+                    .None => return error_other("path disappeared"),
+                }
+                let wp_opt: Option<Waypoint> = ctx.arena[char2.to_u64()].motion.paths[pidx].new_waypoint(
+                    char2_input_coord, [], "",
+                )
+                if wp_opt is .None { return error_other("could not create waypoint") }
+            }
+            e.swapped.push((char1, char2))
+            if !errorcorrect_configure_swapped_character(
+                mut e, mut ctx, char1, correcting_gradient.spectrum.clone(),
+            ) {
+                return error_other("configure swapped character failed")
+            }
+            if !errorcorrect_configure_swapped_character(
+                mut e, mut ctx, char2, correcting_gradient.spectrum.clone(),
+            ) {
+                return error_other("configure swapped character failed")
+            }
+            p += 1i64
+        }
+        .None
+    }
+
+    fn next_frame(mut e: ErrorCorrect, mut ctx: EngineCtx) -> Option<str> {
+        if e.swapped.len() > 0u64 && e.swap_delay == 0i64 {
+            let pair: (u32, u32) = e.swapped.remove(0u64) ?? (0u32, 0u32)
+            let char1: u32 = pair.0
+            let char2: u32 = pair.1
+            EngineCtx.activate_scene<ErrorCorrect>(mut ctx, mut e, char1, "error")
+            ctx.active_insert(char1)
+            EngineCtx.activate_scene<ErrorCorrect>(mut ctx, mut e, char2, "error")
+            ctx.active_insert(char2)
+            e.swap_delay = e.config.swap_delay
+        } else if e.swap_delay != 0i64 {
+            e.swap_delay -= 1i64
+        }
+        if ctx.active_characters.len() > 0u64 {
+            EngineCtx.update<ErrorCorrect>(mut ctx, mut e)
+            return .Some(ctx.frame())
+        }
+        .None
+    }
+}
+
+test "errorcorrect defaults and first frame render" {
+    let cfg = ErrorCorrectConfig.default()
+    assert cfg.error_pairs == 0.1
+    assert cfg.swap_delay == 6i64
+    assert cfg.error_color.rgb_ints() == (231u8, 76u8, 60u8)
+    assert cfg.correct_color.rgb_ints() == (69u8, 191u8, 85u8)
+    assert cfg.movement_speed == 0.9
+    assert cfg.final_gradient_stops.len() == 3u64
+    assert cfg.final_gradient_steps.len() == 1u64 && cfg.final_gradient_steps[0] == 12i64
+    assert cfg.final_gradient_direction is GradientDirection.Vertical
+    cfg.error_pairs = 1.0
+    let tcfg = TerminalConfig.default()
+    tcfg.ignore_terminal_dimensions = true
+    let ctx_opt = EngineCtx.parse("ab", tcfg, 80i64, 24i64, Rng.seeded(42u64))
+    let ctx = match ctx_opt { .Some(c) => c, .None => return }
+    let eff = ErrorCorrect.new(cfg)
+    match eff.build(mut ctx) { .Some(_) => assert false, .None => {} }
+    match eff.next_frame(mut ctx) {
+        .Some(frame) => assert frame.contains("38;2;231;76;60"),
+        .None => assert false,
+    }
+}

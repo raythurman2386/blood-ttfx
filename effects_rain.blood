@@ -1,0 +1,265 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// rain, ported from ttfx legacy `src/effects/rain.rs` (MIT), itself ported from
+/// TerminalTextEffects (MIT).
+namespace ttfx
+
+fn rain_group_push(mut groups: Vec<(i64, Vec<u32>)>, row: i64, id: u32) {
+    let i: u64 = 0u64
+    while i < groups.len() {
+        if groups[i].0 == row {
+            groups[i].1.push(id)
+            return
+        }
+        if groups[i].0 > row {
+            let _ = groups.insert(i, (row, [id].to_vec())) ?? ()
+            return
+        }
+        i += 1u64
+    }
+    groups.push((row, [id].to_vec()))
+}
+
+fn rain_group_take_min(mut groups: Vec<(i64, Vec<u32>)>) -> Vec<u32> {
+    if groups.len() == 0u64 { return [] }
+    let removed: (i64, Vec<u32>) = groups.remove(0u64) ?? (0i64, [])
+    removed.1
+}
+
+pub struct RainConfig {
+    pub rain_colors: Vec<Color>
+    pub movement_speed: (f64, f64)
+    pub rain_symbols: Vec<str>
+    pub final_gradient_stops: Vec<Color>
+    pub final_gradient_steps: Vec<i64>
+    pub final_gradient_direction: GradientDirection
+    pub movement_easing: Easing
+}
+
+pub fn RainConfig.default() -> RainConfig {
+    let colors: Vec<Color> = []
+    colors.push(hex_or("00315C"))
+    colors.push(hex_or("004C8F"))
+    colors.push(hex_or("0075DB"))
+    colors.push(hex_or("3F91D9"))
+    colors.push(hex_or("78B9F2"))
+    colors.push(hex_or("9AC8F5"))
+    colors.push(hex_or("B8D8F8"))
+    colors.push(hex_or("E3EFFC"))
+    let symbols: Vec<str> = ["o", ".", ",", "*", "|"].to_vec()
+    let stops: Vec<Color> = []
+    stops.push(hex_or("488bff"))
+    stops.push(hex_or("b2e7de"))
+    stops.push(hex_or("57eaf7"))
+    RainConfig {
+        rain_colors: colors,
+        movement_speed: (0.33, 0.57),
+        rain_symbols: symbols,
+        final_gradient_stops: stops,
+        final_gradient_steps: [12i64].to_vec(),
+        final_gradient_direction: GradientDirection.Diagonal,
+        movement_easing: Easing.InQuart,
+    }
+}
+
+pub struct Rain {
+    pub config: RainConfig
+    pending_chars: Vec<u32>
+    group_by_row: Vec<(i64, Vec<u32>)>
+    character_final_color_map: Vec<Option<ColorPair>>
+}
+
+pub fn Rain.new(config: RainConfig) -> Rain {
+    Rain {
+        config: config.clone(),
+        pending_chars: [],
+        group_by_row: [],
+        character_final_color_map: [],
+    }
+}
+
+impl Effect for Rain {
+    fn build(mut e: Rain, mut ctx: EngineCtx) -> Option<EngineError> {
+        let cfg: RainConfig = e.config.clone()
+        let final_gradient: Gradient = match Gradient.new(
+            cfg.final_gradient_stops, cfg.final_gradient_steps, false, false,
+        ) {
+            .Some(g) => g,
+            .None => return error_other("invalid final gradient"),
+        }
+        let mapping: CoordColorMap = match final_gradient.build_coordinate_color_mapping(
+            ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left, ctx.canvas.text_right,
+            cfg.final_gradient_direction,
+        ) {
+            .Some(m) => m,
+            .None => return error_other("invalid gradient mapping"),
+        }
+        let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        let characters: Vec<u32> = ctx.get_characters(
+            CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+        )
+        e.character_final_color_map = Vec.filled<Option<ColorPair>>(ctx.arena.len(), .None)
+        let ci: u64 = 0u64
+        while ci < characters.len() {
+            let id: u32 = characters[ci]
+            let final_colors: ColorPair = if dynamic {
+                ColorPair.new(
+                    ctx.arena[id.to_u64()].animation.input_fg_color,
+                    ctx.arena[id.to_u64()].animation.input_bg_color,
+                )
+            } else {
+                let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+                match mapping.get(input_coord) {
+                    .Some(c) => ColorPair.new(.Some(c), .None),
+                    .None => return error_other("missing gradient coordinate"),
+                }
+            }
+            e.character_final_color_map[id.to_u64()] = .Some(final_colors)
+            ci += 1u64
+        }
+        let canvas_top: i64 = ctx.canvas.top
+        let i: u64 = 0u64
+        while i < characters.len() {
+            let id: u32 = characters[i]
+            let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+            let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
+            let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+            let rng_color: Rng = ctx.rng
+            let color_index: u64 = rng_color.choice_index(cfg.rain_colors.len())
+            ctx.rng = rng_color
+            let raindrop_color: Color = cfg.rain_colors[color_index]
+            let rain_scn: str = ctx.new_scene(id, false, .None, .None, "", uses_pre)
+            let rng_symbol: Rng = ctx.rng
+            let symbol_index: u64 = rng_symbol.choice_index(cfg.rain_symbols.len())
+            ctx.rng = rng_symbol
+            let rain_symbol: str = cfg.rain_symbols[symbol_index].clone()
+            let rain_params: VisualParams = color_pair_params(ColorPair.new(.Some(raindrop_color), .None))
+            let _ = ctx.add_frame(id, rain_scn.clone(), rain_symbol.clone(), 1i64, rain_params)
+            let fade_scn: str = ctx.new_scene(id, false, .None, .None, "", uses_pre)
+            let final_colors: ColorPair = e.character_final_color_map[id.to_u64()] ?? ColorPair.default()
+            if dynamic {
+                let fg_colors: Vec<Color> = match final_colors.fg_color {
+                    .Some(fg) => match Gradient.with_steps([raindrop_color, fg], 7i64, false) {
+                        .Some(g) => g.spectrum,
+                        .None => return error_other("invalid fg gradient"),
+                    },
+                    .None => [],
+                }
+                let bg_colors: Vec<Color> = match final_colors.bg_color {
+                    .Some(bg) => match Gradient.with_steps([raindrop_color, bg], 7i64, false) {
+                        .Some(g) => g.spectrum,
+                        .None => return error_other("invalid bg gradient"),
+                    },
+                    .None => [],
+                }
+                if fg_colors.len() > 0u64 || bg_colors.len() > 0u64 {
+                    let one: Vec<str> = [input_symbol.clone()].to_vec()
+                    let ok: bool = ctx.apply_gradient(id, fade_scn.clone(), one, 3i64, fg_colors, bg_colors)
+                    if !ok { return error_other("apply_gradient failed") }
+                } else {
+                    let fade_params: VisualParams = color_pair_params(ColorPair.default())
+                    let _ = ctx.add_frame(id, fade_scn.clone(), input_symbol.clone(), 3i64, fade_params)
+                }
+            } else {
+                let final_fg: Color = match final_colors.fg_color {
+                    .Some(c) => c,
+                    .None => return error_other("gradient mapping fg missing"),
+                }
+                let raindrop_gradient: Gradient = match Gradient.with_steps([raindrop_color, final_fg], 7i64, false) {
+                    .Some(g) => g,
+                    .None => return error_other("invalid raindrop gradient"),
+                }
+                let one: Vec<str> = [input_symbol.clone()].to_vec()
+                let ok: bool = ctx.apply_gradient(id, fade_scn.clone(), one, 3i64, raindrop_gradient.spectrum, [])
+                if !ok { return error_other("apply_gradient failed") }
+            }
+            EngineCtx.activate_scene<Rain>(mut ctx, mut e, id, rain_scn.clone())
+            let rng_speed: Rng = ctx.rng
+            let speed: f64 = rng_speed.uniform(cfg.movement_speed.0, cfg.movement_speed.1)
+            ctx.rng = rng_speed
+            ctx.arena[id.to_u64()].motion.set_coordinate(Coord.new(input_coord.column, canvas_top))
+            let path_opt: Option<str> = ctx.arena[id.to_u64()].motion.new_path(
+                speed, .Some(cfg.movement_easing), .None, 0i64, false, "",
+            )
+            let path_id: str = match path_opt {
+                .Some(p) => p,
+                .None => return error_other("could not create motion path"),
+            }
+            {
+                let pidx: u64 = match ctx.arena[id.to_u64()].motion.path_index(path_id.clone()) {
+                    .Some(v) => v,
+                    .None => return error_other("path disappeared"),
+                }
+                let wp_opt: Option<Waypoint> = ctx.arena[id.to_u64()].motion.paths[pidx].new_waypoint(input_coord, [], "")
+                if wp_opt is .None { return error_other("could not create waypoint") }
+            }
+            if !ctx.register_event(
+                id, Event.PathComplete, CallerKey.Path(path_id.clone()),
+                EventAction.ActivateScene(fade_scn.clone()),
+            ) {
+                return error_other("register_event failed")
+            }
+            EngineCtx.activate_path<Rain>(mut ctx, mut e, id, path_id)
+            e.pending_chars.push(id)
+            i += 1u64
+        }
+        let gi: u64 = 0u64
+        while gi < e.pending_chars.len() {
+            let id: u32 = e.pending_chars[gi]
+            let row: i64 = ctx.arena[id.to_u64()].input_coord.row
+            rain_group_push(mut e.group_by_row, row, id)
+            gi += 1u64
+        }
+        e.pending_chars.clear()
+        .None
+    }
+
+    fn next_frame(mut e: Rain, mut ctx: EngineCtx) -> Option<str> {
+        if e.group_by_row.len() > 0u64 || ctx.active_characters.len() > 0u64 || e.pending_chars.len() > 0u64 {
+            if e.pending_chars.len() == 0u64 && e.group_by_row.len() > 0u64 {
+                e.pending_chars = rain_group_take_min(mut e.group_by_row)
+            }
+            if e.pending_chars.len() > 0u64 {
+                let rng_count: Rng = ctx.rng
+                let count: i64 = rng_count.randint(1i64, 2i64)
+                ctx.rng = rng_count
+                let n: i64 = 0i64
+                while n < count {
+                    if e.pending_chars.len() == 0u64 { break }
+                    let rng_pick: Rng = ctx.rng
+                    let index: i64 = rng_pick.randint(0i64, e.pending_chars.len().to_i64() - 1i64)
+                    ctx.rng = rng_pick
+                    let next_character: u32 = e.pending_chars.remove(index.to_u64()) ?? 0u32
+                    ctx.set_character_visibility(next_character, true)
+                    ctx.active_insert(next_character)
+                    n += 1i64
+                }
+            }
+            EngineCtx.update<Rain>(mut ctx, mut e)
+            return .Some(ctx.frame())
+        }
+        .None
+    }
+}
+
+test "rain defaults and first frame render" {
+    let cfg = RainConfig.default()
+    assert cfg.rain_colors.len() == 8u64
+    assert cfg.rain_colors[0].rgb_ints() == (0u8, 49u8, 92u8)
+    assert cfg.movement_speed.0 == 0.33 && cfg.movement_speed.1 == 0.57
+    assert cfg.rain_symbols.len() == 5u64
+    assert cfg.final_gradient_stops.len() == 3u64
+    assert cfg.final_gradient_steps.len() == 1u64 && cfg.final_gradient_steps[0] == 12i64
+    assert cfg.final_gradient_direction is GradientDirection.Diagonal
+    assert cfg.movement_easing is Easing.InQuart
+    let tcfg = TerminalConfig.default()
+    tcfg.ignore_terminal_dimensions = true
+    let ctx_opt = EngineCtx.parse("hi", tcfg, 80i64, 24i64, Rng.seeded(42u64))
+    let ctx = match ctx_opt { .Some(c) => c, .None => return }
+    let eff = Rain.new(cfg)
+    match eff.build(mut ctx) { .Some(_) => assert false, .None => {} }
+    match eff.next_frame(mut ctx) {
+        .Some(frame) => assert frame.contains("38;2;"),
+        .None => assert false,
+    }
+}

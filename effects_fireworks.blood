@@ -1,0 +1,442 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// fireworks, ported from ttfx legacy `src/effects/fireworks.rs` (MIT), itself
+/// ported from TerminalTextEffects (MIT).
+namespace ttfx
+
+pub struct FireworksConfig {
+    pub explode_anywhere: bool
+    pub firework_colors: Vec<Color>
+    pub firework_symbol: str
+    pub firework_volume: f64
+    pub launch_delay: i64
+    pub explode_distance: f64
+    pub final_gradient_stops: Vec<Color>
+    pub final_gradient_steps: Vec<i64>
+    pub final_gradient_direction: GradientDirection
+}
+
+fn fireworks_hex_or(hex: str) -> Color {
+    Color.from_hex(hex) ?? Color.from_rgb(0u8, 0u8, 0u8)
+}
+
+fn fireworks_visual_params(colors: ColorPair) -> VisualParams {
+    let p: VisualParams = VisualParams.default()
+    p.colors = .Some(colors)
+    p
+}
+
+pub fn FireworksConfig.default() -> FireworksConfig {
+    let fw_colors: Vec<Color> = []
+    fw_colors.push(fireworks_hex_or("88F7E2"))
+    fw_colors.push(fireworks_hex_or("44D492"))
+    fw_colors.push(fireworks_hex_or("F5EB67"))
+    fw_colors.push(fireworks_hex_or("FFA15C"))
+    fw_colors.push(fireworks_hex_or("FA233E"))
+    let final_stops: Vec<Color> = []
+    final_stops.push(fireworks_hex_or("8A008A"))
+    final_stops.push(fireworks_hex_or("00D1FF"))
+    final_stops.push(fireworks_hex_or("FFFFFF"))
+    FireworksConfig {
+        explode_anywhere: false,
+        firework_colors: fw_colors,
+        firework_symbol: "o",
+        firework_volume: 0.05,
+        launch_delay: 45i64,
+        explode_distance: 0.2,
+        final_gradient_stops: final_stops,
+        final_gradient_steps: [12i64].to_vec(),
+        final_gradient_direction: GradientDirection.Horizontal,
+    }
+}
+
+pub struct Fireworks {
+    pub config: FireworksConfig
+    shells: Vec<Vec<u32>>
+    firework_volume: i64
+    explode_distance: i64
+    character_final_color_map: Vec<Option<ColorPair>>
+    launch_delay: i64
+}
+
+pub fn Fireworks.new(config: FireworksConfig) -> Fireworks {
+    Fireworks {
+        config: config.clone(),
+        shells: [],
+        firework_volume: 0i64,
+        explode_distance: 0i64,
+        character_final_color_map: [],
+        launch_delay: 0i64,
+    }
+}
+
+fn fireworks_add_waypoint(
+    mut ctx: EngineCtx, id: u32, path_id: str, coord: Coord, bezier: Vec<Coord>,
+) -> bool {
+    let pidx_opt: Option<u64> = ctx.arena[id.to_u64()].motion.path_index(path_id)
+    match pidx_opt {
+        .Some(pidx) => {
+            let wp_opt: Option<Waypoint> = ctx.arena[id.to_u64()].motion.paths[pidx].new_waypoint(
+                coord, bezier, "",
+            )
+            match wp_opt {
+                .Some(_) => true,
+                .None => false,
+            }
+        }
+        .None => false,
+    }
+}
+
+fn fireworks_prepare_waypoints(mut e: Fireworks, mut ctx: EngineCtx) -> Option<EngineError> {
+    let cfg: FireworksConfig = e.config.clone()
+    let firework_shell: Vec<u32> = []
+    let characters: Vec<u32> = ctx.get_characters(
+        CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+    )
+    let canvas_bottom: i64 = ctx.canvas.bottom
+    let canvas_top: i64 = ctx.canvas.top
+    let canvas_right: i64 = ctx.canvas.right
+    let origin_x: i64 = 0i64
+    let origin_coord: Coord = Coord.new(0i64, 0i64)
+    let explode_waypoint_coords: Vec<Coord> = []
+    let ci: u64 = 0u64
+    while ci < characters.len() {
+        let id: u32 = characters[ci]
+        if firework_shell.len().to_i64() == e.firework_volume || firework_shell.len() == 0u64 {
+            let rng_x: Rng = ctx.rng
+            origin_x = rng_x.randrange(0i64, canvas_right)
+            ctx.rng = rng_x
+            e.shells.push(firework_shell.clone())
+            firework_shell.clear()
+            let min_row: i64 = if !cfg.explode_anywhere {
+                ctx.arena[id.to_u64()].input_coord.row
+            } else {
+                canvas_bottom
+            }
+            let rng_y: Rng = ctx.rng
+            let origin_y: i64 = rng_y.randrange(min_row, canvas_top + 1i64)
+            ctx.rng = rng_y
+            origin_coord = Coord.new(origin_x, origin_y)
+            explode_waypoint_coords = find_coords_in_circle(origin_coord, e.explode_distance)
+        }
+        let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+        ctx.arena[id.to_u64()].motion.set_coordinate(Coord.new(origin_x, canvas_bottom))
+        let apex_opt: Option<str> = ctx.arena[id.to_u64()].motion.new_path(
+            0.35, .Some(Easing.OutExpo), .Some(2i64), 0i64, false, "apex_pth",
+        )
+        let apex_path: str = match apex_opt {
+            .Some(p) => p,
+            .None => return error_other("could not create apex path"),
+        }
+        if !fireworks_add_waypoint(mut ctx, id, apex_path.clone(), origin_coord, []) {
+            return error_other("could not create apex waypoint")
+        }
+        let apex_wpt_coord: Coord = origin_coord
+        let rng_speed: Rng = ctx.rng
+        let explode_speed: f64 = rng_speed.uniform(0.2, 0.4)
+        ctx.rng = rng_speed
+        let explode_opt: Option<str> = ctx.arena[id.to_u64()].motion.new_path(
+            explode_speed, .Some(Easing.OutCirc), .Some(2i64), 0i64, false, "",
+        )
+        let explode_path: str = match explode_opt {
+            .Some(p) => p,
+            .None => return error_other("could not create explode path"),
+        }
+        let rng_pick: Rng = ctx.rng
+        let pick_index: u64 = rng_pick.choice_index(explode_waypoint_coords.len())
+        ctx.rng = rng_pick
+        let explode_wpt_coord: Coord = explode_waypoint_coords[pick_index]
+        if !fireworks_add_waypoint(mut ctx, id, explode_path.clone(), explode_wpt_coord, []) {
+            return error_other("could not create explode waypoint")
+        }
+        let bloom_control_point: Coord = extrapolate_along_ray(
+            apex_wpt_coord, explode_wpt_coord, floor_div(e.explode_distance, 2i64).to_f64(),
+        )
+        let bloom_row_candidate: i64 = bloom_control_point.row - 7i64
+        let bloom_row: i64 = if bloom_row_candidate > 1i64 { bloom_row_candidate } else { 1i64 }
+        let bloom_wpt_coord: Coord = Coord.new(bloom_control_point.column, bloom_row)
+        let bloom_control: Vec<Coord> = [bloom_control_point].to_vec()
+        if !fireworks_add_waypoint(mut ctx, id, explode_path.clone(), bloom_wpt_coord, bloom_control) {
+            return error_other("could not create bloom waypoint")
+        }
+        let input_opt: Option<str> = ctx.arena[id.to_u64()].motion.new_path(
+            0.6, .Some(Easing.InOutQuart), .Some(2i64), 0i64, false, "input_pth",
+        )
+        let input_path: str = match input_opt {
+            .Some(p) => p,
+            .None => return error_other("could not create input path"),
+        }
+        let input_control_point: Coord = Coord.new(bloom_wpt_coord.column, 1i64)
+        let input_control: Vec<Coord> = [input_control_point].to_vec()
+        if !fireworks_add_waypoint(mut ctx, id, input_path.clone(), input_coord, input_control) {
+            return error_other("could not create input waypoint")
+        }
+        if !ctx.register_event(
+            id, Event.PathComplete, CallerKey.Path(apex_path.clone()),
+            EventAction.ActivatePath(explode_path.clone()),
+        ) {
+            return error_other("register_event failed")
+        }
+        if !ctx.register_event(
+            id, Event.PathComplete, CallerKey.Path(explode_path.clone()),
+            EventAction.ActivatePath(input_path.clone()),
+        ) {
+            return error_other("register_event failed")
+        }
+        if !ctx.register_event(
+            id, Event.PathComplete, CallerKey.Path(input_path.clone()),
+            EventAction.SetLayer(0i64),
+        ) {
+            return error_other("register_event failed")
+        }
+        EngineCtx.activate_path<Fireworks>(mut ctx, mut e, id, apex_path)
+        firework_shell.push(id)
+        ci += 1u64
+    }
+    if firework_shell.len() > 0u64 {
+        e.shells.push(firework_shell.clone())
+    }
+    .None
+}
+
+fn fireworks_prepare_scenes(mut e: Fireworks, mut ctx: EngineCtx) -> Option<EngineError> {
+    let cfg: FireworksConfig = e.config.clone()
+    let final_gradient: Gradient = match Gradient.new(
+        cfg.final_gradient_stops.clone(), cfg.final_gradient_steps.clone(), false, false,
+    ) {
+        .Some(g) => g,
+        .None => return error_other("invalid final gradient"),
+    }
+    let mapping: CoordColorMap = match final_gradient.build_coordinate_color_mapping(
+        ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left, ctx.canvas.text_right,
+        cfg.final_gradient_direction,
+    ) {
+        .Some(m) => m,
+        .None => return error_other("invalid final gradient mapping"),
+    }
+    let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+    let characters: Vec<u32> = ctx.get_characters(
+        CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+    )
+    e.character_final_color_map = Vec.filled<Option<ColorPair>>(ctx.arena.len(), .None)
+    let ci: u64 = 0u64
+    while ci < characters.len() {
+        let id: u32 = characters[ci]
+        let final_colors: ColorPair = if dynamic {
+            ColorPair.new(
+                ctx.arena[id.to_u64()].animation.input_fg_color,
+                ctx.arena[id.to_u64()].animation.input_bg_color,
+            )
+        } else {
+            let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+            match mapping.get(input_coord) {
+                .Some(c) => ColorPair.new(.Some(c), .None),
+                .None => return error_other("missing gradient coordinate"),
+            }
+        }
+        e.character_final_color_map[id.to_u64()] = .Some(final_colors)
+        ci += 1u64
+    }
+    let white: Color = match Color.from_hex("FFFFFF") {
+        .Some(c) => c,
+        .None => return error_other("invalid white color"),
+    }
+    let shells_to_process: Vec<Vec<u32>> = e.shells.clone()
+    let shi: u64 = 0u64
+    while shi < shells_to_process.len() {
+        let rng_color: Rng = ctx.rng
+        let color_index: u64 = rng_color.choice_index(cfg.firework_colors.len())
+        ctx.rng = rng_color
+        let shell_color: Color = cfg.firework_colors[color_index]
+        let shell_gradient: Gradient = match Gradient.with_steps(
+            [shell_color, white, shell_color], 5i64, false,
+        ) {
+            .Some(g) => g,
+            .None => return error_other("invalid shell gradient"),
+        }
+        let bloom_colors: Vec<Color> = shell_gradient.spectrum.clone()
+        let shell_ids: Vec<u32> = shells_to_process[shi].clone()
+        let si: u64 = 0u64
+        while si < shell_ids.len() {
+            let id: u32 = shell_ids[si]
+            let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
+            let input_fg: Option<Color> = ctx.arena[id.to_u64()].animation.input_fg_color
+            let input_bg: Option<Color> = ctx.arena[id.to_u64()].animation.input_bg_color
+            let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+
+            // launch scene
+            let launch_scn: str = ctx.new_scene(id, false, .None, .None, "", uses_pre)
+            let shell_params: VisualParams = fireworks_visual_params(
+                ColorPair.new(.Some(shell_color), .None),
+            )
+            if !ctx.add_frame(
+                id, launch_scn.clone(), cfg.firework_symbol.clone(), 2i64, shell_params,
+            ) {
+                return error_other("add_frame failed")
+            }
+            let white_params: VisualParams = fireworks_visual_params(
+                ColorPair.new(.Some(white), .None),
+            )
+            if !ctx.add_frame(
+                id, launch_scn.clone(), cfg.firework_symbol.clone(), 1i64, white_params,
+            ) {
+                return error_other("add_frame failed")
+            }
+            match ctx.arena[id.to_u64()].animation.scene_index(launch_scn.clone()) {
+                .Some(sidx) => { ctx.arena[id.to_u64()].animation.scenes[sidx].is_looping = true }
+                .None => return error_other("launch scene disappeared"),
+            }
+
+            // bloom scene
+            let bloom_scn: str = ctx.new_scene(
+                id, false, .Some(SyncMetric.Step), .None, "", uses_pre,
+            )
+            let bi: u64 = 0u64
+            while bi < bloom_colors.len() {
+                let bloom_params: VisualParams = fireworks_visual_params(
+                    ColorPair.new(.Some(bloom_colors[bi]), .None),
+                )
+                if !ctx.add_frame(
+                    id, bloom_scn.clone(), input_symbol.clone(), 2i64, bloom_params,
+                ) {
+                    return error_other("add_frame failed")
+                }
+                bi += 1u64
+            }
+
+            // fall scene
+            let fall_scn: str = ctx.new_scene(id, false, .None, .None, "fall_scn", uses_pre)
+            if dynamic {
+                let fg_spectrum: Vec<Color> = match input_fg {
+                    .Some(fg) => match Gradient.with_steps([shell_color, fg], 15i64, false) {
+                        .Some(g) => g.spectrum,
+                        .None => return error_other("invalid fg gradient"),
+                    },
+                    .None => [],
+                }
+                let bg_spectrum: Vec<Color> = match input_bg {
+                    .Some(bg) => match Gradient.with_steps([shell_color, bg], 15i64, false) {
+                        .Some(g) => g.spectrum,
+                        .None => return error_other("invalid bg gradient"),
+                    },
+                    .None => [],
+                }
+                if fg_spectrum.len() > 0u64 || bg_spectrum.len() > 0u64 {
+                    let one: Vec<str> = [input_symbol.clone()].to_vec()
+                    if !ctx.apply_gradient(
+                        id, fall_scn.clone(), one, 10i64, fg_spectrum, bg_spectrum,
+                    ) {
+                        return error_other("apply_gradient failed")
+                    }
+                } else {
+                    let fall_params: VisualParams = fireworks_visual_params(ColorPair.default())
+                    if !ctx.add_frame(
+                        id, fall_scn.clone(), input_symbol.clone(), 10i64, fall_params,
+                    ) {
+                        return error_other("add_frame failed")
+                    }
+                }
+            } else {
+                let final_colors: ColorPair = match e.character_final_color_map[id.to_u64()] {
+                    .Some(c) => c,
+                    .None => return error_other("missing final color"),
+                }
+                let final_fg: Color = match final_colors.fg_color {
+                    .Some(c) => c,
+                    .None => return error_other("missing gradient mapping fg"),
+                }
+                let fall_gradient: Gradient = match Gradient.with_steps(
+                    [shell_color, final_fg], 15i64, false,
+                ) {
+                    .Some(g) => g,
+                    .None => return error_other("invalid fall gradient"),
+                }
+                let one: Vec<str> = [input_symbol.clone()].to_vec()
+                if !ctx.apply_gradient(
+                    id, fall_scn.clone(), one, 10i64, fall_gradient.spectrum, [],
+                ) {
+                    return error_other("apply_gradient failed")
+                }
+            }
+
+            EngineCtx.activate_scene<Fireworks>(mut ctx, mut e, id, launch_scn.clone())
+            if !ctx.register_event(
+                id, Event.PathComplete, CallerKey.Path("apex_pth"),
+                EventAction.ActivateScene(bloom_scn.clone()),
+            ) {
+                return error_other("register_event failed")
+            }
+            if !ctx.register_event(
+                id, Event.PathActivated, CallerKey.Path("input_pth"),
+                EventAction.ActivateScene(fall_scn.clone()),
+            ) {
+                return error_other("register_event failed")
+            }
+            si += 1u64
+        }
+        shi += 1u64
+    }
+    .None
+}
+
+impl Effect for Fireworks {
+    fn dispatch_callback(mut h: Fireworks, mut ctx: EngineCtx, id: u32, cb: EffectCallback) {}
+
+    fn build(mut e: Fireworks, mut ctx: EngineCtx) -> Option<EngineError> {
+        let cfg: FireworksConfig = e.config.clone()
+        let volume_raw: i64 = round_half_even(
+            cfg.firework_volume * ctx.input_characters.len().to_f64(),
+        )
+        e.firework_volume = if volume_raw < 1i64 { 1i64 } else { volume_raw }
+        let distance_raw: i64 = round_half_even(
+            ctx.canvas.right.to_f64() * cfg.explode_distance,
+        )
+        let distance_min: i64 = if distance_raw < 1i64 { 1i64 } else { distance_raw }
+        e.explode_distance = if distance_min > 15i64 { 15i64 } else { distance_min }
+        e.launch_delay = 0i64
+        let wp_err: Option<EngineError> = fireworks_prepare_waypoints(mut e, mut ctx)
+        if wp_err is .Some(_) { return wp_err }
+        let sc_err: Option<EngineError> = fireworks_prepare_scenes(mut e, mut ctx)
+        if sc_err is .Some(_) { return sc_err }
+        .None
+    }
+
+    fn next_frame(mut e: Fireworks, mut ctx: EngineCtx) -> Option<str> {
+        if e.shells.len() > 0u64 || ctx.active_characters.len() > 0u64 {
+            if e.shells.len() > 0u64 && e.launch_delay <= 0i64 {
+                let next_group: Vec<u32> = e.shells.pop() ?? []
+                let gi: u64 = 0u64
+                while gi < next_group.len() {
+                    let id: u32 = next_group[gi]
+                    ctx.set_character_visibility(id, true)
+                    ctx.active_insert(id)
+                    gi += 1u64
+                }
+                let rng: Rng = ctx.rng
+                let jitter: f64 = rng.uniform(0.5, 1.5)
+                ctx.rng = rng
+                e.launch_delay = (e.config.launch_delay.to_f64() * jitter).to_i64()
+            }
+            e.launch_delay -= 1i64
+            EngineCtx.update<Fireworks>(mut ctx, mut e)
+            return .Some(ctx.frame())
+        }
+        .None
+    }
+}
+
+test "fireworks defaults match legacy config" {
+    let cfg = FireworksConfig.default()
+    assert !cfg.explode_anywhere
+    assert cfg.firework_colors.len() == 5u64
+    assert cfg.firework_colors[0].rgb_ints() == (136u8, 247u8, 226u8)
+    assert cfg.firework_colors[4].rgb_ints() == (250u8, 35u8, 62u8)
+    assert cfg.firework_symbol == "o"
+    assert cfg.firework_volume == 0.05
+    assert cfg.launch_delay == 45i64
+    assert cfg.explode_distance == 0.2
+    assert cfg.final_gradient_stops.len() == 3u64
+    assert cfg.final_gradient_steps.len() == 1u64 && cfg.final_gradient_steps[0] == 12i64
+    assert cfg.final_gradient_direction is GradientDirection.Horizontal
+}

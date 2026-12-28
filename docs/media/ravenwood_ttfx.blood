@@ -1,0 +1,1308 @@
+/// Ravenwood × ttfx. An 18-second terminal-motion title film for the Blood ttfx platform.
+/// 120 BPM, seven beats: decrypt, waves, decrypt, colorshift, cartridge, modes, end card.
+namespace bloodshot.ravenwood_ttfx
+
+// ── palette: Ravenwood forest ────────────────────────────────────────────────────────────────
+
+priv const BG0: ui.Color = ui.Color.srgb(11u8, 13u8, 10u8, 1.0)
+priv const BG1: ui.Color = ui.Color.srgb(18u8, 23u8, 16u8, 1.0)
+priv const PANEL: ui.Color = ui.Color.srgb(13u8, 18u8, 13u8, 1.0)
+priv const PANEL_HI: ui.Color = ui.Color.srgb(21u8, 28u8, 21u8, 1.0)
+priv const RULE: ui.Color = ui.Color.srgb(60u8, 78u8, 62u8, 1.0)
+priv const SAND: ui.Color = ui.Color.srgb(232u8, 213u8, 183u8, 1.0)
+priv const MUTED: ui.Color = ui.Color.srgb(164u8, 162u8, 134u8, 1.0)
+priv const EMR: ui.Color = ui.Color.srgb(74u8, 222u8, 128u8, 1.0)
+priv const TEAL: ui.Color = ui.Color.srgb(45u8, 212u8, 191u8, 1.0)
+priv const MINT: ui.Color = ui.Color.srgb(100u8, 216u8, 176u8, 1.0)
+priv const HOT: ui.Color = ui.Color.srgb(200u8, 255u8, 228u8, 1.0)
+priv const AMBER: ui.Color = ui.Color.srgb(251u8, 191u8, 36u8, 1.0)
+priv const RED: ui.Color = ui.Color.srgb(248u8, 104u8, 86u8, 1.0)
+priv const BLACK: ui.Color = ui.Color.srgb(2u8, 3u8, 2u8, 1.0)
+priv const ART_GLYPH: ui.Color = ui.Color.srgb(142u8, 190u8, 166u8, 1.0)
+priv const WM_NOISE: ui.Color = ui.Color.srgb(194u8, 180u8, 152u8, 1.0)
+priv const WM_BAND: ui.Color = ui.Color.srgb(255u8, 244u8, 218u8, 1.0)
+
+// ── timing ───────────────────────────────────────────────────────────────────────────────────
+
+priv const DUR: u64 = 18_000_000_000u64
+
+priv fn bt(n: u64) -> u64 { n * 500_000_000u64 }
+
+priv fn ms(n: u64) -> u64 { n * 1_000_000u64 }
+
+priv fn arrive(t: u64, start: u64, dur: u64) -> f32 {
+    bloodshot.ease_at(bloodshot.Ease.snap(), bloodshot.ramp(t, start, dur))
+}
+
+priv fn whipin(t: u64, start: u64, dur: u64) -> f32 {
+    bloodshot.ease_at(bloodshot.Ease.whip(), bloodshot.ramp(t, start, dur))
+}
+
+priv fn glide(t: u64, start: u64, dur: u64) -> f32 {
+    bloodshot.ease_at(bloodshot.Ease.Bezier { x1: 0.4, y1: 0.0, x2: 0.6, y2: 1.0 }, bloodshot.ramp(t, start, dur))
+}
+
+priv fn wa(c: ui.Color, a: f32) -> ui.Color { bloodshot.with_alpha(c, a) }
+
+priv fn mixc(a: ui.Color, b: ui.Color, t: f32) -> ui.Color { bloodshot.mix_color(a, b, t) }
+
+priv fn blink(t: u64, period: u64, on: u64) -> f32 {
+    if (t % period) < on { 0.92 } else { 0.22 }
+}
+
+priv fn pct3(p: f32) -> str {
+    let n = std.f32.floor(ui.clamp01(p) * 100.0).to_u64()
+    "${n / 100u64}${(n / 10u64) % 10u64}${n % 10u64}"
+}
+
+// ── ravenwood ASCII art (80 × 23 cells; the RAVENWOOD block letters sit at column 50) ────────
+
+priv const ART: [str; 23] = [
+    "          .:----:"
+    "        =%@@@@@@@#***++-."
+    "      .#@@@@@@@@@@@@@@@@@#."
+    "     .%@@@@@@@@@@@#+=--:."
+    "     *@@@@@@@@@@@*"
+    "    .@@@@@@@@@@@%+"
+    "    -@@@@@@@@%=.:=+++-."
+    "   .#@@@@@@@+ =%@@@@@@@#:"
+    "  .%@@@@@@@# =@@@@@@@@@@@#:"
+    "  :@@@@@@@@* #@@@@@@@@@@@@@*:"
+    "   #@@@@@@@% -@@@@@@@@@@@@@@@*."
+    "   .#@@@@@@@* =@@@@@@@@@@@@@@@@*."
+    "     *@@@@@@@#:.+@@@@@@@@@@@@@@@@+."
+    "      =@@@@@@@@#=.-*%@@@@@@@@@@@@@@+."
+    "       .*@@@@@@@@@#=:.-+*%@@@@@@@@@@%="
+    "         :*@@@@@@@@@@@#+=:.-=*%@@@@@@@%="
+    "            -%@@@@@@@@@@@@@#*=:.:=*%@@@@%="
+    "             .#@@@%-%@@@+::-%@@@%*=:.:=*%@%-"
+    "              .#@@+ :%@%:    +@@@@@@@%*- .-=+."
+    "              -%#:  +@+.      :*@@@@@@@@%-"
+    "            .*@=  :%%:          -@@@@@@@@@#-"
+    "       :+***%@#++*@@*+:          .+%@@@@@@@@*:"
+    "       .::::::::::::::.             .:::::::::"
+]
+
+priv const ART_R: [str; 23] = [
+    ""
+    ""
+    ""
+    ""
+    "####. .###. #...# ##### #...#"
+    "#...# #...# #...# #.... ##..#"
+    "#...# #...# #...# #.... ##..#"
+    "####. ##### #...# ####. #.#.#"
+    "#.#.. #...# #...# #.... #..##"
+    "#..#. #...# .#.#. #.... #..##"
+    "#...# #...# ..#.. ##### #...#"
+    ""
+    "#...# .###. .###. ####."
+    "#...# #...# #...# #...#"
+    "#...# #...# #...# #...#"
+    "#.#.# #...# #...# #...#"
+    "#.#.# #...# #...# #...#"
+    "##.## #...# #...# #...#"
+    "#...# .###. .###. ####."
+    ""
+    ""
+    ""
+    ""
+]
+
+// 17 cipher glyphs
+priv const CIPHER: str = "#@%&$+=*:;~<>?/!^"
+priv const HEXD: str = "0123456789ABCDEF"
+
+// ── measured type (computed once in the scene builder) ──────────────────────────────────────
+
+@derive(Copy)
+pub struct Rig {
+    pub cs_off: [f32; 10]
+    pub cs_w: f32
+    pub dec_w: f32
+    pub cart_dot_w: f32
+    pub ttfx_w: f32
+    pub ttfx_dot_w: f32
+}
+
+// ── drawing helpers ──────────────────────────────────────────────────────────────────────────
+
+priv fn box(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    key: str,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    rad: f32,
+    fill: ui.Color,
+    stroke: ui.Color,
+    bw: f32,
+) {
+    if w <= 0.02 || h <= 0.02 || (fill.a <= 0.002 && (bw <= 0.0 || stroke.a <= 0.002)) { return }
+    let _ = bloodshot.draw_panel_spec(mut v, key, ui.Rect.new(x, y, w, h), bloodshot.PanelSpec {
+        radius: rad, fill, border: stroke, border_w: bw
+    })
+}
+
+priv fn disc(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    key: str,
+    cx: f32,
+    cy: f32,
+    r: f32,
+    fill: ui.Color,
+    stroke: ui.Color,
+    bw: f32,
+) {
+    box(mut v, key, cx - r, cy - r, r * 2.0, r * 2.0, r, fill, stroke, bw)
+}
+
+priv fn bar(mut v: ui.View<bloodshot.PreviewMsg>, key: str, x: f32, y: f32, w: f32, h: f32, c: ui.Color) {
+    box(mut v, key, x, y, w, h, h * 0.5, c, ui.Color.clear(), 0.0)
+}
+
+priv fn txt(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    key: str,
+    text: str,
+    x: f32,
+    y: f32,
+    size: f32,
+    face: u8,
+    ink: ui.Color,
+) -> f32 {
+    if text.len == 0 || ink.a <= 0.004 || size <= 0.1 { return 0.0 }
+    bloodshot.draw_text_spec(mut v, mut stage, key, text, bloodshot.TextSpec {
+        x, y, size_pt: size, face, ink
+    })
+    bloodshot.text_w(text, size, face)
+}
+
+priv fn txtg(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    key: str,
+    text: str,
+    x: f32,
+    y: f32,
+    size: f32,
+    face: u8,
+    ink: ui.Color,
+) -> f32 {
+    if text.len == 0 || ink.a <= 0.004 || size <= 0.1 { return 0.0 }
+    bloodshot.draw_text_spec(mut v, mut stage, key, text, bloodshot.TextSpec {
+        x, y, size_pt: size, face, ink, loose: 1.0
+    })
+    bloodshot.text_w(text, size, face)
+}
+
+priv fn txt_c(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    key: str,
+    text: str,
+    cx: f32,
+    y: f32,
+    size: f32,
+    face: u8,
+    ink: ui.Color,
+) -> f32 {
+    let w = bloodshot.text_w(text, size, face)
+    let _ = txt(mut v, mut stage, key, text, cx - w * 0.5, y, size, face, ink)
+    w
+}
+
+priv fn txt_r(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    key: str,
+    text: str,
+    rx: f32,
+    y: f32,
+    size: f32,
+    face: u8,
+    ink: ui.Color,
+) -> f32 {
+    let w = bloodshot.text_w(text, size, face)
+    let _ = txt(mut v, mut stage, key, text, rx - w, y, size, face, ink)
+    w
+}
+
+priv fn headline(
+    mut stage: bloodshot.Stage,
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    key: str,
+    text: str,
+    x: f32,
+    y: f32,
+    size: f32,
+    face: u8,
+    ink: ui.Color,
+    tr: f32,
+) {
+    if ink.a <= 0.004 || text.len == 0 { return }
+    stage.type_line(mut v, key, text, x, y, bloodshot.TypeStyle.new(size, face, ink).tracking(tr))
+}
+
+priv fn chip(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    key: str,
+    x: f32,
+    y: f32,
+    text: str,
+    ink: ui.Color,
+    edge: ui.Color,
+    fill: ui.Color,
+    a: f32,
+) -> f32 {
+    if a <= 0.004 { return 0.0 }
+    let size: f32 = 10.0
+    let tw = bloodshot.text_w(text, size, ui.FACE_MONO)
+    let w = tw + 24.0
+    box(mut v, "${key}_b", x, y, w, 24.0, 12.0, wa(fill, a), wa(edge, a * 0.8), 1.0)
+    let _ = txtg(mut v, mut stage, "${key}_t", text, x + 12.0, y + 5.5, size, ui.FACE_MONO, wa(ink, a))
+    w
+}
+
+// ── deterministic noise + decrypt ────────────────────────────────────────────────────────────
+
+priv fn hash01(a: f32, b: f32, c: f32) -> f32 {
+    let x = std.f32.sin(a * 12.9898 + b * 78.233 + c * 37.719) * 43758.5453
+    x - std.f32.floor(x)
+}
+
+/// Diagonal reveal threshold for cell (`row`, `col`). The front is ordered (only 2% jitter) so
+/// the scan boundary glides instead of jumping between out-of-order cells.
+priv fn cell_thr(row: f32, col: f32, span: f32) -> f32 {
+    let lin = (col + row * 1.7) / span
+    lin * 0.994 + hash01(row + 0.37, col + 1.13, 5.3) * 0.006
+}
+
+priv fn cipher_at(row: f32, col: f32, bucket: f32) -> u8 {
+    let h = hash01(row + 1.7, col + 3.1, bucket + 0.5)
+    let ix = std.f32.floor(h * 17.0).to_u64() % 17u64
+    CIPHER.byte(ix)
+}
+
+priv fn cipher_str(row: f32, col: f32, bucket: f32) -> str {
+    let h = hash01(row + 1.7, col + 3.1, bucket + 0.5)
+    let ix = std.f32.floor(h * 17.0).to_u64() % 17u64
+    CIPHER[ix..(ix + 1u64)].clone()
+}
+
+/// Draws `src` as ASCII cells across `cols` columns. Unrevealed cells show cipher glyphs;
+/// cells under the diagonal scan head flicker as cipher glyphs inside the bright run; resolved
+/// cells show real glyphs. `front` runs 0 -> 1. One persistent loose run per region sweeps the
+/// head (`${key}_h`); the dim ciphertext tail (`${key}_c`) slides behind it and fades out over
+/// its last eight cells so it never pops. At `front >= 1` the head run settles into the full
+/// resting row, fading 0.80 -> 1.0 over the last 4.5% of the sweep.
+priv fn decrypt_run(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    key: str,
+    src: str,
+    x: f32,
+    y: f32,
+    cw: f32,
+    col_base: f32,
+    row: f32,
+    span: f32,
+    size: f32,
+    ink_real: ui.Color,
+    ink_noise: ui.Color,
+    front: f32,
+    t_s: f32,
+    cols: u64,
+) {
+    if cols == 0 || front <= 0.001 { return }
+    let key_h = "${key}_h"
+    let key_c = "${key}_c"
+    if front >= 1.0 {
+        let settle = 0.80 + 0.20 * ui.clamp01((front - 1.0) / 0.045)
+        let _ = txtg(mut v, mut stage, key_h, src, x, y, size, ui.FACE_MONO, wa(ink_real, settle * ink_real.a))
+        return
+    }
+    let hot = std.bytes.Bytes.new()
+    let cold = std.bytes.Bytes.new()
+    let bucket = std.f32.floor(t_s * 13.0)
+    for i in 0..cols {
+        let col = i.to_f32()
+        let thr = cell_thr(row, col_base + col, span)
+        let b: u8 = if i < src.len { src.byte(i) } else { 32u8 }
+        if front >= thr {
+            hot.push_byte(b)
+        } else if front >= thr - 0.075 {
+            hot.push_byte(cipher_at(row, col_base + col, bucket))
+        } else {
+            cold.push_byte(cipher_at(row, col_base + col, bucket))
+        }
+    }
+    let nh = hot.len()
+    if nh > 0u64 {
+        let _ = txtg(mut v, mut stage, key_h, hot.to_str() ?? "", x, y, size, ui.FACE_MONO, wa(ink_real, 0.92 * ink_real.a))
+    }
+    if cols > nh {
+        let fade = ui.clamp01((cols - nh).to_f32() / 28.0)
+        let _ = txtg(mut v, mut stage, key_c, cold.to_str() ?? "", x + nh.to_f32() * cw, y, size, ui.FACE_MONO, wa(ink_noise, fade))
+    }
+}
+
+priv fn hex_row(row: f32, bucket: f32) -> str {
+    let out = std.bytes.Bytes.new()
+    for j in 0..8u64 {
+        let h1 = hash01(row + 0.7, j.to_f32() * 1.7 + 0.3, bucket + 1.3)
+        let h2 = hash01(row + 2.1, j.to_f32() * 2.3 + 0.9, bucket + 4.1)
+        let a = std.f32.floor(h1 * 16.0).to_u64() % 16u64
+        let b = std.f32.floor(h2 * 16.0).to_u64() % 16u64
+        out.push_byte(HEXD.byte(a))
+        out.push_byte(HEXD.byte(b))
+        if j < 7u64 { out.push_byte(32u8) }
+    }
+    out.to_str() ?? ""
+}
+
+// ── palette cycle (colorshift) ───────────────────────────────────────────────────────────────
+
+priv fn cycle_ink(u: f32) -> ui.Color {
+    let f = u - std.f32.floor(u)
+    let x = if f < 0.0 { f + 1.0 } else { f }
+    if x < 0.24 { mixc(EMR, TEAL, x / 0.24) }
+    else if x < 0.46 { mixc(TEAL, MINT, (x - 0.24) / 0.22) }
+    else if x < 0.68 { mixc(MINT, SAND, (x - 0.46) / 0.22) }
+    else if x < 0.84 { mixc(SAND, AMBER, (x - 0.68) / 0.16) }
+    else { mixc(AMBER, EMR, (x - 0.84) / 0.16) }
+}
+
+// ── background + chrome ──────────────────────────────────────────────────────────────────────
+
+priv fn bg_rect(mut stage: bloodshot.Stage, x: f32, y: f32, w: f32, h: f32, c: ui.Color, a: f32) {
+    stage.fill_quad_gradient(
+        ui.canvas.Pt.new(x, y), ui.canvas.Pt.new(x + w, y), ui.canvas.Pt.new(x + w, y + h), ui.canvas.Pt.new(x, y + h),
+        c, c, c, c, a,
+    )
+}
+
+priv fn draw_bg(mut stage: bloodshot.Stage, t: u64) {
+    stage.fill_quad_gradient(
+        ui.canvas.Pt.new(0.0, 0.0), ui.canvas.Pt.new(620.0, 0.0), ui.canvas.Pt.new(620.0, 540.0), ui.canvas.Pt.new(0.0, 540.0),
+        ui.Color.srgb(21u8, 29u8, 21u8, 1.0), ui.Color.srgb(13u8, 18u8, 14u8, 1.0),
+        ui.Color.srgb(9u8, 12u8, 10u8, 1.0), ui.Color.srgb(16u8, 23u8, 17u8, 1.0), 1.0,
+    )
+    stage.fill_quad_gradient(
+        ui.canvas.Pt.new(620.0, 0.0), ui.canvas.Pt.new(960.0, 0.0), ui.canvas.Pt.new(960.0, 540.0), ui.canvas.Pt.new(620.0, 540.0),
+        ui.Color.srgb(13u8, 18u8, 14u8, 1.0), ui.Color.srgb(8u8, 10u8, 9u8, 1.0),
+        ui.Color.srgb(6u8, 8u8, 7u8, 1.0), ui.Color.srgb(10u8, 14u8, 12u8, 1.0), 1.0,
+    )
+    // Soft breathing emerald pool behind the left-centre stage.
+    let breathe = 0.5 + 0.5 * std.f32.sin(bloodshot.secs(t) * 0.8)
+    bg_rect(mut stage, 60.0, 40.0, 620.0, 440.0, EMR, 0.010 + 0.006 * breathe)
+    // Terminal grid.
+    let gx: f32 = 60.0
+    while gx < 960.0 {
+        bg_rect(mut stage, gx, 0.0, 1.0, 540.0, EMR, 0.042)
+        gx += 60.0
+    }
+    let gy: f32 = 60.0
+    while gy < 540.0 {
+        bg_rect(mut stage, 0.0, gy, 960.0, 1.0, EMR, 0.032)
+        gy += 60.0
+    }
+    // Corner registration ticks.
+    for i in 0..4u64 {
+        let x = if (i & 1u64) == 0u64 { 24.0 } else { 930.0 }
+        let y = if (i & 2u64) == 0u64 { 24.0 } else { 509.0 }
+        bg_rect(mut stage, x, y, 6.0, 1.4, MINT, 0.6)
+        bg_rect(mut stage, x + (if (i & 1u64) == 0u64 { 0.0 } else { 4.6 }), y, 1.4, 6.0, MINT, 0.6)
+    }
+}
+
+priv fn chapter(t: u64) -> str {
+    if t < bt(8) { "01 // RAVENWOOD" }
+    else if t < bt(14) { "02 // WAVES" }
+    else if t < bt(20) { "03 // DECRYPT" }
+    else if t < bt(26) { "04 // COLORSHIFT" }
+    else if t < bt(29) { "05 // .TTFX CARTRIDGE" }
+    else if t < bt(32) { "06 // RECORD · PLAY · ANYWHERE" }
+    else { "07 // RAVENWOOD.TTFX" }
+}
+
+priv fn draw_chrome(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: u64) {
+    box(mut v, "h_dot", 56.0, 30.0, 7.0, 7.0, 1.5, EMR, ui.Color.clear(), 0.0)
+    let _ = txt(mut v, mut stage, "h_l", "RAVENWOOD × TTFX", 72.0, 23.0, 10.5, ui.FACE_MONO, wa(SAND, 0.92))
+    let _ = txt_r(mut v, mut stage, "h_r", chapter(t), 904.0, 23.0, 10.5, ui.FACE_MONO, wa(mixc(TEAL, SAND, 0.3), 0.92))
+    bar(mut v, "h_rule", 56.0, 50.0, 848.0, 1.0, wa(RULE, 0.8))
+    bar(mut v, "h_acc", 56.0, 49.3, 58.0, 2.2, wa(EMR, 0.95))
+    for i in 0..7u64 {
+        let x = 56.0 + 848.0 * i.to_f32() / 6.0
+        bar(mut v, "h_tick${i}", x - 0.6, 48.6, 1.2, 4.0, wa(RULE, 0.9))
+    }
+}
+
+priv fn draw_progress(mut v: ui.View<bloodshot.PreviewMsg>, t: u64) {
+    let u = bloodshot.ramp(t, 0u64, DUR)
+    bar(mut v, "p_track", 0.0, 526.5, 960.0, 1.0, wa(RULE, 0.55))
+    let w = 5.0 + 951.0 * u
+    bar(mut v, "p_fill", 4.0, 525.0, w - 4.0, 3.0, wa(EMR, 0.95))
+    let cuts: [u64; 6] = [bt(8), bt(14), bt(20), bt(26), bt(29), bt(32)]
+    for i in 0..6u64 {
+        let x = 4.0 + 952.0 * cuts[i].to_f32() / DUR.to_f32()
+        bar(mut v, "p_c${i}", x - 0.75, 522.5, 1.5, 9.0, wa(if x <= w { MINT } else { RULE }, 0.85))
+    }
+    disc(mut v, "p_head", w, 526.5, 2.6, wa(HOT, 0.95), ui.Color.clear(), 0.0)
+}
+
+priv fn draw_fades(mut v: ui.View<bloodshot.PreviewMsg>, t: u64) {
+    let fin = 1.0 - bloodshot.ramp(t, 0u64, 320_000_000u64)
+    let fout = bloodshot.ramp(t, DUR - 380_000_000u64, 380_000_000u64)
+    let cover = std.f32.max(fin, fout)
+    if cover > 0.003 {
+        box(mut v, "fade_cover", 0.0, 0.0, 960.0, 540.0, 0.0, wa(BLACK, cover), ui.Color.clear(), 0.0)
+    }
+}
+
+// ── scene 1: RAVENWOOD / decrypt (0.0 – 4.0 s) ───────────────────────────────────────────────
+
+priv fn draw_open_art(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: u64, front: f32) {
+    let x0: f32 = 144.0
+    let y0: f32 = 103.0
+    let s: f32 = 14.0
+    let cw: f32 = 8.4
+    let lh: f32 = 14.4
+    let span: f32 = 79.0 + 22.0 * 1.7
+    let ts = bloodshot.secs(t)
+    let wave_in = bloodshot.ramp(t, bt(5), ms(280))
+    for r in 0..23u64 {
+        let rf = r.to_f32()
+        let phase = rf * 0.62 - (ts - 2.5) * 5.8
+        let dx = 9.0 * std.f32.sin(phase) * wave_in
+        let dy = 2.0 * std.f32.sin(phase + 0.8) * wave_in
+        let crest = 0.5 + 0.5 * std.f32.sin(phase)
+        let ink_l = mixc(mixc(EMR, TEAL, rf / 22.0), MINT, 0.30 * crest * wave_in)
+        let ink_r = mixc(SAND, mixc(EMR, MINT, crest), 0.32 * wave_in)
+        let xr = x0 + dx
+        let yr = y0 + rf * lh + dy
+        let has_wm = ART_R[r].len > 0
+        let cols: u64 = if has_wm { 50u64 } else { 80u64 }
+        decrypt_run(mut v, mut stage, "oa_l${r}", ART[r].clone(), xr, yr, cw, 0.0, rf, span, s, ink_l, ART_GLYPH, front, ts, cols)
+        if has_wm {
+            decrypt_run(mut v, mut stage, "oa_r${r}", ART_R[r].clone(), xr + 50.0 * cw, yr, cw, 50.0, rf, span, s, ink_r, WM_NOISE, front, ts, 30u64)
+        }
+    }
+}
+
+priv fn draw_open(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: u64) {
+    let p = bloodshot.ramp(t, ms(550), ms(1950))
+    let front = 0.015 + 1.065 * p
+    // 1. ASCII raven decrypting inside its own fading layer
+    let art_a = bloodshot.ramp(t, ms(550), ms(240))
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: art_a })
+    draw_open_art(mut v, mut stage, t, front)
+    stage.layer_end(v)
+
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+    // typed command
+    let cmd = "ttfx play ravenwood.ttfx --loop"
+    let ty = bloodshot.typing_cadence_u(cmd, bloodshot.ramp(t, ms(220), ms(820)))
+    let typed = bloodshot.typed_prefix(cmd, ty)
+    let px: f32 = 144.0
+    let py: f32 = 68.0
+    let _ = txt(mut v, mut stage, "o_prompt", "$", px, py, 14.0, ui.FACE_MONO, wa(EMR, 0.96))
+    let _ = txtg(mut v, mut stage, "o_cmd", typed, px + 16.8, py, 14.0, ui.FACE_MONO, wa(SAND, 0.93))
+    let caret_x = px + 16.8 + typed.len.to_f32() * 8.4 + 2.0
+    let caret_on = 1.0 - bloodshot.ramp(t, ms(2400), ms(240))
+    let ca = blink(t, ms(480), ms(260)) * caret_on
+    if ca > 0.05 {
+        bar(mut v, "o_caret", caret_x, py + 2.0, 7.5, 14.0, wa(EMR, ca))
+    }
+    // status readout + brackets
+    let status: str = if p < 0.999 { "DECODE // ${pct3(p)}%" } else { "DECRYPTED 100%" }
+    let _ = txt_r(mut v, mut stage, "o_status", status, 816.0, 71.0, 11.0, ui.FACE_MONO, wa(mixc(EMR, TEAL, p), 0.95))
+    let bc = wa(mixc(EMR, TEAL, 0.45), 0.55)
+    let lx: f32 = 128.0
+    let rx: f32 = 832.0
+    let ty0: f32 = 92.0
+    let by0: f32 = 442.0
+    let blen: f32 = 12.0
+    bar(mut v, "o_b00", lx, ty0, blen, 1.6, bc)
+    bar(mut v, "o_b01", lx, ty0, 1.6, blen, bc)
+    bar(mut v, "o_b02", rx - blen, ty0, blen, 1.6, bc)
+    bar(mut v, "o_b03", rx - 1.6, ty0, 1.6, blen, bc)
+    bar(mut v, "o_b10", lx, by0, blen, 1.6, bc)
+    bar(mut v, "o_b11", lx, by0 - blen + 1.6, 1.6, blen, bc)
+    bar(mut v, "o_b12", rx - blen, by0, blen, 1.6, bc)
+    bar(mut v, "o_b13", rx - 1.6, by0 - blen + 1.6, 1.6, blen, bc)
+    // caption lands with the reveal
+    let cap = arrive(t, bt(5), ms(420))
+    let cap2 = arrive(t, bt(5) + ms(150), ms(420))
+    if cap > 0.004 {
+        let _ = txtg(mut v, mut stage, "o_cap", "TERMINAL MOTION PLATFORM", 128.0, 448.0 + 8.0 * (1.0 - cap), 17.0, ui.FACE_SEMIBOLD, wa(SAND, cap))
+    }
+    if cap2 > 0.004 {
+        let _ = txt_r(mut v, mut stage, "o_cap2", "WAVES · DECRYPT · COLORSHIFT", 832.0, 451.0, 10.5, ui.FACE_MONO, wa(EMR, 0.94 * cap2))
+    }
+    stage.layer_end(v)
+}
+
+// ── scene 2: WAVES (4.0 – 7.0 s) ─────────────────────────────────────────────────────────────
+
+priv fn draw_art_waves(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: u64) {
+    let ax: f32 = 489.4
+    let ay: f32 = 160.4
+    let s: f32 = 8.4
+    let cw: f32 = 5.04
+    let lh: f32 = 10.4
+    let tt = bloodshot.secs(t) - 4.0
+    for r in 0..23u64 {
+        let rf = r.to_f32()
+        let phase = rf * 0.5 - tt * 5.6
+        let dx = 8.0 * std.f32.sin(phase)
+        let dy = 2.6 * std.f32.sin(phase + 0.9)
+        let crest = 0.5 + 0.5 * std.f32.sin(phase)
+        let ink_l = mixc(mixc(EMR, TEAL, 0.5 + 0.5 * std.f32.sin(phase - 0.5)), MINT, 0.45 * crest)
+        let ink_r = mixc(SAND, EMR, 0.24 * crest)
+        let _ = txtg(mut v, mut stage, "wv_l${r}", ART[r].clone(), ax + dx, ay + rf * lh + dy, s, ui.FACE_MONO, ink_l)
+        if ART_R[r].len > 0 {
+            let _ = txtg(mut v, mut stage, "wv_r${r}", ART_R[r].clone(), ax + dx + 50.0 * cw, ay + rf * lh + dy, s, ui.FACE_MONO, ink_r)
+        }
+    }
+}
+
+priv fn draw_waves(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: u64) {
+    // Left column: effect title + command
+    let in_l = arrive(t, bt(8), ms(420))
+    let al = bloodshot.ramp(t, bt(8), ms(140))
+    if al > 0.004 {
+        stage.layer_begin(v, bloodshot.gpu.LayerTransform { tx: -30.0 * (1.0 - in_l), opacity: al })
+        let _ = txt(mut v, mut stage, "w_kick", "EFFECT 01 / 03", 64.0, 90.0, 10.5, ui.FACE_MONO, wa(EMR, 0.95))
+        headline(mut stage, mut v, "w_title", "WAVES", 52.0, 118.0, 116.0, ui.FACE_BOLD, SAND, -0.025)
+        let _ = txt(mut v, mut stage, "w_sub", "ripple through every glyph.", 60.0, 272.0, 22.0, ui.FACE_REGULAR, wa(SAND, 0.92))
+        // command strip
+        box(mut v, "w_cmd_bg", 56.0, 324.0, 404.0, 42.0, 10.0, wa(PANEL, 0.95), wa(RULE, 0.95), 1.1)
+        let _ = txt(mut v, mut stage, "w_cmd_p", "$", 72.0, 338.0, 13.0, ui.FACE_MONO, wa(EMR, 0.95))
+        let cmd = "ttfx waves --wave-count 2"
+        let ty = bloodshot.typing_cadence_u(cmd, bloodshot.ramp(t, bt(8) + ms(280), ms(600)))
+        let typed = bloodshot.typed_prefix(cmd, ty)
+        let _ = txt(mut v, mut stage, "w_cmd", typed, 88.8, 338.0, 13.0, ui.FACE_MONO, wa(SAND, 0.94))
+        bar(mut v, "w_caret", 88.8 + typed.len.to_f32() * 7.8 + 2.0, 340.0, 7.0, 13.0, wa(EMR, blink(t, ms(500), ms(270))))
+        // parameter chips
+        if t >= bt(8) + ms(720) {
+            let c0a = arrive(t, bt(8) + ms(720), ms(380))
+            let c1a = arrive(t, bt(8) + ms(800), ms(380))
+            let c2a = arrive(t, bt(8) + ms(880), ms(380))
+            let x0 = 56.0
+            let x1 = x0 + chip(mut v, mut stage, "w_ch0", x0, 384.0 + 8.0 * (1.0 - c0a), "wave-count 2", MINT, EMR, PANEL_HI, c0a) + 8.0
+            let x2 = x1 + chip(mut v, mut stage, "w_ch1", x1, 384.0 + 8.0 * (1.0 - c1a), "speed 1.0", MINT, EMR, PANEL_HI, c1a) + 8.0
+            let _ = chip(mut v, mut stage, "w_ch2", x2, 384.0 + 8.0 * (1.0 - c2a), "loop on", MINT, EMR, PANEL_HI, c2a)
+        }
+        let d = arrive(t, bt(8) + ms(900), ms(420))
+        if d > 0.004 {
+            let _ = txtg(mut v, mut stage, "w_d1", "A sine ribbon rolls through the rows;", 58.0, 436.0 + 6.0 * (1.0 - d), 14.0, ui.FACE_REGULAR, wa(SAND, 0.82 * d))
+            let _ = txtg(mut v, mut stage, "w_d2", "every character rides the crest.", 58.0, 458.0 + 6.0 * (1.0 - d), 14.0, ui.FACE_REGULAR, wa(SAND, 0.82 * d))
+        }
+        stage.layer_end(v)
+    }
+    // Right panel: the art riding the wave
+    let in_p = arrive(t, bt(8), ms(480))
+    let ap = bloodshot.ramp(t, bt(8), ms(180))
+    if ap > 0.004 {
+        stage.bleed_begin(v)
+        stage.layer_begin(v, bloodshot.gpu.LayerTransform { tx: 70.0 * (1.0 - in_p), opacity: ap })
+        box(mut v, "w_panel", 478.0, 112.0, 426.0, 352.0, 16.0, wa(PANEL, 0.96), wa(EMR, 0.36), 1.4)
+        disc(mut v, "w_pd0", 496.0, 131.0, 3.2, wa(RED, 0.85), ui.Color.clear(), 0.0)
+        disc(mut v, "w_pd1", 508.0, 131.0, 3.2, wa(AMBER, 0.85), ui.Color.clear(), 0.0)
+        disc(mut v, "w_pd2", 520.0, 131.0, 3.2, wa(EMR, 0.85), ui.Color.clear(), 0.0)
+        let _ = txt(mut v, mut stage, "w_ph", "ravenwood.txt", 536.0, 122.0, 10.5, ui.FACE_MONO, wa(SAND, 0.86))
+        let _ = txt_r(mut v, mut stage, "w_phr", "80×23", 886.0, 123.0, 9.5, ui.FACE_MONO, wa(MUTED, 0.85))
+        bar(mut v, "w_pdiv0", 494.0, 145.0, 394.0, 1.0, wa(RULE, 0.8))
+        draw_art_waves(mut v, mut stage, t)
+        bar(mut v, "w_pdiv1", 494.0, 414.0, 394.0, 1.0, wa(RULE, 0.8))
+        let _ = txt(mut v, mut stage, "w_pf", "waves --wave-count 2", 494.0, 424.0, 9.5, ui.FACE_MONO, wa(EMR, 0.9))
+        let _ = txt_r(mut v, mut stage, "w_pfr", "live · 60 fps", 886.0, 424.0, 9.5, ui.FACE_MONO, wa(MUTED, 0.85))
+        stage.layer_end(v)
+        stage.bleed_end(v)
+    }
+}
+
+// ── scene 3: DECRYPT (7.0 – 10.0 s) ──────────────────────────────────────────────────────────
+
+priv fn dec_rows(idx: u64) -> str {
+    if idx == 0u64 { "52 41 56 45 4E 57 4F 4F" }
+    else if idx == 1u64 { "44 20 C3 97 20 54 54 46" }
+    else if idx == 2u64 { "58 0A 72 65 63 6F 72 64" }
+    else { "20 4F 4E 43 45 0A 50 4C" }
+}
+
+priv fn draw_decrypt(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: u64, r: Rig) {
+    let t0 = bt(14)
+    let inn = arrive(t, t0, ms(420))
+    let a = bloodshot.ramp(t, t0, ms(160))
+    if a <= 0.004 { return }
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { ty: 16.0 * (1.0 - inn), opacity: a })
+    let _ = txt(mut v, mut stage, "d_kick", "EFFECT 02 / 03", 64.0, 88.0, 10.5, ui.FACE_MONO, wa(EMR, 0.95))
+    headline(mut stage, mut v, "d_title", "DECRYPT", 54.0, 106.0, 92.0, ui.FACE_BOLD, SAND, -0.02)
+    let _ = txt(mut v, mut stage, "d_dot", ".", 54.0 + r.dec_w, 106.0, 92.0, ui.FACE_BOLD, EMR)
+    let _ = txt(mut v, mut stage, "d_sub", "ciphertext resolves to motion.", 58.0, 226.0, 21.0, ui.FACE_REGULAR, wa(SAND, 0.88))
+
+    // decoder panel
+    box(mut v, "d_panel", 56.0, 274.0, 848.0, 152.0, 14.0, wa(PANEL, 0.96), wa(EMR, 0.36), 1.4)
+    bar(mut v, "d_notch0", 76.0, 273.2, 46.0, 2.0, wa(EMR, 0.85))
+    bar(mut v, "d_notch1", 838.0, 424.8, 46.0, 2.0, wa(EMR, 0.85))
+    let _ = txt(mut v, mut stage, "d_pl", "DECODE // RAVENWOOD.TTFX", 76.0, 286.0, 9.5, ui.FACE_MONO, wa(MUTED, 0.9))
+    let p_raw = bloodshot.ramp(t, t0 + ms(150), ms(1850))
+    let resolved = p_raw >= 0.999
+    let status: str = if resolved { "RESOLVED // OK" } else { "DECODE // ${pct3(p_raw)}%" }
+    let ts = bloodshot.secs(t)
+    let fl = bloodshot.flash(t, bt(18), ms(520))
+    let ink_word = mixc(SAND, HOT, 0.85 * fl)
+    let _ = txt_r(mut v, mut stage, "d_status", status, 884.0, 286.0, 9.5, ui.FACE_MONO, wa(if resolved { HOT } else { EMR }, 0.95))
+    // The big word decodes one fixed cell at a time: cipher glyphs brighten as the scan head
+    // reaches them, then lock to the real letter. Nothing moves but the scan bar under the word.
+    for i in 0..9u64 {
+        let fi = i.to_f32()
+        let cx = 76.0 + fi * 43.2
+        let thr = 0.94 * (fi + 0.5) / 9.0
+        let letter: [str; 9] = ["R", "A", "V", "E", "N", "W", "O", "O", "D"]
+        if p_raw >= thr {
+            let _ = txt(mut v, mut stage, "d_w${i}", letter[i].clone(), cx, 300.0, 72.0, ui.FACE_MONO, wa(ink_word, 0.96))
+        } else {
+            let hotness = ui.clamp01(1.0 - (thr - p_raw) / 0.09)
+            let bucket = std.f32.floor(ts * 6.5) + fi * 0.37
+            let ch = cipher_str(fi + 0.5, 3.0, bucket)
+            let ink = mixc(ART_GLYPH, HOT, 0.32 * hotness)
+            let _ = txt(mut v, mut stage, "d_w${i}", ch, cx, 300.0, 72.0, ui.FACE_MONO, ink)
+        }
+    }
+    let scan = ui.clamp01(p_raw / 0.94)
+    if scan > 0.004 {
+        let sx = 76.0 + scan * 388.8
+        bar(mut v, "d_scan", sx - 26.0, 384.0, 26.0, 3.5, wa(mixc(EMR, HOT, 0.5), 0.92))
+    }
+    // hex stream right of the decoded word
+    let bucket = std.f32.floor(ts * 9.0)
+    for row in 0..4u64 {
+        let rf = row.to_f32()
+        let hx: str = if resolved { dec_rows(row).clone() } else { hex_row(rf, bucket) }
+        let hc: ui.Color = if resolved { wa(EMR, 0.86) } else { wa(mixc(EMR, TEAL, rf * 0.2), 0.62) }
+        let _ = txt(mut v, mut stage, "d_hex${row}", hx, 548.0, 308.0 + rf * 16.5, 10.0, ui.FACE_MONO, hc)
+    }
+    // progress bar
+    let bx: f32 = 76.0
+    let bw: f32 = 808.0
+    bar(mut v, "d_bar_bg", bx, 402.0, bw, 4.0, wa(RULE, 0.55))
+    let pw = 2.0 + 806.0 * p_raw
+    bar(mut v, "d_bar_fill", bx, 402.0, pw, 4.0, mixc(EMR, MINT, p_raw))
+    disc(mut v, "d_bar_head", bx + pw, 404.0, 4.0, SAND, wa(EMR, 0.9), 1.2)
+
+    // three output lines decode in cascade
+    let lines: [str; 3] = ["> terminal text effects", "> waves / decrypt / colorshift", "> record once. play anywhere."]
+    for i in 0..3u64 {
+        let src = lines[i]
+        let lrow = i.to_f32() * 0.35
+        let span = (src.len - 1u64).to_f32() + lrow * 1.7
+        let fp = 0.015 + 1.065 * bloodshot.ramp(t, t0 + ms(300) + i * ms(300), ms(680))
+        decrypt_run(mut v, mut stage, "d_ln${i}", src.clone(), 64.0, 438.0 + i.to_f32() * 22.0, 8.1, 0.0, lrow, span, 13.5, wa(SAND, 0.94), ART_GLYPH, fp, ts, src.len)
+    }
+    let _ = txt_r(mut v, mut stage, "d_note", "typing-speed 2 / seed 42 / 1.85 s", 896.0, 472.0, 10.0, ui.FACE_MONO, wa(MUTED, 0.8))
+    stage.layer_end(v)
+}
+
+// ── scene 4: COLORSHIFT (10.0 – 13.0 s) ──────────────────────────────────────────────────────
+
+priv const SW_HEX: [str; 5] = ["#4ADE80", "#2DD4BF", "#64D8B0", "#E8D5B7", "#FBBF24"]
+priv const SW_NAME: [str; 5] = ["EMERALD", "TEAL", "MINT", "SAND", "AMBER"]
+
+priv fn swatch_color(i: u64) -> ui.Color {
+    if i == 0u64 { EMR } else if i == 1u64 { TEAL } else if i == 2u64 { MINT } else if i == 3u64 { SAND } else { AMBER }
+}
+
+priv fn draw_colorshift(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: u64, r: Rig) {
+    let t0 = bt(20)
+    let tt = bloodshot.secs(t) - 10.0
+    let _ = txt(mut v, mut stage, "c_kick", "EFFECT 03 / 03", 64.0, 88.0, 10.5, ui.FACE_MONO, wa(EMR, 0.95))
+    let _ = txt_r(mut v, mut stage, "c_stops", "gradient-stops // 5", 896.0, 90.0, 10.0, ui.FACE_MONO, wa(MUTED, 0.82))
+    // Per-letter gradient wave.
+    let letters: [str; 10] = ["C", "O", "L", "O", "R", "S", "H", "I", "F", "T"]
+    let bob = bloodshot.ramp(t, t0 + ms(320), ms(360))
+    for i in 0..10u64 {
+        let fi = i.to_f32()
+        let st = t0 + i * ms(36)
+        let e = arrive(t, st, ms(400))
+        let la = bloodshot.ramp(t, st, ms(120))
+        let y = 126.0 + 42.0 * (1.0 - e) + 7.0 * std.f32.sin(fi * 0.85 - tt * 5.2) * bob
+        let ink = wa(cycle_ink(fi * 0.085 + tt * 0.12 - 0.02), la)
+        let _ = txtg(mut v, mut stage, "c_l${i}", letters[i].clone(), 52.0 + r.cs_off[i], y, 106.0, ui.FACE_BOLD, ink)
+    }
+    // subline
+    let sa = arrive(t, t0 + ms(220), ms(420))
+    if sa > 0.004 {
+        let _ = txtg(mut v, mut stage, "c_sub", "a new palette on every frame.", 58.0, 280.0 + 8.0 * (1.0 - sa), 23.0, ui.FACE_REGULAR, wa(SAND, 0.92 * sa))
+    }
+    // rule grows from the left
+    let rl = bloodshot.ramp(t, t0 + ms(240), ms(180))
+    if rl > 0.004 {
+        bar(mut v, "c_rule", 58.0, 322.0, 846.0, 1.0, wa(RULE, 0.8 * rl))
+        let rw = 846.0 * arrive(t, t0 + ms(260), ms(560))
+        bar(mut v, "c_rule_fill", 58.0, 321.3, rw, 2.4, wa(EMR, 0.95 * rl))
+    }
+    // swatch cards
+    for i in 0..5u64 {
+        let fi = i.to_f32()
+        let st = t0 + ms(450) + i * ms(75)
+        let e = arrive(t, st, ms(380))
+        let ca = bloodshot.ramp(t, st, ms(140))
+        if ca > 0.004 {
+            let x = 56.0 + fi * 168.0
+            let y = 340.0 + 14.0 * (1.0 - e)
+            let col = swatch_color(i)
+            box(mut v, "c_card${i}", x, y, 160.0, 84.0, 11.0, wa(PANEL, 0.95 * ca), wa(col, 0.6 * ca), 1.2)
+            box(mut v, "c_strip${i}", x + 8.0, y + 8.0, 144.0, 12.0, 6.0, wa(col, 0.96 * ca), ui.Color.clear(), 0.0)
+            let _ = txtg(mut v, mut stage, "c_hex${i}", SW_HEX[i].clone(), x + 14.0, y + 28.0, 13.0, ui.FACE_MONO, wa(SAND, 0.95 * ca))
+            let _ = txtg(mut v, mut stage, "c_nm${i}", SW_NAME[i].clone(), x + 14.0, y + 54.0, 9.5, ui.FACE_MONO, wa(MUTED, 0.9 * ca))
+        }
+    }
+    // footer + live cycling ramp
+    let fa = arrive(t, t0 + ms(840), ms(420))
+    if fa > 0.004 {
+        let _ = txt(mut v, mut stage, "c_ft_l", "gradient-stops: 4ade80 2dd4bf 64d8b0 e8d5b7 fbbf24", 58.0, 448.0, 10.5, ui.FACE_MONO, wa(MUTED, 0.88 * fa))
+        let _ = txt_r(mut v, mut stage, "c_ft_r", "cycles: loop", 896.0, 448.0, 10.5, ui.FACE_MONO, wa(EMR, 0.92 * fa))
+        for j in 0..20u64 {
+            let fj = j.to_f32()
+            let bx = 58.0 + fj * 42.0
+            let live = mixc(TEAL, cycle_ink(fj / 20.0 * 0.86 + tt * 0.14), fa)
+            bar(mut v, "c_ramp${j}", bx, 470.0, 38.0, 8.0, wa(live, 0.93 * fa))
+        }
+    }
+}
+
+// ── scene 5: .TTFX cartridge (13.0 – 14.5 s) ─────────────────────────────────────────────────
+
+priv fn draw_cartridge(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: u64, r: Rig) {
+    let t0 = bt(26)
+    let in_l = arrive(t, t0, ms(420))
+    let al = bloodshot.ramp(t, t0, ms(140))
+    if al > 0.004 {
+        stage.layer_begin(v, bloodshot.gpu.LayerTransform { tx: -26.0 * (1.0 - in_l), opacity: al })
+        let _ = txt(mut v, mut stage, "k_kick", "THE MOTION CARTRIDGE", 64.0, 88.0, 10.5, ui.FACE_MONO, wa(EMR, 0.95))
+        let _ = txt(mut v, mut stage, "k_dot", ".", 54.0, 112.0, 128.0, ui.FACE_BOLD, EMR)
+        let _ = txt(mut v, mut stage, "k_ttfx", "TTFX", 54.0 + r.cart_dot_w, 112.0, 128.0, ui.FACE_BOLD, SAND)
+        let _ = txt(mut v, mut stage, "k_sub", "motion, packaged in a single file.", 60.0, 280.0, 21.0, ui.FACE_REGULAR, wa(SAND, 0.9))
+        let c0 = arrive(t, t0 + ms(220), ms(360))
+        let c1 = arrive(t, t0 + ms(300), ms(360))
+        let c2 = arrive(t, t0 + ms(380), ms(360))
+        let x0 = 58.0
+        if c0 > 0.004 {
+            let x1 = x0 + chip(mut v, mut stage, "k_ch0", x0, 322.0 + 8.0 * (1.0 - c0), ".ttfx cartridge", EMR, EMR, mixc(PANEL_HI, EMR, 0.05), c0) + 8.0
+            let x2 = x1 + chip(mut v, mut stage, "k_ch1", x1, 322.0 + 8.0 * (1.0 - c1), "zlib + crc-32c", MINT, EMR, PANEL_HI, c1) + 8.0
+            let _ = chip(mut v, mut stage, "k_ch2", x2, 322.0 + 8.0 * (1.0 - c2), "loop / hold / speed", MINT, EMR, PANEL_HI, c2)
+        }
+        // typed record command
+        let ca = arrive(t, t0 + ms(140), ms(300))
+        if ca > 0.004 {
+            let y = 360.0 + 8.0 * (1.0 - ca)
+            box(mut v, "k_cmd_bg", 56.0, y, 404.0, 42.0, 10.0, wa(PANEL, 0.95 * ca), wa(RULE, 0.95 * ca), 1.1)
+            let _ = txtg(mut v, mut stage, "k_cmd_p", "$", 72.0, y + 14.0, 11.5, ui.FACE_MONO, wa(EMR, 0.95 * ca))
+            let cmd = "ttfx record -i ravenwood.txt -o ravenwood.ttfx"
+            let ty = bloodshot.typing_cadence_u(cmd, bloodshot.ramp(t, t0 + ms(180), ms(780)))
+            let typed = bloodshot.typed_prefix(cmd, ty)
+            let _ = txtg(mut v, mut stage, "k_cmd", typed, 87.6, y + 14.0, 11.5, ui.FACE_MONO, wa(SAND, 0.94 * ca))
+            if t >= t0 + ms(140) && ca > 0.9 {
+                bar(mut v, "k_caret", 87.6 + typed.len.to_f32() * 6.9 + 2.0, y + 16.0, 6.5, 12.0, wa(EMR, blink(t, ms(460), ms(250))))
+            }
+        }
+        let ma = arrive(t, t0 + ms(420), ms(360))
+        if ma > 0.004 {
+            let _ = txt(mut v, mut stage, "k_meta", "80x23 CELLS / 60 FPS / LOOPABLE", 58.0, 414.0, 10.0, ui.FACE_MONO, wa(MUTED, 0.8 * ma))
+        }
+        stage.layer_end(v)
+    }
+
+    // Right panel: the cartridge player
+    let in_p = arrive(t, t0, ms(460))
+    let ap = bloodshot.ramp(t, t0, ms(180))
+    if ap > 0.004 {
+        stage.bleed_begin(v)
+        stage.layer_begin(v, bloodshot.gpu.LayerTransform { tx: 64.0 * (1.0 - in_p), opacity: ap })
+        box(mut v, "k_panel", 490.0, 100.0, 414.0, 372.0, 16.0, wa(PANEL, 0.96), wa(EMR, 0.38), 1.4)
+        bar(mut v, "k_n0", 510.0, 99.2, 46.0, 2.0, wa(EMR, 0.85))
+        bar(mut v, "k_n1", 838.0, 470.8, 46.0, 2.0, wa(EMR, 0.85))
+        let _ = txt(mut v, mut stage, "k_ph", "ravenwood.ttfx", 510.0, 114.0, 11.0, ui.FACE_MONO, wa(SAND, 0.92))
+        let _ = txt_r(mut v, mut stage, "k_phr", "CARTRIDGE 001", 884.0, 116.0, 9.0, ui.FACE_MONO, wa(EMR, 0.9))
+        bar(mut v, "k_div0", 506.0, 136.0, 382.0, 1.0, wa(RULE, 0.8))
+        let _ = txt(mut v, mut stage, "k_lane", "RECORDED TRACK // WAVES", 510.0, 148.0, 9.0, ui.FACE_MONO, wa(MUTED, 0.8))
+        let _ = txt_r(mut v, mut stage, "k_laner", "32 BARS", 886.0, 148.0, 9.0, ui.FACE_MONO, wa(MUTED, 0.8))
+
+        // waveform bars
+        let tt = bloodshot.secs(t) - 13.0
+        let hp = glide(t, t0 + ms(150), ms(1200))
+        let play_x = 512.0 + 366.0 * hp
+        for i in 0..32u64 {
+            let fi = i.to_f32()
+            let bx = 512.0 + fi * 11.8
+            let shape = 0.5 + 0.5 * std.f32.sin(fi * 0.62 + tt * 3.1)
+            let env = 0.55 + 0.45 * std.f32.sin(fi * 0.21 + 0.7)
+            let h = 16.0 + 54.0 * shape * env
+            let played = bx <= play_x
+            let col: ui.Color = if played {
+                mixc(EMR, MINT, 0.5 + 0.5 * std.f32.sin(fi * 0.4 + tt * 2.0))
+            } else {
+                mixc(PANEL_HI, EMR, 0.32)
+            }
+            box(mut v, "k_bar${i}", bx, 300.0 - h, 6.4, h, 3.2, wa(col, if played { 0.96 } else { 0.72 }), ui.Color.clear(), 0.0)
+        }
+        // playhead
+        bar(mut v, "k_play", play_x - 0.9, 204.0, 1.8, 101.0, wa(SAND, 0.9))
+        disc(mut v, "k_play_dot", play_x, 204.0, 4.2, SAND, wa(EMR, 0.9), 1.4)
+        bar(mut v, "k_base", 512.0, 307.0, 372.0, 1.0, wa(RULE, 0.85))
+        for k in 0..9u64 {
+            let tx = 512.0 + 372.0 * k.to_f32() / 8.0
+            bar(mut v, "k_rt${k}", tx - 0.6, 307.0, 1.2, if (k & 1u64) == 0u64 { 7.0 } else { 4.0 }, wa(MUTED, 0.7))
+        }
+        let _ = txt(mut v, mut stage, "k_t0", "00:00", 512.0, 318.0, 9.0, ui.FACE_MONO, wa(MUTED, 0.85))
+        let _ = txt_c(mut v, mut stage, "k_tm", "00:09", 698.0, 318.0, 9.0, ui.FACE_MONO, wa(MUTED, 0.7))
+        let _ = txt_r(mut v, mut stage, "k_t1", "00:18", 884.0, 318.0, 9.0, ui.FACE_MONO, wa(MUTED, 0.85))
+
+        // flags row
+        let _ = txt(mut v, mut stage, "k_rec", "REC", 516.0, 352.0, 9.5, ui.FACE_MONO, wa(RED, 0.95))
+        disc(mut v, "k_rec_dot", 510.0, 358.0, 3.0, wa(RED, 0.75 + 0.25 * std.f32.sin(tt * 6.0)), ui.Color.clear(), 0.0)
+        let xa = 556.0
+        let xb = xa + chip(mut v, mut stage, "k_flag0", xa, 344.0, "LOOP", MINT, EMR, PANEL_HI, 1.0) + 8.0
+        let xc = xb + chip(mut v, mut stage, "k_flag1", xb, 344.0, "REPEAT x1", MINT, EMR, PANEL_HI, 1.0) + 8.0
+        let _ = chip(mut v, mut stage, "k_flag2", xc, 344.0, "HOLD 2s", MINT, EMR, PANEL_HI, 1.0)
+        // footer command
+        bar(mut v, "k_div1", 506.0, 420.0, 382.0, 1.0, wa(RULE, 0.8))
+        let _ = txt(mut v, mut stage, "k_foot", "$ ttfx play ravenwood.ttfx --loop", 510.0, 430.0, 10.5, ui.FACE_MONO, wa(EMR, 0.92))
+        let _ = txt_r(mut v, mut stage, "k_footr", "READY", 884.0, 430.0, 9.5, ui.FACE_MONO, wa(SAND, 0.85))
+        stage.layer_end(v)
+        stage.bleed_end(v)
+    }
+}
+
+// ── scene 6: RECORD / PLAY / ANYWHERE (14.5 – 16.0 s) ────────────────────────────────────────
+
+priv fn mode_icon(mut stage: bloodshot.Stage, idx: u64, cx: f32, cy: f32, ink: ui.Color) {
+    if idx == 0u64 {
+        stage.fill_polygon([
+            ui.canvas.Pt.new(cx - 5.0, cy - 5.0), ui.canvas.Pt.new(cx + 5.0, cy - 5.0)
+            ui.canvas.Pt.new(cx + 5.0, cy + 5.0), ui.canvas.Pt.new(cx - 5.0, cy + 5.0)
+        ], ink, 0.95)
+    } else if idx == 1u64 {
+        stage.fill_polygon([
+            ui.canvas.Pt.new(cx - 4.5, cy - 7.0), ui.canvas.Pt.new(cx - 4.5, cy + 7.0), ui.canvas.Pt.new(cx + 7.0, cy)
+        ], ink, 0.95)
+    } else if idx == 2u64 {
+        let pts: [[ui.canvas.Pt; 4]; 4] = [
+            [ui.canvas.Pt.new(-7.0, -7.0), ui.canvas.Pt.new(-1.5, -7.0), ui.canvas.Pt.new(-1.5, -1.5), ui.canvas.Pt.new(-7.0, -1.5)]
+            [ui.canvas.Pt.new(1.5, -7.0), ui.canvas.Pt.new(7.0, -7.0), ui.canvas.Pt.new(7.0, -1.5), ui.canvas.Pt.new(1.5, -1.5)]
+            [ui.canvas.Pt.new(-7.0, 1.5), ui.canvas.Pt.new(-1.5, 1.5), ui.canvas.Pt.new(-1.5, 7.0), ui.canvas.Pt.new(-7.0, 7.0)]
+            [ui.canvas.Pt.new(1.5, 1.5), ui.canvas.Pt.new(7.0, 1.5), ui.canvas.Pt.new(7.0, 7.0), ui.canvas.Pt.new(1.5, 7.0)]
+        ]
+        for k in 0..4u64 {
+            let p = pts[k]
+            stage.fill_polygon([
+                ui.canvas.Pt.new(cx + p[0].x, cy + p[0].y), ui.canvas.Pt.new(cx + p[1].x, cy + p[1].y)
+                ui.canvas.Pt.new(cx + p[2].x, cy + p[2].y), ui.canvas.Pt.new(cx + p[3].x, cy + p[3].y)
+            ], ink, 0.95)
+        }
+    } else {
+        stage.fill_polygon([
+            ui.canvas.Pt.new(cx, cy - 8.0), ui.canvas.Pt.new(cx + 8.0, cy), ui.canvas.Pt.new(cx + 2.5, cy),
+            ui.canvas.Pt.new(cx + 2.5, cy + 8.0), ui.canvas.Pt.new(cx - 2.5, cy + 8.0), ui.canvas.Pt.new(cx - 2.5, cy)
+        ], ink, 0.95)
+    }
+}
+
+priv fn draw_modes(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: u64) {
+    let t0 = bt(29)
+    let _ = txt(mut v, mut stage, "m_kick", "ONE CARTRIDGE // FOUR MODES", 64.0, 88.0, 10.5, ui.FACE_MONO, wa(EMR, 0.95))
+    // two hammer lines
+    let e1 = arrive(t, t0, ms(400))
+    let a1 = bloodshot.ramp(t, t0, ms(110))
+    if a1 > 0.004 {
+        let _ = txtg(mut v, mut stage, "m_l1", "RECORD ONCE.", 52.0 - 44.0 * (1.0 - e1), 112.0, 86.0, ui.FACE_BOLD, wa(SAND, a1))
+    }
+    let t1 = bt(30)
+    if t >= t1 {
+        let e2 = arrive(t, t1, ms(420))
+        let a2 = bloodshot.ramp(t, t1, ms(110))
+        let fl = bloodshot.flash(t, t1, ms(420))
+        let _ = txtg(mut v, mut stage, "m_l2", "PLAY ANYWHERE.", 52.0 - 44.0 * (1.0 - e2), 212.0, 86.0, ui.FACE_BOLD, wa(mixc(EMR, HOT, 0.7 * fl), a2))
+    }
+    // mode tiles
+    let labels: [str; 4] = ["RECORD", "PLAY", "SCREENSAVER", "EXPORT"]
+    let subs: [str; 4] = ["frames to .ttfx", "loop / speed / hold", "any key exits", "standalone HTML"]
+    for i in 0..4u64 {
+        let fi = i.to_f32()
+        let st = t0 + ms(200) + i * ms(75)
+        let e = arrive(t, st, ms(380))
+        let ta = bloodshot.ramp(t, st, ms(130))
+        if ta > 0.004 {
+            let x = 56.0 + fi * 212.0
+            let y = 336.0 + 14.0 * (1.0 - e)
+            box(mut v, "m_tile${i}", x, y, 204.0, 96.0, 12.0, wa(PANEL, 0.95 * ta), wa(EMR, 0.36 * ta), 1.2)
+            let _ = txtg(mut v, mut stage, "m_num${i}", "0${i + 1u64}", x + 14.0, y + 11.0, 9.5, ui.FACE_MONO, wa(EMR, 0.92 * ta))
+            mode_icon(mut stage, i, x + 182.0, y + 20.0, wa(EMR, 0.95 * ta))
+            let _ = txtg(mut v, mut stage, "m_lab${i}", labels[i].clone(), x + 14.0, y + 30.0, 18.5, ui.FACE_BOLD, wa(SAND, 0.96 * ta))
+            let _ = txtg(mut v, mut stage, "m_sub${i}", subs[i].clone(), x + 14.0, y + 62.0, 9.0, ui.FACE_MONO, wa(MUTED, 0.9 * ta))
+        }
+    }
+}
+
+// ── scene 7: end card (16.0 – 18.0 s) ────────────────────────────────────────────────────────
+
+priv fn draw_art_end(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: u64) {
+    let x0: f32 = 62.0
+    let y0: f32 = 162.0
+    let s: f32 = 10.2
+    let cw: f32 = 6.12
+    let lh: f32 = 11.4
+    let tt = bloodshot.secs(t) - 16.0
+    for r in 0..23u64 {
+        let rf = r.to_f32()
+        let phase = rf * 0.55 - tt * 4.6
+        let dx = 2.4 * std.f32.sin(phase)
+        let dy = 1.4 * std.f32.sin(phase + 0.9)
+        let crest = 0.5 + 0.5 * std.f32.sin(phase)
+        let ink_l = mixc(mixc(EMR, TEAL, 0.45 + 0.45 * std.f32.sin(phase - 0.6)), MINT, 0.35 * crest)
+        let ink_r = mixc(SAND, MINT, 0.16 * crest)
+        let _ = txtg(mut v, mut stage, "e_l${r}", ART[r].clone(), x0 + dx, y0 + rf * lh + dy, s, ui.FACE_MONO, ink_l)
+        if ART_R[r].len > 0 {
+            let _ = txtg(mut v, mut stage, "e_r${r}", ART_R[r].clone(), x0 + dx + 50.0 * cw, y0 + rf * lh + dy, s, ui.FACE_MONO, ink_r)
+        }
+    }
+    let ca = arrive(t, bt(32) + ms(560), ms(420))
+    if ca > 0.004 {
+        let _ = txt(mut v, mut stage, "e_artcap", "ASCII 80×23 / RAVENWOOD.TXT / LIVE WAVE", 62.0, 444.0, 9.5, ui.FACE_MONO, wa(MUTED, 0.82 * ca))
+    }
+}
+
+priv fn draw_endcard(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, t: u64, r: Rig) {
+    let t0 = bt(32)
+    // left: ASCII raven over a live wave
+    let in_a = arrive(t, t0, ms(520))
+    let aa = bloodshot.ramp(t, t0, ms(300))
+    if aa > 0.004 {
+        stage.layer_begin(v, bloodshot.gpu.LayerTransform { tx: -22.0 * (1.0 - in_a), opacity: aa })
+        draw_art_end(mut v, mut stage, t)
+        stage.layer_end(v)
+    }
+    // right: the lockup
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+    bar(mut v, "e_vline", 568.0, 132.0, 1.0, 340.0, wa(EMR, 0.32 * bloodshot.ramp(t, t0, ms(300))))
+    let k = bloodshot.ramp(t, t0 + ms(100), ms(240))
+    if k > 0.004 {
+        let _ = txt(mut v, mut stage, "e_kick", "TERMINAL MOTION PLATFORM", 586.0, 134.0, 10.5, ui.FACE_MONO, wa(EMR, 0.95 * k))
+    }
+    // giant ttfx + emerald period
+    let total = r.ttfx_w + r.ttfx_dot_w
+    let tx = 744.0 - total * 0.5
+    let e = arrive(t, t0 + ms(40), ms(420))
+    let ta = bloodshot.ramp(t, t0 + ms(40), ms(140))
+    if ta > 0.004 {
+        let ty = 148.0 + 26.0 * (1.0 - e)
+        let fl = bloodshot.flash(t, t0 + ms(40), ms(520))
+        let _ = txtg(mut v, mut stage, "e_ttfx", "ttfx", tx, ty, 142.0, ui.FACE_BOLD, wa(mixc(SAND, HOT, 0.8 * fl), ta))
+        let _ = txtg(mut v, mut stage, "e_dot", ".", tx + r.ttfx_w, ty, 142.0, ui.FACE_BOLD, wa(mixc(EMR, HOT, 0.7 * fl), ta))
+    }
+    // × RAVENWOOD
+    let rv = arrive(t, t0 + ms(200), ms(380))
+    if rv > 0.004 {
+        let _ = txtg(mut v, mut stage, "e_rw", "× RAVENWOOD", 586.0, 302.0 + 10.0 * (1.0 - rv), 27.0, ui.FACE_SEMIBOLD, wa(SAND, rv))
+    }
+    // tagline
+    let tg = arrive(t, t0 + ms(340), ms(380))
+    if tg > 0.004 {
+        let _ = txtg(mut v, mut stage, "e_tag", "record · play · screensaver · export", 586.0, 344.0 + 8.0 * (1.0 - tg), 13.0, ui.FACE_MONO, wa(mixc(TEAL, MINT, 0.4), tg))
+    }
+    // rule + command card
+    let rl = bloodshot.ramp(t, t0 + ms(440), ms(160))
+    if rl > 0.004 {
+        bar(mut v, "e_rule", 586.0, 372.0, 318.0, 1.0, wa(RULE, 0.85 * rl))
+        let rw = 318.0 * arrive(t, t0 + ms(460), ms(480))
+        bar(mut v, "e_rule_acc", 586.0, 371.2, rw, 2.4, wa(EMR, 0.95 * rl))
+    }
+    let ce = arrive(t, t0 + ms(480), ms(360))
+    if ce > 0.004 {
+        let y = 386.0 + 8.0 * (1.0 - ce)
+        box(mut v, "e_cmd_bg", 584.0, y, 320.0, 42.0, 10.0, wa(PANEL, 0.96 * ce), wa(EMR, 0.45), 1.2)
+        stage.fill_polygon([
+            ui.canvas.Pt.new(600.0, y + 15.0), ui.canvas.Pt.new(600.0, y + 29.0), ui.canvas.Pt.new(612.0, y + 22.0)
+        ], wa(EMR, 0.95 * ce), 1.0)
+        if t >= t0 + ms(480) {
+            let cmd = "$ ttfx play ravenwood.ttfx --loop"
+            let ty = bloodshot.typing_cadence_u(cmd, bloodshot.ramp(t, t0 + ms(500), ms(460)))
+            let typed = bloodshot.typed_prefix(cmd, ty)
+            let _ = txtg(mut v, mut stage, "e_cmd", typed, 618.0, y + 15.0, 11.5, ui.FACE_MONO, wa(SAND, 0.92 * ce))
+            if ce > 0.9 {
+                let cx = 618.0 + typed.len.to_f32() * 6.9 + 2.0
+                bar(mut v, "e_caret", cx, y + 16.0, 6.5, 12.0, wa(EMR, blink(t, ms(460), ms(250))))
+            }
+        }
+    }
+    // credits
+    let cr = arrive(t, t0 + ms(840), ms(360))
+    if cr > 0.004 {
+        let _ = txt(mut v, mut stage, "e_cr1", "blood-ttfx 0.1 // ravenwood.ttfx", 586.0, 442.0, 9.5, ui.FACE_MONO, wa(MUTED, 0.86 * cr))
+        let _ = txt(mut v, mut stage, "e_cr2", "pure Blood · 1080p60 · bloodshot", 586.0, 458.0, 9.5, ui.FACE_MONO, wa(MUTED, 0.72 * cr))
+    }
+    stage.layer_end(v)
+}
+
+// ── painter ──────────────────────────────────────────────────────────────────────────────────
+
+impl bloodshot.Painter for Rig {
+    fn draw(r: Rig, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        let t = sample.t_ns
+        let root_st = v.style(ui.Style { bg: .Some(BG0) })
+        v.stack("root", ui.Box { style: root_st, w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            stage.set_cinema_grade(grade())
+
+            // 1. forest backdrop
+            stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+            draw_bg(mut stage, t)
+            stage.layer_end(v)
+
+            // 2. scene
+            if t < bt(8) {
+                draw_open(mut v, mut stage, t)
+            } else if t < bt(14) {
+                draw_waves(mut v, mut stage, t)
+            } else if t < bt(20) {
+                draw_decrypt(mut v, mut stage, t, r)
+            } else if t < bt(26) {
+                stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+                draw_colorshift(mut v, mut stage, t, r)
+                stage.layer_end(v)
+            } else if t < bt(29) {
+                draw_cartridge(mut v, mut stage, t, r)
+            } else if t < bt(32) {
+                stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+                draw_modes(mut v, mut stage, t)
+                stage.layer_end(v)
+            } else {
+                draw_endcard(mut v, mut stage, t, r)
+            }
+
+            // 3. chrome + fades over everything
+            stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+            draw_chrome(mut v, mut stage, t)
+            draw_progress(mut v, t)
+            draw_fades(mut v, t)
+            stage.layer_end(v)
+        }
+    }
+}
+
+priv fn grade() -> bloodshot.gpu.CinemaGrade {
+    bloodshot.gpu.CinemaGrade {
+        bloom_threshold: 0.54
+        bloom_radius_px: 18.0
+        bloom_intensity: 0.22
+        halation_intensity: 0.12
+        halation_threshold: 0.72
+        vignette: 0.40
+        grain: 0.022
+        grain_seed: 0u32
+        ambient_rgb: ui.Color.srgb(26u8, 44u8, 32u8, 1.0)
+        ambient_strength: 0.18
+        ambient_u: 0.42
+        ambient_v: 0.40
+        ambient_radius: 0.9
+    }
+}
+
+// ── sound ────────────────────────────────────────────────────────────────────────────────────
+
+priv fn build_audio(path: str) -> () needs { std.sys.Fs } fails { bloodshot.Error } {
+    let kit = audio.Rack.braun_kit()
+    let sub = audio.Rack.warm_analog_sub()
+    let pluck = audio.Rack.glass_fm_pluck()
+    let riser = audio.Rack.tension_riser()
+    let sc = audio.Score.new(audio.Groove.straight(120.0), audio.Key.d_minor(), DUR)
+    sc.master_target(-17.0, -2.0)
+    sc.sidechain_pump_db(-5.0)
+    sc.space(1.1, 14.0, 0.35, 0.55)
+
+    // Bar 1 (0–2 s): boot pulses under the decrypt.
+    sc.drums(kit, audio.PadRole.Kick, 1u32, 1u32, "x.......x.......", "6.......5.......")
+    sc.drums(kit, audio.PadRole.ClosedHat, 1u32, 1u32, "..x...x...x...x.", "3.4.3.4.3.4.3.4.")
+    sc.bass(sub, 1u32, 1u32, "1~......1~......", "6.......6.......", 2, 26.0)
+    sc.pluck(pluck, 1u32, 1u32, "1...5...3...5...", "5...4...6...4...", 4)
+    // Bars 2–3 (2–6 s): raven reveal, waves.
+    sc.drums(kit, audio.PadRole.Kick, 2u32, 3u32, "x...x...x...x...", "8...7...8...7...")
+    sc.drums(kit, audio.PadRole.ClosedHat, 2u32, 3u32, "x.x.x.x.x.x.x.x.", "5.4.6.4.5.4.6.4.")
+    sc.drums(kit, audio.PadRole.Clap, 3u32, 3u32, "....x.......x...", "....6.......6...")
+    sc.drums(kit, audio.PadRole.OpenHat, 3u32, 3u32, "......x.......x.", "......5.......5.")
+    sc.bass(sub, 2u32, 3u32, "1~..1~..5~..1~5~", "8...7...8...7.8.", 2, 24.0)
+    sc.pluck(pluck, 2u32, 3u32, "1.5.8.5.3.7.5.4.", "7.4.6.4.7.4.6.4.", 4)
+    // Bars 4–6 (6–12 s): decrypt and colorshift drive.
+    sc.drums(kit, audio.PadRole.Kick, 4u32, 6u32, "x...x...x...x...", "9...8...9...7...")
+    sc.drums(kit, audio.PadRole.Clap, 4u32, 6u32, "....x.......x...", "....8.......7...")
+    sc.drums(kit, audio.PadRole.ClosedHat, 4u32, 6u32, "x.x.x.x.x.x.x.x.", "8463746384637463")
+    sc.drums(kit, audio.PadRole.OpenHat, 4u32, 6u32, "......x.......x.", "......5.......6.")
+    sc.bass(sub, 4u32, 5u32, "1~..1~..1~..4~5~", "9...8...8...7.8.", 2, 26.0)
+    sc.bass(sub, 6u32, 6u32, "1~..1~..5~..4~5~", "8...7...8...7.8.", 2, 26.0)
+    sc.pluck(pluck, 4u32, 5u32, "1.5.8.5.3.7.5.4.", "7.4.6.4.7.4.6.4.", 4)
+    sc.pluck(pluck, 6u32, 6u32, "1.5.8.5.3.7.8.5.", "7.4.6.4.7.4.7.5.", 4)
+    // Bars 7–8 (12–16 s): cartridge + modes.
+    sc.drums(kit, audio.PadRole.Kick, 7u32, 8u32, "x...x...x...x...", "9...8...9...8...")
+    sc.drums(kit, audio.PadRole.Clap, 7u32, 8u32, "....x.......x...", "....9.......8...")
+    sc.drums(kit, audio.PadRole.ClosedHat, 7u32, 8u32, "x.xxx.xxx.xxx.xx", "8563856385638563")
+    sc.drums(kit, audio.PadRole.OpenHat, 7u32, 8u32, "......x.......x.", "......6.......6.")
+    sc.bass(sub, 7u32, 7u32, "1~..1~..1~..4~5~", "9...8...8...7.8.", 2, 26.0)
+    sc.bass(sub, 8u32, 8u32, "1~..1~..5~..5~6~", "9...8...8...7.8.", 2, 26.0)
+    sc.pluck(pluck, 7u32, 8u32, "8.5.3.5.8.5.3.7.", "8.5.7.5.8.5.7.5.", 4)
+    // Bar 9 (16–18 s): end-card resolution.
+    sc.drums(kit, audio.PadRole.Kick, 9u32, 9u32, "x.......x.......", "9.......5.......")
+    sc.drums(kit, audio.PadRole.ClosedHat, 9u32, 9u32, "x...x...x...x...", "4...3...4...3...")
+    sc.bass(sub, 9u32, 9u32, "1~......1~......", "9.......7.......", 2, 30.0)
+    sc.pluck(pluck, 9u32, 9u32, "1.5.8.5.1.5.8.5.", "7.4.6.4.7.4.6.4.", 4)
+
+    // Risers into each act cut.
+    sc.riser_ns(riser, 3_300_000_000u64, 4_000_000_000u64, -22.0)
+    sc.riser_ns(riser, 6_200_000_000u64, 7_000_000_000u64, -19.0)
+    sc.riser_ns(riser, 9_200_000_000u64, 10_000_000_000u64, -19.0)
+    sc.riser_ns(riser, 12_300_000_000u64, 13_000_000_000u64, -17.5)
+    sc.riser_ns(riser, 15_300_000_000u64, 16_000_000_000u64, -15.5)
+    sc.tail_fade(DUR - 560_000_000u64)
+
+    let song = sc.bounce(audio.KitBank.empty())
+    let mix = bloodshot.MixGraph.new(DUR, 48000u32)
+    mix.target_lufs = -15.0
+    mix.max_dbtp = -1.2
+    // A 25 ms lead keeps the first 20 ms at digital silence (clean start-of-file edge).
+    mix.add_music(song, 25_000_000u64, 0u64, DUR - 25_000_000u64, -1.0)
+
+    // Opening decrypt ticks + reveal.
+    for k in 0..14u64 {
+        let at = 950_000_000u64 + k * 98_000_000u64
+        let pan = -0.45 + 0.9 * k.to_f32() / 13.0
+        mix.foley.cascade_tick(at, k, pan, .Shimmer)
+    }
+    mix.foley.whoosh(2_200_000_000u64, 380.0, 260.0, 1800.0, -0.5, 0.4, .Accent)
+    mix.foley.add_cinema_impact(2.5, 0.92, -8.0)
+    mix.foley.verify_chime(2_500_000_000u64, .Shimmer)
+
+    // Waves.
+    mix.foley.whoosh(3_760_000_000u64, 300.0, 240.0, 2000.0, -0.7, 0.6, .Accent)
+    mix.foley.add_cinema_impact(4.0, 0.90, -7.0)
+    mix.foley.lock_hit(4_000_000_000u64, 659.25, -0.3, .Accent)
+    mix.foley.whoosh(4_650_000_000u64, 760.0, 180.0, 460.0, -0.6, 0.6, .Bed)
+    mix.foley.whoosh(5_350_000_000u64, 760.0, 180.0, 460.0, 0.6, -0.6, .Bed)
+
+    // Decrypt.
+    mix.foley.whoosh(6_760_000_000u64, 300.0, 240.0, 2100.0, 0.7, -0.6, .Accent)
+    mix.foley.add_cinema_impact(7.0, 0.88, -7.5)
+    for k in 0..12u64 {
+        let at = 7_250_000_000u64 + k * 135_000_000u64
+        let pan: f32 = if (k & 1u64) == 0u64 { -0.35 } else { 0.35 }
+        mix.foley.cascade_tick(at, k, pan, .Shimmer)
+    }
+    mix.foley.verify_chime(9_000_000_000u64, .Accent)
+    mix.foley.lock_hit(9_000_000_000u64, 987.77, 0.0, .Shimmer)
+
+    // Colorshift.
+    mix.foley.whoosh(9_740_000_000u64, 320.0, 300.0, 2200.0, 0.6, -0.5, .Accent)
+    mix.foley.add_cinema_impact(10.0, 0.90, -7.0)
+    for k in 0..10u64 {
+        let at = 10_000_000_000u64 + k * 36_000_000u64
+        mix.foley.cascade_tick(at, 4u64 + k % 6u64, -0.5 + k.to_f32() * 0.11, .Shimmer)
+    }
+    for k in 0..5u64 {
+        let at = 10_450_000_000u64 + k * 75_000_000u64
+        mix.foley.tap(at, 520.0 + k.to_f64() * 90.0, 0.4, 70.0, 0.3, -0.4 + k.to_f32() * 0.2, 0.16)
+    }
+
+    // Cartridge.
+    mix.foley.whoosh(12_740_000_000u64, 320.0, 260.0, 2200.0, -0.6, 0.6, .Accent)
+    mix.foley.add_cinema_impact(13.0, 0.92, -6.5)
+    for k in 0..6u64 {
+        let at = 13_200_000_000u64 + k * 120_000_000u64
+        mix.foley.key_press(at, -0.2 + k.to_f32() * 0.08, .Tactile)
+    }
+    mix.foley.whoosh(13_300_000_000u64, 1_050.0, 300.0, 900.0, -0.3, 0.5, .Bed)
+    mix.foley.lock_hit(14_350_000_000u64, 1174.66, 0.3, .Shimmer)
+
+    // Modes.
+    mix.foley.add_cinema_impact(14.5, 0.96, -7.5)
+    mix.foley.lock_hit(14_500_000_000u64, 440.0, -0.25, .Accent)
+    mix.foley.add_cinema_impact(15.0, 0.94, -8.0)
+    mix.foley.lock_hit(15_000_000_000u64, 554.37, 0.25, .Accent)
+    for k in 0..4u64 {
+        let at = 14_700_000_000u64 + k * 75_000_000u64
+        mix.foley.cascade_tick(at, 5u64 + k, -0.45 + k.to_f32() * 0.3, .Shimmer)
+    }
+
+    // End card.
+    mix.foley.add_anticipation_riser(16.0, 0.55, -19.0)
+    mix.foley.add_cinema_impact(16.0, 0.98, -4.8)
+    mix.foley.lock_hit(16_000_000_000u64, 659.25, 0.0, .Hero)
+    mix.foley.verify_chime(16_040_000_000u64, .Accent)
+    mix.foley.cascade_tick(16_280_000_000u64, 3u64, 0.2, .Shimmer)
+    for k in 0..6u64 {
+        let at = 16_520_000_000u64 + k * 70_000_000u64
+        mix.foley.key_press(at, -0.1 + k.to_f32() * 0.05, .Shimmer)
+    }
+    mix.foley.verify_chime(17_050_000_000u64, .Shimmer)
+
+    let out = mix.bounce_report()
+    bloodshot.write_wav_i16(path, out.buffer)?
+}
+
+// ── scene + entry ────────────────────────────────────────────────────────────────────────────
+
+priv fn build_rig() -> Rig needs { bloodshot.TextHost } {
+    let cs = "COLORSHIFT"
+    let off: [f32; 10] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    for i in 1..10u64 {
+        off[i] = bloodshot.exact_advance(cs[0..i].clone(), 106.0, ui.FACE_BOLD)
+    }
+    Rig {
+        cs_off: off
+        cs_w: bloodshot.exact_advance(cs, 106.0, ui.FACE_BOLD)
+        dec_w: bloodshot.exact_advance("DECRYPT", 92.0, ui.FACE_BOLD)
+        cart_dot_w: bloodshot.exact_advance(".", 128.0, ui.FACE_BOLD)
+        ttfx_w: bloodshot.exact_advance("ttfx", 142.0, ui.FACE_BOLD)
+        ttfx_dot_w: bloodshot.exact_advance(".", 142.0, ui.FACE_BOLD)
+    }
+}
+
+priv fn build_scene(path: str) -> bloodshot.Scene<Rig> needs { std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
+    build_audio(path)?
+    let rig = build_rig()
+    bloodshot.Scene<Rig> {
+        title: "Ravenwood × ttfx"
+        duration_ns: DUR
+        tl: bloodshot.CompiledTimeline.empty(DUR)
+        spec: bloodshot.CanvasSpec {
+            deep: true
+            shutter_samples: bloodshot.SubSamples(4u8)
+            ..bloodshot.CanvasSpec.hd1080p60()
+        }
+        rig
+        auto_glide: false
+        cuts: [bt(8), bt(14), bt(20), bt(26), bt(29), bt(32)]
+        // Reading-time holds on the settled composition (pass to `qa --hold FROM..TO`).
+        holds: [
+            bloodshot.Span.new(4_300_000_000u64, bt(14))
+            bloodshot.Span.new(bt(18), bt(20))
+            bloodshot.Span.new(15_200_000_000u64, bt(32))
+            bloodshot.Span.new(16_500_000_000u64, 17_650_000_000u64)
+        ]
+        audio: [bloodshot.AudioClip.single(path)]
+    }
+}
+
+pub fn ravenwood_ttfx_scene() -> bloodshot.Scene<Rig> needs { std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
+    build_scene("target/ravenwood_ttfx.wav")?
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        try { bloodshot.run_cli(ravenwood_ttfx_scene()?) } catch {
+            e => { std.sys.Stdio.eprintln("Ravenwood ttfx: ${e.detail}"); 1u8 }
+        }
+    }
+}

@@ -1,0 +1,653 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// blackhole, ported from ttfx legacy `src/effects/blackhole.rs` (MIT), itself
+/// ported from TerminalTextEffects (MIT).
+namespace ttfx
+
+priv fn blackhole_hex_or(hex: str) -> Color {
+    Color.from_hex(hex) ?? Color.from_rgb(0u8, 0u8, 0u8)
+}
+
+priv fn blackhole_color_params(colors: ColorPair) -> VisualParams {
+    let p: VisualParams = VisualParams.default()
+    p.colors = .Some(colors)
+    p
+}
+
+priv fn blackhole_error(msg: str) -> Option<EngineError> {
+    .Some(EngineError.Other(msg.clone()))
+}
+
+priv fn blackhole_contains(xs: [u32], id: u32) -> bool {
+    let i: u64 = 0u64
+    while i < xs.len() {
+        if xs[i] == id { return true }
+        i += 1u64
+    }
+    false
+}
+
+priv fn blackhole_add_waypoint(
+    mut ctx: EngineCtx, id: u32, path_id: str, coord: Coord, explicit_id: bool,
+) -> bool {
+    let pidx: u64 = match ctx.arena[id.to_u64()].motion.path_index(path_id) {
+        .Some(v) => v,
+        .None => return false,
+    }
+    let waypoint_id: str = if explicit_id {
+        let count: u64 = ctx.arena[id.to_u64()].motion.paths[pidx].waypoints.len()
+        "${count}"
+    } else {
+        ""
+    }
+    let wp: Option<Waypoint> = ctx.arena[id.to_u64()].motion.paths[pidx].new_waypoint(
+        coord, [], waypoint_id,
+    )
+    wp is .Some(_)
+}
+
+pub struct BlackholeConfig {
+    pub blackhole_color: Color
+    pub star_colors: Vec<Color>
+    pub final_gradient_stops: Vec<Color>
+    pub final_gradient_steps: Vec<i64>
+    pub final_gradient_direction: GradientDirection
+}
+
+pub fn BlackholeConfig.default() -> BlackholeConfig {
+    let stars: Vec<Color> = []
+    stars.push(blackhole_hex_or("ffcc0d"))
+    stars.push(blackhole_hex_or("ff7326"))
+    stars.push(blackhole_hex_or("ff194d"))
+    stars.push(blackhole_hex_or("bf2669"))
+    stars.push(blackhole_hex_or("702a8c"))
+    stars.push(blackhole_hex_or("049dbf"))
+    let stops: Vec<Color> = []
+    stops.push(blackhole_hex_or("8A008A"))
+    stops.push(blackhole_hex_or("00D1FF"))
+    stops.push(blackhole_hex_or("ffffff"))
+    BlackholeConfig {
+        blackhole_color: blackhole_hex_or("ffffff"),
+        star_colors: stars,
+        final_gradient_stops: stops,
+        final_gradient_steps: [9i64].to_vec(),
+        final_gradient_direction: GradientDirection.Diagonal,
+    }
+}
+
+@derive(Copy, std.Eq, std.Show)
+enum BlackholePhase { Forming, Consuming, Collapsing, Exploding, Complete }
+
+pub struct Blackhole {
+    pub config: BlackholeConfig
+    blackhole_chars: Vec<u32>
+    awaiting_consumption_chars: Vec<u32>
+    blackhole_radius: i64
+    character_final_color_map: Vec<Option<Color>>
+    formation_delay: i64
+    f_delay: i64
+    phase: BlackholePhase
+    awaiting_blackhole_chars: Vec<u32>
+}
+
+pub fn Blackhole.new(config: BlackholeConfig) -> Blackhole {
+    Blackhole {
+        config: config.clone(),
+        blackhole_chars: [],
+        awaiting_consumption_chars: [],
+        blackhole_radius: 0i64,
+        character_final_color_map: [],
+        formation_delay: 0i64,
+        f_delay: 0i64,
+        phase: BlackholePhase.Forming,
+        awaiting_blackhole_chars: [],
+    }
+}
+
+priv fn blackhole_prepare(mut e: Blackhole, mut ctx: EngineCtx) -> bool {
+    let star_symbols: Vec<str> = ["*", "'", "`", "¤", "•", "°", "·"].to_vec()
+    let starfield_colors: Vec<Color> = match Gradient.with_steps(
+        [blackhole_hex_or("4a4a4d"), blackhole_hex_or("ffffff")], 6i64, false,
+    ) {
+        .Some(g) => g.spectrum.clone(),
+        .None => return false,
+    }
+    let gradient_map: Vec<Gradient> = []
+    let gi: u64 = 0u64
+    while gi < starfield_colors.len() {
+        match Gradient.with_steps(
+            [starfield_colors[gi], blackhole_hex_or("000000")], 10i64, false,
+        ) {
+            .Some(g) => gradient_map.push(g),
+            .None => return false,
+        }
+        gi += 1u64
+    }
+    let available_chars: Vec<u32> = ctx.input_characters.clone()
+    while e.blackhole_chars.len().to_i64() < e.blackhole_radius * 3i64
+        && available_chars.len() > 0u64 {
+        let rng: Rng = ctx.rng
+        let index: i64 = rng.randrange(0i64, available_chars.len().to_i64())
+        ctx.rng = rng
+        let picked: u32 = available_chars.remove(index.to_u64()) ?? 0u32
+        e.blackhole_chars.push(picked)
+    }
+    let ring_positions: Vec<Coord> = find_coords_on_circle(
+        ctx.canvas.center, e.blackhole_radius, e.blackhole_chars.len().to_i64(), true,
+    )
+    let bi: u64 = 0u64
+    while bi < e.blackhole_chars.len() {
+        let id: u32 = e.blackhole_chars[bi]
+        let starting_pos: Coord = ring_positions[bi]
+        let blackhole_path: str = match ctx.arena[id.to_u64()].motion.new_path(
+            0.7, .Some(Easing.InOutSine), .None, 0i64, false, "blackhole",
+        ) {
+            .Some(p) => p,
+            .None => return false,
+        }
+        if !blackhole_add_waypoint(mut ctx, id, blackhole_path.clone(), starting_pos, false) {
+            return false
+        }
+        let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+        let _ = ctx.new_scene(id, false, .None, .None, "blackhole", uses_pre)
+        let bh_params: VisualParams = blackhole_color_params(
+            ColorPair.new(.Some(e.config.blackhole_color), .None),
+        )
+        if !ctx.add_frame(id, "blackhole", "*", 1i64, bh_params) { return false }
+        if !ctx.register_event(
+            id, Event.PathActivated, CallerKey.Path(blackhole_path.clone()),
+            EventAction.SetLayer(1i64),
+        ) {
+            return false
+        }
+        let rotation_path: str = match ctx.arena[id.to_u64()].motion.new_path(
+            0.45, .None, .None, 0i64, true, "blackhole_rotation",
+        ) {
+            .Some(p) => p,
+            .None => return false,
+        }
+        let ri: u64 = bi
+        while ri < ring_positions.len() {
+            if !blackhole_add_waypoint(
+                mut ctx, id, rotation_path.clone(), ring_positions[ri], true,
+            ) {
+                return false
+            }
+            ri += 1u64
+        }
+        ri = 0u64
+        while ri < bi {
+            if !blackhole_add_waypoint(
+                mut ctx, id, rotation_path.clone(), ring_positions[ri], true,
+            ) {
+                return false
+            }
+            ri += 1u64
+        }
+        bi += 1u64
+    }
+    let characters: Vec<u32> = ctx.get_characters(
+        CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+    )
+    let canvas_center: Coord = ctx.canvas.center
+    let ci: u64 = 0u64
+    while ci < characters.len() {
+        let id: u32 = characters[ci]
+        ctx.set_character_visibility(id, true)
+        let rng_sym: Rng = ctx.rng
+        let sym_idx: u64 = rng_sym.choice_index(star_symbols.len())
+        ctx.rng = rng_sym
+        let star_symbol: str = star_symbols[sym_idx].clone()
+        let rng_color: Rng = ctx.rng
+        let star_color_index: u64 = rng_color.choice_index(starfield_colors.len())
+        ctx.rng = rng_color
+        let star_color: Color = starfield_colors[star_color_index]
+        let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+        let starting_scn: str = ctx.new_scene(id, false, .None, .None, "", uses_pre)
+        let start_params: VisualParams = blackhole_color_params(
+            ColorPair.new(.Some(star_color), .None),
+        )
+        if !ctx.add_frame(id, starting_scn.clone(), star_symbol.clone(), 1i64, start_params) {
+            return false
+        }
+        EngineCtx.activate_scene<Blackhole>(mut ctx, mut e, id, starting_scn.clone())
+        if !blackhole_contains(e.blackhole_chars, id) {
+            let rng_coord: Rng = ctx.rng
+            let starfield_coord: Coord = ctx.canvas.random_coord(mut rng_coord, false, false)
+            ctx.rng = rng_coord
+            let rng_speed: Rng = ctx.rng
+            let speed: f64 = rng_speed.uniform(0.17, 0.30)
+            ctx.rng = rng_speed
+            ctx.arena[id.to_u64()].motion.set_coordinate(starfield_coord)
+            let singularity_path: str = match ctx.arena[id.to_u64()].motion.new_path(
+                speed, .Some(Easing.InExpo), .None, 0i64, false, "singularity",
+            ) {
+                .Some(p) => p,
+                .None => return false,
+            }
+            if !blackhole_add_waypoint(
+                mut ctx, id, singularity_path.clone(), canvas_center, false,
+            ) {
+                return false
+            }
+            let consumed_scn: str = ctx.new_scene(id, false, .None, .None, "", uses_pre)
+            let spectrum: Vec<Color> = gradient_map[star_color_index].spectrum.clone()
+            let si: u64 = 0u64
+            while si < spectrum.len() {
+                let params: VisualParams = blackhole_color_params(
+                    ColorPair.new(.Some(spectrum[si]), .None),
+                )
+                if !ctx.add_frame(
+                    id, consumed_scn.clone(), star_symbol.clone(), 1i64, params,
+                ) {
+                    return false
+                }
+                si += 1u64
+            }
+            let blank_params: VisualParams = VisualParams.default()
+            if !ctx.add_frame(id, consumed_scn.clone(), " ", 1i64, blank_params) {
+                return false
+            }
+            match ctx.arena[id.to_u64()].animation.scene_index(consumed_scn.clone()) {
+                .Some(sidx) => {
+                    ctx.arena[id.to_u64()].animation.scenes[sidx].sync = .Some(SyncMetric.Distance)
+                }
+                .None => return false,
+            }
+            if !ctx.register_event(
+                id, Event.PathActivated, CallerKey.Path(singularity_path.clone()),
+                EventAction.SetLayer(2i64),
+            ) {
+                return false
+            }
+            if !ctx.register_event(
+                id, Event.PathActivated, CallerKey.Path(singularity_path.clone()),
+                EventAction.ActivateScene(consumed_scn.clone()),
+            ) {
+                return false
+            }
+            e.awaiting_consumption_chars.push(id)
+        }
+        ci += 1u64
+    }
+    if e.awaiting_consumption_chars.len() > 1u64 {
+        ctx.rng.shuffle(mut e.awaiting_consumption_chars)
+    }
+    true
+}
+
+priv fn blackhole_rotate(mut e: Blackhole, mut ctx: EngineCtx) {
+    let ids: Vec<u32> = e.blackhole_chars.clone()
+    let i: u64 = 0u64
+    while i < ids.len() {
+        let id: u32 = ids[i]
+        EngineCtx.activate_path<Blackhole>(mut ctx, mut e, id, "blackhole_rotation")
+        ctx.active_insert(id)
+        i += 1u64
+    }
+}
+
+priv fn blackhole_collapse(mut e: Blackhole, mut ctx: EngineCtx) -> bool {
+    let ring_positions: Vec<Coord> = find_coords_on_circle(
+        ctx.canvas.center, e.blackhole_radius + 3i64, e.blackhole_chars.len().to_i64(), true,
+    )
+    let unstable_symbols: Vec<str> = [
+        "◦", "◎", "◉", "●", "◉", "◎", "◦",
+    ].to_vec()
+    let point_char_made: bool = false
+    let canvas_center: Coord = ctx.canvas.center
+    let ids: Vec<u32> = e.blackhole_chars.clone()
+    let i: u64 = 0u64
+    while i < ids.len() {
+        let id: u32 = ids[i]
+        let next_pos: Coord = ring_positions.remove(0u64) ?? Coord.new(0i64, 0i64)
+        let expand_path: str = match ctx.arena[id.to_u64()].motion.new_path(
+            0.2, .Some(Easing.InExpo), .None, 0i64, false, "",
+        ) {
+            .Some(p) => p,
+            .None => return false,
+        }
+        if !blackhole_add_waypoint(mut ctx, id, expand_path.clone(), next_pos, false) {
+            return false
+        }
+        let collapse_path: str = match ctx.arena[id.to_u64()].motion.new_path(
+            0.3, .Some(Easing.InExpo), .None, 0i64, false, "",
+        ) {
+            .Some(p) => p,
+            .None => return false,
+        }
+        if !blackhole_add_waypoint(mut ctx, id, collapse_path.clone(), canvas_center, false) {
+            return false
+        }
+        if !ctx.register_event(
+            id, Event.PathComplete, CallerKey.Path(expand_path.clone()),
+            EventAction.ActivatePath(collapse_path.clone()),
+        ) {
+            return false
+        }
+        if !point_char_made {
+            let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+            let point_scn: str = ctx.new_scene(id, false, .None, .None, "", uses_pre)
+            let rep: i64 = 0i64
+            while rep < 3i64 {
+                let si: u64 = 0u64
+                while si < unstable_symbols.len() {
+                    let rng: Rng = ctx.rng
+                    let pick: u64 = rng.choice_index(e.config.star_colors.len())
+                    ctx.rng = rng
+                    let color: Color = e.config.star_colors[pick]
+                    let params: VisualParams = blackhole_color_params(
+                        ColorPair.new(.Some(color), .None),
+                    )
+                    if !ctx.add_frame(
+                        id, point_scn.clone(), unstable_symbols[si].clone(), 3i64, params,
+                    ) {
+                        return false
+                    }
+                    si += 1u64
+                }
+                rep += 1i64
+            }
+            if !ctx.register_event(
+                id, Event.PathComplete, CallerKey.Path(collapse_path.clone()),
+                EventAction.ActivateScene(point_scn.clone()),
+            ) {
+                return false
+            }
+            if !ctx.register_event(
+                id, Event.PathComplete, CallerKey.Path(collapse_path.clone()),
+                EventAction.SetLayer(3i64),
+            ) {
+                return false
+            }
+            point_char_made = true
+        }
+        EngineCtx.activate_path<Blackhole>(mut ctx, mut e, id, expand_path.clone())
+        ctx.active_insert(id)
+        i += 1u64
+    }
+    true
+}
+
+priv fn blackhole_explode(mut e: Blackhole, mut ctx: EngineCtx) -> bool {
+    let star_colors: Vec<Color> = [
+        blackhole_hex_or("ffcc0d"),
+        blackhole_hex_or("ff7326"),
+        blackhole_hex_or("ff194d"),
+        blackhole_hex_or("bf2669"),
+        blackhole_hex_or("702a8c"),
+        blackhole_hex_or("049dbf"),
+    ].to_vec()
+    let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+    let characters: Vec<u32> = ctx.get_characters(
+        CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+    )
+    let ci: u64 = 0u64
+    while ci < characters.len() {
+        let id: u32 = characters[ci]
+        let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+        let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
+        let input_fg: Option<Color> = ctx.arena[id.to_u64()].animation.input_fg_color
+        let input_bg: Option<Color> = ctx.arena[id.to_u64()].animation.input_bg_color
+        let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+        let circle_coords: Vec<Coord> = find_coords_on_circle(input_coord, 3i64, 5i64, true)
+        let rng_near: Rng = ctx.rng
+        let near_index: i64 = rng_near.randrange(0i64, 5i64)
+        ctx.rng = rng_near
+        let nearby_coord: Coord = circle_coords[near_index.to_u64()]
+        let rng_nspeed: Rng = ctx.rng
+        let nearby_raw: i64 = rng_nspeed.randint(3i64, 4i64)
+        ctx.rng = rng_nspeed
+        let nearby_speed: f64 = nearby_raw.to_f64() / 10.0
+        let nearby_path: str = match ctx.arena[id.to_u64()].motion.new_path(
+            nearby_speed, .Some(Easing.OutExpo), .None, 0i64, false, "",
+        ) {
+            .Some(p) => p,
+            .None => return false,
+        }
+        if !blackhole_add_waypoint(mut ctx, id, nearby_path.clone(), nearby_coord, false) {
+            return false
+        }
+        let rng_ispeed: Rng = ctx.rng
+        let input_raw: i64 = rng_ispeed.randint(4i64, 6i64)
+        ctx.rng = rng_ispeed
+        let input_speed: f64 = input_raw.to_f64() / 100.0
+        let input_path: str = match ctx.arena[id.to_u64()].motion.new_path(
+            input_speed, .Some(Easing.InCubic), .None, 0i64, false, "",
+        ) {
+            .Some(p) => p,
+            .None => return false,
+        }
+        if !blackhole_add_waypoint(mut ctx, id, input_path.clone(), input_coord, false) {
+            return false
+        }
+        let rng_star: Rng = ctx.rng
+        let star_index: u64 = rng_star.choice_index(star_colors.len())
+        ctx.rng = rng_star
+        let explode_star_color: Color = star_colors[star_index]
+        let explode_scn: str = ctx.new_scene(id, false, .None, .None, "", uses_pre)
+        let explode_params: VisualParams = blackhole_color_params(
+            ColorPair.new(.Some(explode_star_color), .None),
+        )
+        if !ctx.add_frame(
+            id, explode_scn.clone(), input_symbol.clone(), 1i64, explode_params,
+        ) {
+            return false
+        }
+        let cooling_scn: str = ctx.new_scene(id, false, .None, .None, "", uses_pre)
+        if dynamic && ctx.preexisting_colors_present {
+            if input_fg is .None && input_bg is .None {
+                let params: VisualParams = blackhole_color_params(ColorPair.default())
+                if !ctx.add_frame(
+                    id, cooling_scn.clone(), input_symbol.clone(), 1i64, params,
+                ) {
+                    return false
+                }
+            } else {
+                let fg_colors: Vec<Color> = match input_fg {
+                    .Some(fg) => match Gradient.with_steps(
+                        [explode_star_color, fg], 10i64, false,
+                    ) {
+                        .Some(g) => g.spectrum.clone(),
+                        .None => return false,
+                    },
+                    .None => [],
+                }
+                let bg_colors: Vec<Color> = match input_bg {
+                    .Some(bg) => match Gradient.with_steps(
+                        [explode_star_color, bg], 10i64, false,
+                    ) {
+                        .Some(g) => g.spectrum.clone(),
+                        .None => return false,
+                    },
+                    .None => [],
+                }
+                let symbols: Vec<str> = [input_symbol.clone()].to_vec()
+                if !ctx.apply_gradient(
+                    id, cooling_scn.clone(), symbols, 20i64, fg_colors, bg_colors,
+                ) {
+                    return false
+                }
+            }
+        } else {
+            let final_color: Color = match e.character_final_color_map[id.to_u64()] {
+                .Some(c) => c,
+                .None => return false,
+            }
+            let cooling_gradient: Gradient = match Gradient.with_steps(
+                [explode_star_color, final_color], 10i64, false,
+            ) {
+                .Some(g) => g,
+                .None => return false,
+            }
+            let symbols: Vec<str> = [input_symbol.clone()].to_vec()
+            if !ctx.apply_gradient(
+                id, cooling_scn.clone(), symbols, 20i64, cooling_gradient.spectrum.clone(), [],
+            ) {
+                return false
+            }
+        }
+        if !ctx.register_event(
+            id, Event.PathComplete, CallerKey.Path(nearby_path.clone()),
+            EventAction.ActivatePath(input_path.clone()),
+        ) {
+            return false
+        }
+        if !ctx.register_event(
+            id, Event.PathComplete, CallerKey.Path(nearby_path.clone()),
+            EventAction.ActivateScene(cooling_scn.clone()),
+        ) {
+            return false
+        }
+        EngineCtx.activate_scene<Blackhole>(mut ctx, mut e, id, explode_scn.clone())
+        EngineCtx.activate_path<Blackhole>(mut ctx, mut e, id, nearby_path.clone())
+        ctx.active_insert(id)
+        ci += 1u64
+    }
+    true
+}
+
+impl Effect for Blackhole {
+    fn dispatch_callback(mut h: Blackhole, mut ctx: EngineCtx, id: u32, cb: EffectCallback) {}
+
+    fn build(mut e: Blackhole, mut ctx: EngineCtx) -> Option<EngineError> {
+        let width_radius: i64 = round_half_even(ctx.canvas.width.to_f64() * 0.3)
+        let height_radius: i64 = round_half_even(ctx.canvas.height.to_f64() * 0.20)
+        e.blackhole_radius = std.num.max(std.num.min(width_radius, height_radius), 3i64)
+        let final_gradient: Gradient = match Gradient.new(
+            e.config.final_gradient_stops.clone(), e.config.final_gradient_steps.clone(),
+            false, false,
+        ) {
+            .Some(g) => g,
+            .None => return blackhole_error("invalid final gradient"),
+        }
+        let mapping: CoordColorMap = match final_gradient.build_coordinate_color_mapping(
+            ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left,
+            ctx.canvas.text_right, e.config.final_gradient_direction,
+        ) {
+            .Some(m) => m,
+            .None => return blackhole_error("invalid gradient mapping"),
+        }
+        let characters: Vec<u32> = ctx.get_characters(
+            CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+        )
+        e.character_final_color_map = Vec.filled<Option<Color>>(ctx.arena.len(), .None)
+        let ci: u64 = 0u64
+        while ci < characters.len() {
+            let id: u32 = characters[ci]
+            let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+            let final_color: Color = match mapping.get(input_coord) {
+                .Some(c) => c,
+                .None => return blackhole_error("missing gradient coordinate"),
+            }
+            e.character_final_color_map[id.to_u64()] = .Some(final_color)
+            ci += 1u64
+        }
+        if !blackhole_prepare(mut e, mut ctx) {
+            return blackhole_error("blackhole prepare failed")
+        }
+        e.formation_delay = std.num.max(
+            floor_div(100i64, e.blackhole_chars.len().to_i64()), 6i64,
+        )
+        e.f_delay = e.formation_delay
+        e.phase = BlackholePhase.Forming
+        e.awaiting_blackhole_chars = e.blackhole_chars.clone()
+        .None
+    }
+
+    fn next_frame(mut e: Blackhole, mut ctx: EngineCtx) -> Option<str> {
+        if ctx.active_characters.len() > 0u64 || !(e.phase is BlackholePhase.Complete) {
+            match e.phase {
+                BlackholePhase.Forming => {
+                    if e.awaiting_blackhole_chars.len() > 0u64 {
+                        if e.f_delay == 0i64 {
+                            let next_char: u32 = e.awaiting_blackhole_chars.remove(0u64) ?? 0u32
+                            EngineCtx.activate_path<Blackhole>(
+                                mut ctx, mut e, next_char, "blackhole",
+                            )
+                            EngineCtx.activate_scene<Blackhole>(
+                                mut ctx, mut e, next_char, "blackhole",
+                            )
+                            ctx.active_insert(next_char)
+                            e.f_delay = e.formation_delay
+                        } else {
+                            e.f_delay -= 1i64
+                        }
+                    } else if ctx.active_characters.len() == 0u64 {
+                        blackhole_rotate(mut e, mut ctx)
+                        e.phase = BlackholePhase.Consuming
+                    }
+                }
+                BlackholePhase.Consuming => {
+                    if e.awaiting_consumption_chars.len() > 0u64 {
+                        let ids: Vec<u32> = e.awaiting_consumption_chars.clone()
+                        let i: u64 = 0u64
+                        while i < ids.len() {
+                            let id: u32 = ids[i]
+                            EngineCtx.activate_path<Blackhole>(mut ctx, mut e, id, "singularity")
+                            ctx.active_insert(id)
+                            i += 1u64
+                        }
+                        e.awaiting_consumption_chars.clear()
+                    } else {
+                        let all_blackhole: bool = true
+                        let i: u64 = 0u64
+                        while i < ctx.active_characters.len() {
+                            if !blackhole_contains(e.blackhole_chars, ctx.active_characters[i]) {
+                                all_blackhole = false
+                                break
+                            }
+                            i += 1u64
+                        }
+                        if all_blackhole { e.phase = BlackholePhase.Collapsing }
+                    }
+                }
+                BlackholePhase.Collapsing => {
+                    if !blackhole_collapse(mut e, mut ctx) { return .None }
+                    e.phase = BlackholePhase.Exploding
+                }
+                BlackholePhase.Exploding => {
+                    let all_done: bool = true
+                    let i: u64 = 0u64
+                    while i < e.blackhole_chars.len() {
+                        let id: u32 = e.blackhole_chars[i]
+                        let has_path: bool = ctx.arena[id.to_u64()].motion.active_path is .Some(_)
+                        let has_scene: bool = ctx.arena[id.to_u64()].animation.active_scene is .Some(_)
+                        if has_path || has_scene {
+                            all_done = false
+                            break
+                        }
+                        i += 1u64
+                    }
+                    if all_done {
+                        if !blackhole_explode(mut e, mut ctx) { return .None }
+                        e.phase = BlackholePhase.Complete
+                    }
+                }
+                BlackholePhase.Complete => {}
+            }
+            EngineCtx.update<Blackhole>(mut ctx, mut e)
+            return .Some(ctx.frame())
+        }
+        .None
+    }
+}
+
+test "blackhole defaults and first frame render" {
+    let cfg = BlackholeConfig.default()
+    assert cfg.blackhole_color.rgb_ints() == (255u8, 255u8, 255u8)
+    assert cfg.star_colors.len() == 6u64
+    assert cfg.final_gradient_stops.len() == 3u64
+    assert cfg.final_gradient_steps.len() == 1u64 && cfg.final_gradient_steps[0] == 9i64
+    assert cfg.final_gradient_direction is GradientDirection.Diagonal
+    let tcfg = TerminalConfig.default()
+    tcfg.ignore_terminal_dimensions = true
+    let ctx_opt = EngineCtx.parse("hi", tcfg, 80i64, 24i64, Rng.seeded(42u64))
+    let ctx = match ctx_opt { .Some(c) => c, .None => return }
+    let eff = Blackhole.new(cfg)
+    match eff.build(mut ctx) { .Some(_) => assert false, .None => {} }
+    match eff.next_frame(mut ctx) {
+        .Some(frame) => assert frame.contains("38;2;"),
+        .None => assert false,
+    }
+}

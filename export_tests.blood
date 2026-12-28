@@ -1,0 +1,115 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Tests for the standalone HTML player exporter.
+namespace ttfx
+
+test "escape_html escapes markup and preserves utf8" {
+    assert escape_html("a<b>&\"'") == "a&lt;b&gt;&amp;&quot;&#39;"
+    assert escape_html("plain λ 漢字") == "plain λ 漢字"
+    assert escape_html("") == ""
+}
+
+test "frames blob has deterministic length-prefixed base64" {
+    // 2-byte little-endian prefix 02 00 00 00 followed by "hi" -> "AgAAAGhp".
+    let one: Vec<str> = ["hi"].to_vec()
+    assert encode_frames_blob(one) == "AgAAAGhp"
+    let empty: Vec<str> = []
+    assert encode_frames_blob(empty.clone()) == ""
+}
+
+test "frames blob round trips empty, unicode, nul and ansi content" {
+    let frames: Vec<str> = [
+        "",
+        "plain text\nsecond line",
+        "\x1b[38;2;255;144;72mhi\x1b[0m",
+        "λ 漢字 🚀",
+        "a\x00b",
+    ].to_vec()
+    let packed: str = encode_frames_blob(frames.clone())
+    let decoded: Option<Vec<str>> = decode_frames_blob(packed)
+    match decoded {
+        .Some(out) => {
+            assert out.len() == frames.len()
+            let i: u64 = 0u64
+            while i < frames.len() {
+                assert out[i] == frames[i]
+                i += 1u64
+            }
+        }
+        .None => assert false,
+    }
+    assert decode_frames_blob("").is_some()
+    match decode_frames_blob("") {
+        .Some(out) => assert out.len() == 0u64,
+        .None => assert false,
+    }
+    // Malformed base64, truncated prefix, bad UTF-8 and trailing garbage are rejected.
+    assert decode_frames_blob("!!!not-base64!!!") is .None
+    assert decode_frames_blob("AwAA") is .None
+    assert decode_frames_blob("////") is .None
+    assert decode_frames_blob("AgAAAGhpAA==") is .None
+}
+
+test "export html is standalone and escapes title" {
+    let frames: Vec<str> = ["\x1b[31mred\x1b[0m", "plain-frame-marker"].to_vec()
+    let html: str = export_html("Demo <&> \"clip\" 'q'", 30i64, 80i64, 24i64, frames.clone())
+    assert html.starts_with("<!doctype html>\n<html lang=\"en\">")
+    assert html.ends_with("</html>\n")
+    assert html.contains("<title>Demo &lt;&amp;&gt; &quot;clip&quot; &#39;q&#39;</title>")
+    assert html.contains("<h1 class=\"title\" id=\"title\">Demo &lt;&amp;&gt; &quot;clip&quot; &#39;q&#39;</h1>")
+    assert html.contains("data-fps=\"30\" data-width=\"80\" data-height=\"24\"")
+    assert html.contains("id=\"playBtn\"")
+    assert html.contains("id=\"restartBtn\"")
+    assert html.contains("id=\"loopChk\"")
+    assert html.contains("id=\"speedSel\"")
+    assert html.contains("prefers-reduced-motion")
+    assert html.contains("id=\"ttfx-data\" type=\"application/octet-stream\"")
+    assert html.contains("TextDecoder")
+    assert html.contains("atob")
+    // Frame bytes only appear base64-encoded, never raw.
+    assert !html.contains("plain-frame-marker")
+    assert !html.contains("\x1b[31mred")
+    assert html.contains(encode_frames_blob(frames))
+    // No external resources: no src/href/url()/import/@font-face.
+    assert !html.contains("<link")
+    assert !html.contains("src=\"http")
+    assert !html.contains("url(")
+    assert !html.contains("@import")
+}
+
+test "export html does not inject frame or title payloads as html" {
+    let evil: str = "</script><script>alert(1)</script><img src=x onerror=alert(2)>"
+    let frames: Vec<str> = [evil.clone()].to_vec()
+    let html: str = export_html(evil.clone(), 60i64, 80i64, 24i64, frames)
+    assert !html.contains("alert(1)</script>")
+    assert !html.contains("<img src=x")
+    assert !html.contains("<script>alert")
+    assert html.contains("&lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt;&lt;img src=x onerror=alert(2)&gt;")
+    // Only the exporter's own script tags exist.
+    assert std.text.count(html, "<script") == 2u64
+    assert std.text.count(html, "</script>") == 2u64
+    // Frame content is embedded strictly as base64 of the packed blob.
+    let blob: str = encode_frames_blob(["</script><script>alert(1)</script><img src=x onerror=alert(2)>"].to_vec())
+    let needle: str = "<script id=\"ttfx-data\" type=\"application/octet-stream\">$blob</script>"
+    assert html.contains(needle)
+}
+
+test "export html handles bad fps and dimensions and empty frames" {
+    let empty: Vec<str> = []
+    let html: str = export_html("Empty", 0i64, 0i64, -5i64, empty)
+    assert html.contains("data-fps=\"60\" data-width=\"80\" data-height=\"24\"")
+    assert html.contains("60 FPS")
+    assert html.contains("80 × 24")
+    assert html.contains("<script id=\"ttfx-data\" type=\"application/octet-stream\"></script>")
+    assert !html.contains("data-fps=\"undefined\"")
+    assert !html.contains("NaN FPS")
+    let negative_fps: str = export_html("Neg", -30i64, 120i64, 40i64, empty.clone())
+    assert negative_fps.contains("data-fps=\"60\" data-width=\"120\" data-height=\"40\"")
+}
+
+test "export_html_recording aliases export_html" {
+    let frames: Vec<str> = ["one", "two"].to_vec()
+    let a: str = export_html("Alias", 24i64, 80i64, 24i64, frames)
+    let b: str = export_html_recording("Alias", 24i64, 80i64, 24i64, ["one", "two"].to_vec())
+    assert a == b
+}

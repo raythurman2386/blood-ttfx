@@ -1,0 +1,5 @@
+a
+
+
+b with trailing spaces   
+  leading

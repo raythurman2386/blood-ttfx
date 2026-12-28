@@ -1,0 +1,231 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Coordinate and geometry math ported from ttfx `utils/geometry.rs` (MIT).
+/// 1-based canvas coordinates: column grows right, row grows up (origin bottom-left).
+namespace ttfx
+
+@derive(Copy, std.Eq, std.Ord, std.Hash, std.Show)
+pub struct Coord {
+    pub column: i64
+    pub row: i64
+}
+
+pub fn Coord.new(column: i64, row: i64) -> Coord {
+    Coord { column, row }
+}
+
+/// find_coords_on_circle: coords_limit 0 -> round(2*pi*r); x offset from the
+/// origin is doubled for cell aspect; every point rounded (banker's).
+pub fn find_coords_on_circle(origin: Coord, radius: i64, coords_limit: i64, unique: bool) -> Vec<Coord> {
+    let points: Vec<Coord> = []
+    if radius == 0i64 { return points }
+    let limit: i64 = if coords_limit == 0i64 {
+        round_half_even(2.0 * std.f64.PI * radius.to_f64())
+    } else {
+        coords_limit
+    }
+    let seen: Vec<Coord> = []
+    let angle_step: f64 = 2.0 * std.f64.PI / limit.to_f64()
+    let i: i64 = 0i64
+    while i < limit {
+        let angle: f64 = angle_step * i.to_f64()
+        let x: f64 = origin.column.to_f64() + radius.to_f64() * angle.cos()
+        let x_diff: f64 = x - origin.column.to_f64()
+        x += x_diff
+        let y: f64 = origin.row.to_f64() + radius.to_f64() * angle.sin()
+        let point = Coord.new(round_half_even(x), round_half_even(y))
+        let keep = true
+        if unique && limit > 1i64 {
+            let j: u64 = 0u64
+            while j < seen.len() {
+                if seen[j] == point { keep = false; break }
+                j += 1u64
+            }
+            if keep { seen.push(point) }
+        }
+        if keep { points.push(point) }
+        i += 1i64
+    }
+    points
+}
+
+/// find_coords_in_circle: actually an ellipse (a = diameter, b = diameter/2);
+/// int() truncation on the y offset, faithfully.
+pub fn find_coords_in_circle(center: Coord, diameter: i64) -> Vec<Coord> {
+    let coords: Vec<Coord> = []
+    if diameter == 0i64 { return coords }
+    let h: i64 = center.column
+    let k: i64 = center.row
+    let a_squared: f64 = diameter.to_f64().pow(2.0)
+    let b_squared: f64 = (diameter.to_f64() / 2.0).pow(2.0)
+    let x: i64 = h - diameter
+    while x <= h + diameter {
+        let x_component: f64 = (x - h).to_f64().pow(2.0) / a_squared
+        let max_y_offset: i64 = (b_squared * (1.0 - x_component)).pow(0.5).to_i64()
+        let y: i64 = k - max_y_offset
+        while y <= k + max_y_offset {
+            coords.push(Coord.new(x, y))
+            y += 1i64
+        }
+        x += 1i64
+    }
+    coords
+}
+
+/// Reference-name alias for callers that stream the circle cells
+/// (`spotlights`); column-major order and contents match `find_coords_in_circle`.
+pub fn coords_in_circle(center: Coord, diameter: i64) -> Vec<Coord> {
+    find_coords_in_circle(center, diameter)
+}
+
+/// find_coords_in_rect: full (2d+1)^2 block, empty for distance 0.
+pub fn find_coords_in_rect(origin: Coord, distance: i64) -> Vec<Coord> {
+    let coords: Vec<Coord> = []
+    if distance == 0i64 { return coords }
+    let column: i64 = origin.column - distance
+    while column <= origin.column + distance {
+        let row: i64 = origin.row - distance
+        while row <= origin.row + distance {
+            coords.push(Coord.new(column, row))
+            row += 1i64
+        }
+        column += 1i64
+    }
+    coords
+}
+
+/// find_coords_on_rect: perimeter only; empty if either half-dimension is 0.
+pub fn find_coords_on_rect(origin: Coord, half_width: i64, half_height: i64) -> Vec<Coord> {
+    let coords: Vec<Coord> = []
+    if half_width == 0i64 || half_height == 0i64 { return coords }
+    let column: i64 = origin.column - half_width
+    while column <= origin.column + half_width {
+        if column == origin.column - half_width || column == origin.column + half_width {
+            let row: i64 = origin.row - half_height
+            while row <= origin.row + half_height {
+                coords.push(Coord.new(column, row))
+                row += 1i64
+            }
+        } else {
+            coords.push(Coord.new(column, origin.row - half_height))
+            coords.push(Coord.new(column, origin.row + half_height))
+        }
+        column += 1i64
+    }
+    coords
+}
+
+/// extrapolate_along_ray: NON-doubled line length, lerp past the target, round.
+pub fn extrapolate_along_ray(origin: Coord, target: Coord, offset_from_target: f64) -> Coord {
+    let base: f64 = find_length_of_line(origin, target, false)
+    let total_distance: f64 = base + offset_from_target
+    if total_distance == 0.0 || origin == target { return target }
+    let t: f64 = total_distance / base
+    let next_column: f64 = (1.0 - t) * origin.column.to_f64() + t * target.column.to_f64()
+    let next_row: f64 = (1.0 - t) * origin.row.to_f64() + t * target.row.to_f64()
+    Coord.new(round_half_even(next_column), round_half_even(next_row))
+}
+
+@derive(Copy)
+priv struct FloatPoint {
+    column: f64
+    row: f64
+}
+
+priv fn FloatPoint.interpolate(p: FloatPoint, other: FloatPoint, t: f64) -> FloatPoint {
+    FloatPoint {
+        column: (1.0 - t) * p.column + t * other.column,
+        row: (1.0 - t) * p.row + t * other.row,
+    }
+}
+
+/// find_coord_on_bezier_curve: recursive De Casteljau of arbitrary degree with
+/// float intermediates, rounded only at the end.
+pub fn find_coord_on_bezier_curve(start: Coord, control: [Coord], end: Coord, t: f64) -> Coord {
+    if control.len() == 0u64 {
+        return find_coord_on_line(start, end, t)
+    }
+    let p0 = FloatPoint { column: start.column.to_f64(), row: start.row.to_f64() }
+    let pn = FloatPoint { column: end.column.to_f64(), row: end.row.to_f64() }
+    if control.len() == 1u64 {
+        let c = FloatPoint { column: control[0].column.to_f64(), row: control[0].row.to_f64() }
+        let point = p0.interpolate(c, t).interpolate(c.interpolate(pn, t), t)
+        return Coord.new(round_half_even(point.column), round_half_even(point.row))
+    }
+    let points: Vec<FloatPoint> = Vec.with_capacity<FloatPoint>(control.len() + 2u64)
+    points.push(p0)
+    let ci: u64 = 0u64
+    while ci < control.len() {
+        points.push(FloatPoint { column: control[ci].column.to_f64(), row: control[ci].row.to_f64() })
+        ci += 1u64
+    }
+    points.push(pn)
+    let remaining: u64 = points.len()
+    while remaining > 1u64 {
+        let i: u64 = 0u64
+        while i < remaining - 1u64 {
+            points[i] = points[i].interpolate(points[i + 1u64], t)
+            i += 1u64
+        }
+        remaining -= 1u64
+    }
+    Coord.new(round_half_even(points[0].column), round_half_even(points[0].row))
+}
+
+/// find_coord_on_line: lerp + round.
+pub fn find_coord_on_line(start: Coord, end: Coord, t: f64) -> Coord {
+    let x: f64 = (1.0 - t) * start.column.to_f64() + t * end.column.to_f64()
+    let y: f64 = (1.0 - t) * start.row.to_f64() + t * end.row.to_f64()
+    Coord.new(round_half_even(x), round_half_even(y))
+}
+
+/// find_length_of_bezier_curve: 10-sample polyline that stops at t=0.9 — the
+/// final t=0.9..1.0 span is deliberately (faithfully) omitted.
+pub fn find_length_of_bezier_curve(start: Coord, control: [Coord], end: Coord) -> f64 {
+    let length: f64 = 0.0
+    let prev_coord: Coord = start
+    let ti: i64 = 1i64
+    while ti < 10i64 {
+        let coord: Coord = find_coord_on_bezier_curve(start, control, end, ti.to_f64() / 10.0)
+        length += find_length_of_line(prev_coord, coord, true)
+        prev_coord = coord
+        ti += 1i64
+    }
+    length
+}
+
+/// find_length_of_line: hypot, with the row delta doubled when requested.
+pub fn find_length_of_line(coord1: Coord, coord2: Coord, double_row_diff: bool) -> f64 {
+    let column_diff: f64 = (coord2.column - coord1.column).to_f64()
+    let row_diff: f64 = (coord2.row - coord1.row).to_f64()
+    if double_row_diff {
+        std.f64.hypot(column_diff, 2.0 * row_diff)
+    } else {
+        std.f64.hypot(column_diff, row_diff)
+    }
+}
+
+/// find_normalized_distance_from_center: rejects out-of-rectangle coords.
+pub fn find_normalized_distance_from_center(
+    bottom: i64,
+    top: i64,
+    left: i64,
+    right_in: i64,
+    other_coord: Coord,
+) -> Option<f64> {
+    let y_offset: i64 = bottom - 1i64
+    let x_offset: i64 = left - 1i64
+    let right: i64 = right_in - x_offset
+    let top_adj: i64 = top - y_offset
+    let center_x: f64 = right.to_f64() / 2.0
+    let center_y: f64 = top_adj.to_f64() / 2.0
+    let col: i64 = other_coord.column - x_offset
+    let row: i64 = other_coord.row - y_offset
+    if col < left - x_offset || col > right || row < bottom - y_offset || row > top_adj {
+        return .None
+    }
+    let max_distance: f64 = (right.to_f64().pow(2.0) + (top_adj * 2i64).to_f64().pow(2.0)).pow(0.5)
+    let distance: f64 = ((col.to_f64() - center_x).pow(2.0)
+        + ((row.to_f64() - center_y) * 2.0).pow(2.0)).pow(0.5)
+    return .Some(distance / (max_distance / 2.0))
+}

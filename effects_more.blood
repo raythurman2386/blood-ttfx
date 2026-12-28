@@ -1,0 +1,441 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// sweep and decrypt, ported from ttfx legacy `src/effects/{sweep,decrypt}.rs` (MIT).
+namespace ttfx
+
+// ------------------------------------------------------------------ sweep
+
+pub struct SweepConfig {
+    pub sweep_symbols: Vec<str>
+    pub first_sweep_direction: CharacterGroup
+    pub second_sweep_direction: CharacterGroup
+    pub final_gradient_stops: Vec<Color>
+    pub final_gradient_steps: Vec<i64>
+    pub final_gradient_direction: GradientDirection
+}
+
+pub fn SweepConfig.default() -> SweepConfig {
+    let symbols: Vec<str> = ["█", "▓", "▒", "░"].to_vec()
+    let stops: Vec<Color> = []
+    stops.push(hex_or("8A008A"))
+    stops.push(hex_or("00D1FF"))
+    stops.push(hex_or("ffffff"))
+    SweepConfig {
+        sweep_symbols: symbols,
+        first_sweep_direction: CharacterGroup.ColumnRightToLeft,
+        second_sweep_direction: CharacterGroup.ColumnLeftToRight,
+        final_gradient_stops: stops,
+        final_gradient_steps: [8i64].to_vec(),
+        final_gradient_direction: GradientDirection.Vertical,
+    }
+}
+
+pub struct Sweep {
+    pub config: SweepConfig
+    dynamic_second_sweep_palette: Vec<Color>
+    complete: bool
+    first_phase: bool
+    easer: SequenceEaser<Vec<u32>>
+    groups_second_sweep: Vec<Vec<u32>>
+}
+
+pub fn Sweep.new(config: SweepConfig) -> Sweep {
+    let empty_seq: Vec<Vec<u32>> = []
+    Sweep {
+        config: config.clone(),
+        dynamic_second_sweep_palette: [],
+        complete: false,
+        first_phase: true,
+        easer: SequenceEaser.new<Vec<u32>>(empty_seq, Easing.Linear, 100i64),
+        groups_second_sweep: [],
+    }
+}
+
+impl Effect for Sweep {
+    fn build(mut e: Sweep, mut ctx: EngineCtx) -> Option<EngineError> {
+        let cfg: SweepConfig = e.config.clone()
+        let final_fg_gradient: Gradient = match Gradient.new(cfg.final_gradient_stops, cfg.final_gradient_steps, false, false) {
+            .Some(g) => g, .None => return error_other("invalid final gradient"),
+        }
+        let mapping: CoordColorMap = match final_fg_gradient.build_coordinate_color_mapping(
+            ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left, ctx.canvas.text_right,
+            cfg.final_gradient_direction,
+        ) {
+            .Some(m) => m, .None => return error_other("invalid gradient mapping"),
+        }
+        let shades_of_gray: Vec<Color> = [hex_or("A0A0A0"), hex_or("808080"), hex_or("404040"), hex_or("202020"), hex_or("101010")].to_vec()
+        let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        if dynamic {
+            let characters: Vec<u32> = ctx.get_characters(CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight)
+            let ci: u64 = 0u64
+            while ci < characters.len() {
+                let id: u32 = characters[ci]
+                match ctx.arena[id.to_u64()].animation.input_fg_color {
+                    .Some(fg) => e.dynamic_second_sweep_palette.push(fg),
+                    .None => {},
+                }
+                match ctx.arena[id.to_u64()].animation.input_bg_color {
+                    .Some(bg) => e.dynamic_second_sweep_palette.push(bg),
+                    .None => {},
+                }
+                ci += 1u64
+            }
+            if e.dynamic_second_sweep_palette.len() == 0u64 {
+                e.dynamic_second_sweep_palette = final_fg_gradient.spectrum.clone()
+            }
+        }
+        let fills_filter: CharacterFilter = CharacterFilter {
+            input_chars: true, inner_fill_chars: true, outer_fill_chars: true, added_chars: false,
+        }
+        let characters: Vec<u32> = ctx.get_characters(fills_filter, CharacterSort.TopToBottomLeftToRight)
+        let gray_mid: Color = hex_or("808080")
+        let black: Color = hex_or("000000")
+        let ci: u64 = 0u64
+        while ci < characters.len() {
+            let id: u32 = characters[ci]
+            let is_fill: bool = ctx.arena[id.to_u64()].is_fill_character
+            let input_fg: Option<Color> = ctx.arena[id.to_u64()].animation.input_fg_color
+            let input_bg: Option<Color> = ctx.arena[id.to_u64()].animation.input_bg_color
+            let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+            let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
+            let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+            let stored_final: ColorPair = ColorPair.default()
+            if !is_fill {
+                let final_colors: ColorPair = if dynamic {
+                    ColorPair.new(input_fg, input_bg)
+                } else {
+                    match mapping.get(input_coord) { .Some(c) => ColorPair.new(.Some(c), .None), .None => return error_other("missing gradient coordinate") }
+                }
+                stored_final = final_colors
+            }
+            let _ = ctx.new_scene(id, false, .None, .None, "initial_sweep", uses_pre)
+            let symbols: Vec<str> = cfg.sweep_symbols.clone()
+            let si: u64 = 0u64
+            while si < symbols.len() {
+                let rng: Rng = ctx.rng
+                let pick: u64 = rng.choice_index(shades_of_gray.len())
+                ctx.rng = rng
+                let color: Color = shades_of_gray[pick]
+                let params: VisualParams = color_pair_params(ColorPair.new(.Some(color), .None))
+                let _ = ctx.add_frame(id, "initial_sweep", symbols[si].clone(), 5i64, params)
+                si += 1u64
+            }
+            let params_mid: VisualParams = color_pair_params(ColorPair.new(.Some(gray_mid), .None))
+            let _ = ctx.add_frame(id, "initial_sweep", input_symbol.clone(), 1i64, params_mid)
+            let _ = ctx.new_scene(id, false, .None, .None, "second_sweep", uses_pre)
+            si = 0u64
+            while si < symbols.len() {
+                let rng: Rng = ctx.rng
+                let color: Color = if dynamic {
+                    let pick: u64 = rng.choice_index(e.dynamic_second_sweep_palette.len())
+                    e.dynamic_second_sweep_palette[pick]
+                } else {
+                    let pick: u64 = rng.choice_index(final_fg_gradient.spectrum.len())
+                    final_fg_gradient.spectrum[pick]
+                }
+                ctx.rng = rng
+                let params: VisualParams = color_pair_params(ColorPair.new(.Some(color), .None))
+                let _ = ctx.add_frame(id, "second_sweep", symbols[si].clone(), 5i64, params)
+                si += 1u64
+            }
+            let final_colors: ColorPair = if !is_fill {
+                stored_final
+            } else if dynamic {
+                ColorPair.default()
+            } else {
+                ColorPair.new(.Some(black), .None)
+            }
+            let params_final: VisualParams = color_pair_params(final_colors)
+            let _ = ctx.add_frame(id, "second_sweep", input_symbol.clone(), 1i64, params_final)
+            ci += 1u64
+        }
+        let groups_first: Vec<Vec<u32>> = ctx.get_characters_grouped(fills_filter, cfg.first_sweep_direction)
+        e.easer = SequenceEaser.new<Vec<u32>>(groups_first, Easing.InOutCirc, 100i64)
+        e.groups_second_sweep = ctx.get_characters_grouped(fills_filter, cfg.second_sweep_direction)
+        .None
+    }
+
+    fn next_frame(mut e: Sweep, mut ctx: EngineCtx) -> Option<str> {
+        if ctx.active_characters.len() > 0u64 || !e.complete {
+            let step: SequenceStep = e.easer.step()
+            let gi: u64 = step.added_from
+            while gi < step.added_to {
+                let group_len: u64 = e.easer.sequence[gi].len()
+                if e.first_phase {
+                    let k: u64 = 0u64
+                    while k < group_len {
+                        ctx.set_character_visibility(e.easer.sequence[gi][k], true)
+                        k += 1u64
+                    }
+                }
+                let scene_id: str = if e.first_phase { "initial_sweep" } else { "second_sweep" }
+                let k: u64 = 0u64
+                while k < group_len {
+                    let id: u32 = e.easer.sequence[gi][k]
+                    EngineCtx.activate_scene<Sweep>(mut ctx, mut e, id, scene_id)
+                    k += 1u64
+                }
+                k = 0u64
+                while k < group_len {
+                    let id: u32 = e.easer.sequence[gi][k]
+                    ctx.active_insert(id)
+                    k += 1u64
+                }
+                gi += 1u64
+            }
+            let easer_complete: bool = e.easer.is_complete()
+            if easer_complete && e.first_phase {
+                e.easer.sequence = e.groups_second_sweep.clone()
+                e.easer.reset()
+                e.first_phase = false
+            } else if easer_complete && !e.first_phase {
+                e.complete = true
+            }
+            EngineCtx.update<Sweep>(mut ctx, mut e)
+            return .Some(ctx.frame())
+        }
+        .None
+    }
+}
+
+// ------------------------------------------------------------------ decrypt
+
+pub struct DecryptConfig {
+    pub typing_speed: i64
+    pub ciphertext_colors: Vec<Color>
+    pub final_gradient_stops: Vec<Color>
+    pub final_gradient_steps: Vec<i64>
+    pub final_gradient_direction: GradientDirection
+}
+
+pub fn DecryptConfig.default() -> DecryptConfig {
+    let cts: Vec<Color> = []
+    cts.push(hex_or("008000"))
+    cts.push(hex_or("00cb00"))
+    cts.push(hex_or("00ff00"))
+    DecryptConfig {
+        typing_speed: 2i64,
+        ciphertext_colors: cts,
+        final_gradient_stops: [hex_or("eda000")].to_vec(),
+        final_gradient_steps: [12i64].to_vec(),
+        final_gradient_direction: GradientDirection.Vertical,
+    }
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub enum DecryptPhase { Typing, Decrypting }
+
+pub struct Decrypt {
+    pub config: DecryptConfig
+    typing_pending_chars: Vec<u32>
+    decrypting_pending_chars: Vec<u32>
+    phase: DecryptPhase
+    encrypted_symbols: Vec<str>
+}
+
+pub fn Decrypt.new(config: DecryptConfig) -> Decrypt {
+    let symbols: Vec<str> = []
+    let n: u32 = 33u32
+    while n < 127u32 { symbols.push(std.text.from_scalar(n)); n += 1u32 }
+    n = 9608u32
+    while n < 9632u32 { symbols.push(std.text.from_scalar(n)); n += 1u32 }
+    n = 9472u32
+    while n < 9599u32 { symbols.push(std.text.from_scalar(n)); n += 1u32 }
+    n = 174u32
+    while n < 452u32 { symbols.push(std.text.from_scalar(n)); n += 1u32 }
+    Decrypt {
+        config: config.clone(),
+        typing_pending_chars: [], decrypting_pending_chars: [],
+        phase: DecryptPhase.Typing, encrypted_symbols: symbols,
+    }
+}
+
+fn rng_pick_color(mut ctx: EngineCtx, colors: [Color]) -> Color {
+    let rng: Rng = ctx.rng
+    let idx: u64 = rng.choice_index(colors.len())
+    ctx.rng = rng
+    colors[idx]
+}
+
+fn rng_pick_symbol(mut ctx: EngineCtx, symbols: [str]) -> str {
+    let rng: Rng = ctx.rng
+    let idx: u64 = rng.choice_index(symbols.len())
+    ctx.rng = rng
+    symbols[idx].clone()
+}
+
+fn decrypt_make_scenes(
+    mut ctx: EngineCtx, id: u32, cfg: DecryptConfig, symbols: [str], final_store: [Option<ColorPair>],
+) -> bool {
+    let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+    let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
+    let input_fg: Option<Color> = ctx.arena[id.to_u64()].animation.input_fg_color
+    let input_bg: Option<Color> = ctx.arena[id.to_u64()].animation.input_bg_color
+    let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+    let _ = ctx.new_scene(id, false, .None, .None, "fast_decrypt", uses_pre)
+    let color: Color = rng_pick_color(mut ctx, cfg.ciphertext_colors)
+    let k: i64 = 0i64
+    while k < 80i64 {
+        let symbol: str = rng_pick_symbol(mut ctx, symbols)
+        let params: VisualParams = color_pair_params(ColorPair.new(.Some(color), .None))
+        let _ = ctx.add_frame(id, "fast_decrypt", symbol, 2i64, params)
+        k += 1i64
+    }
+    let _ = ctx.new_scene(id, false, .None, .None, "slow_decrypt", uses_pre)
+    let rng0: Rng = ctx.rng
+    let slow_count: i64 = rng0.randint(1i64, 15i64)
+    ctx.rng = rng0
+    k = 0i64
+    while k < slow_count {
+        let symbol: str = rng_pick_symbol(mut ctx, symbols)
+        let rng2: Rng = ctx.rng
+        let roll: i64 = rng2.randint(0i64, 100i64)
+        let duration: i64 = if roll <= 30i64 { rng2.randrange(35i64, 60i64) } else { rng2.randrange(3i64, 6i64) }
+        ctx.rng = rng2
+        let params: VisualParams = color_pair_params(ColorPair.new(.Some(color), .None))
+        let _ = ctx.add_frame(id, "slow_decrypt", symbol, duration, params)
+        k += 1i64
+    }
+    let _ = ctx.new_scene(id, false, .None, .None, "discovered", uses_pre)
+    let white: Color = hex_or("ffffff")
+    if dynamic {
+        let fg_colors: Vec<Color> = match input_fg {
+            .Some(c) => match Gradient.with_steps([white, c], 10i64, false) { .Some(g) => g.spectrum, .None => return false },
+            .None => [],
+        }
+        let bg_colors: Vec<Color> = match input_bg {
+            .Some(c) => match Gradient.with_steps([white, c], 10i64, false) { .Some(g) => g.spectrum, .None => return false },
+            .None => [],
+        }
+        if fg_colors.len() > 0u64 || bg_colors.len() > 0u64 {
+            let one: Vec<str> = [input_symbol.clone()].to_vec()
+            if !ctx.apply_gradient(id, "discovered", one, 5i64, fg_colors, bg_colors) { return false }
+        } else {
+            let params: VisualParams = color_pair_params(ColorPair.default())
+            let _ = ctx.add_frame(id, "discovered", input_symbol.clone(), 5i64, params)
+        }
+    } else {
+        let final_fg: Color = match final_store[id.to_u64()] {
+            .Some(p) => match p.fg_color { .Some(c) => c, .None => return false },
+            .None => return false,
+        }
+        let discovered_gradient: Gradient = match Gradient.with_steps([white, final_fg], 10i64, false) {
+            .Some(g) => g, .None => return false,
+        }
+        let one: Vec<str> = [input_symbol.clone()].to_vec()
+        if !ctx.apply_gradient(id, "discovered", one, 5i64, discovered_gradient.spectrum, []) { return false }
+    }
+    true
+}
+
+impl Effect for Decrypt {
+    fn build(mut e: Decrypt, mut ctx: EngineCtx) -> Option<EngineError> {
+        let cfg: DecryptConfig = e.config.clone()
+        let final_gradient: Gradient = match Gradient.new(cfg.final_gradient_stops, cfg.final_gradient_steps, false, false) {
+            .Some(g) => g, .None => return error_other("invalid final gradient"),
+        }
+        let mapping: CoordColorMap = match final_gradient.build_coordinate_color_mapping(
+            ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left, ctx.canvas.text_right,
+            cfg.final_gradient_direction,
+        ) {
+            .Some(m) => m, .None => return error_other("invalid gradient mapping"),
+        }
+        let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        let characters: Vec<u32> = ctx.get_characters(CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight)
+        let final_store: Vec<Option<ColorPair>> = Vec.filled<Option<ColorPair>>(ctx.arena.len(), .None)
+        let i: u64 = 0u64
+        while i < characters.len() {
+            let id: u32 = characters[i]
+            let final_colors: ColorPair = if dynamic {
+                ColorPair.new(ctx.arena[id.to_u64()].animation.input_fg_color, ctx.arena[id.to_u64()].animation.input_bg_color)
+            } else {
+                let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+                match mapping.get(input_coord) { .Some(c) => ColorPair.new(.Some(c), .None), .None => return error_other("missing gradient coordinate") }
+            }
+            final_store[id.to_u64()] = .Some(final_colors)
+            i += 1u64
+        }
+        // prepare_data_for_type_effect
+        let typing_chars: Vec<u32> = characters.clone()
+        let blocks: Vec<str> = ["▉", "▓", "▒", "░"].to_vec()
+        i = 0u64
+        while i < typing_chars.len() {
+            let id: u32 = typing_chars[i]
+            let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+            let _ = ctx.new_scene(id, false, .None, .None, "typing", uses_pre)
+            let bi: u64 = 0u64
+            while bi < blocks.len() {
+                let color: Color = rng_pick_color(mut ctx, cfg.ciphertext_colors)
+                let params: VisualParams = color_pair_params(ColorPair.new(.Some(color), .None))
+                let _ = ctx.add_frame(id, "typing", blocks[bi].clone(), 2i64, params)
+                bi += 1u64
+            }
+            let symbol: str = rng_pick_symbol(mut ctx, e.encrypted_symbols)
+            let color: Color = rng_pick_color(mut ctx, cfg.ciphertext_colors)
+            let params: VisualParams = color_pair_params(ColorPair.new(.Some(color), .None))
+            let _ = ctx.add_frame(id, "typing", symbol, 1i64, params)
+            e.typing_pending_chars.push(id)
+            i += 1u64
+        }
+        // prepare_data_for_decrypt_effect
+        let decrypt_chars: Vec<u32> = characters.clone()
+        i = 0u64
+        while i < decrypt_chars.len() {
+            let id: u32 = decrypt_chars[i]
+            if !decrypt_make_scenes(mut ctx, id, e.config, e.encrypted_symbols, final_store) {
+                return error_other("could not build decrypt scenes")
+            }
+            if !ctx.register_event(id, Event.SceneComplete, CallerKey.Scene("fast_decrypt"), EventAction.ActivateScene("slow_decrypt")) {
+                return error_other("register_event failed")
+            }
+            if !ctx.register_event(id, Event.SceneComplete, CallerKey.Scene("slow_decrypt"), EventAction.ActivateScene("discovered")) {
+                return error_other("register_event failed")
+            }
+            EngineCtx.activate_scene<Decrypt>(mut ctx, mut e, id, "fast_decrypt")
+            e.decrypting_pending_chars.push(id)
+            i += 1u64
+        }
+        .None
+    }
+
+    fn next_frame(mut e: Decrypt, mut ctx: EngineCtx) -> Option<str> {
+        if e.phase is DecryptPhase.Typing {
+            if e.typing_pending_chars.len() > 0u64 || ctx.active_characters.len() > 0u64 {
+                let rng: Rng = ctx.rng
+                let roll: i64 = rng.randint(0i64, 100i64)
+                ctx.rng = rng
+                if e.typing_pending_chars.len() > 0u64 && roll <= 75i64 {
+                    let n: i64 = 0i64
+                    while n < e.config.typing_speed {
+                        if e.typing_pending_chars.len() > 0u64 {
+                            let next_character: u32 = e.typing_pending_chars.remove(0u64) ?? 0u32
+                            ctx.set_character_visibility(next_character, true)
+                            EngineCtx.activate_scene<Decrypt>(mut ctx, mut e, next_character, "typing")
+                            ctx.active_insert(next_character)
+                        }
+                        n += 1i64
+                    }
+                }
+                EngineCtx.update<Decrypt>(mut ctx, mut e)
+                return .Some(ctx.frame())
+            }
+            ctx.active_clear()
+            ctx.active_extend(e.decrypting_pending_chars.clone())
+            let active: Vec<u32> = ctx.active_characters.clone()
+            let i: u64 = 0u64
+            while i < active.len() {
+                EngineCtx.activate_scene<Decrypt>(mut ctx, mut e, active[i], "fast_decrypt")
+                i += 1u64
+            }
+            e.phase = DecryptPhase.Decrypting
+        }
+        if e.phase is DecryptPhase.Decrypting {
+            if ctx.active_characters.len() > 0u64 {
+                EngineCtx.update<Decrypt>(mut ctx, mut e)
+                return .Some(ctx.frame())
+            }
+            return .None
+        }
+        .None
+    }
+}

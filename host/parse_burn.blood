@@ -1,0 +1,160 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// CLI option parser for `ttfx burn` (manual clap-compatible parsing).
+namespace ttfx_cli
+
+priv fn burn_take_list(args: Vec<str>, start: u64) -> (Vec<str>, u64) {
+    let out: Vec<str> = []
+    let i: u64 = start
+    while i < args.len() {
+        let tok: str = args[i].clone()
+        if tok.len() > 1u64 && tok.byte(0u64) == 45u8 { break }
+        out.push(tok)
+        i += 1u64
+    }
+    (out, i)
+}
+
+priv fn burn_need_value(args: Vec<str>, i: u64) -> Option<(str, u64)> {
+    if i >= args.len() { return .None }
+    .Some((args[i].clone(), i + 1u64))
+}
+
+priv fn burn_parse_colors(vals: Vec<str>) -> Option<Vec<ttfx.Color>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<ttfx.Color> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_color_arg(vals[i].clone()) {
+            .Some(c) => out.push(c),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+priv fn burn_parse_steps(vals: Vec<str>) -> Option<Vec<i64>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<i64> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_positive_int(vals[i].clone()) {
+            .Some(v) => out.push(v),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+pub fn parse_burn_args(args: Vec<str>) -> Option<ttfx.BurnConfig> {
+    let cfg: ttfx.BurnConfig = ttfx.BurnConfig.default()
+    let seen_starting_color: bool = false
+    let seen_burn_colors: bool = false
+    let seen_smoke_chance: bool = false
+    let seen_final_gradient_stops: bool = false
+    let seen_final_gradient_steps: bool = false
+    let seen_final_gradient_direction: bool = false
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a == "--starting-color" {
+            if seen_starting_color { return .None }
+            match burn_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_color_arg(v) {
+                        .Some(c) => cfg.starting_color = c,
+                        .None => return .None,
+                    }
+                    seen_starting_color = true
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--burn-colors" {
+            let (vals, ni) = burn_take_list(args, i + 1u64)
+            match burn_parse_colors(vals) {
+                .Some(cs) => {
+                    if seen_burn_colors {
+                        let k: u64 = 0u64
+                        while k < cs.len() {
+                            cfg.burn_colors.push(cs[k])
+                            k += 1u64
+                        }
+                    } else {
+                        cfg.burn_colors = cs
+                        seen_burn_colors = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--smoke-chance" {
+            if seen_smoke_chance { return .None }
+            match burn_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_non_negative_ratio(v) {
+                        .Some(r) => cfg.smoke_chance = r,
+                        .None => return .None,
+                    }
+                    seen_smoke_chance = true
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--final-gradient-stops" {
+            let (vals, ni) = burn_take_list(args, i + 1u64)
+            match burn_parse_colors(vals) {
+                .Some(cs) => {
+                    if seen_final_gradient_stops {
+                        let k: u64 = 0u64
+                        while k < cs.len() {
+                            cfg.final_gradient_stops.push(cs[k])
+                            k += 1u64
+                        }
+                    } else {
+                        cfg.final_gradient_stops = cs
+                        seen_final_gradient_stops = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = burn_take_list(args, i + 1u64)
+            match burn_parse_steps(vals) {
+                .Some(ss) => {
+                    if seen_final_gradient_steps {
+                        let k: u64 = 0u64
+                        while k < ss.len() {
+                            cfg.final_gradient_steps.push(ss[k])
+                            k += 1u64
+                        }
+                    } else {
+                        cfg.final_gradient_steps = ss
+                        seen_final_gradient_steps = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--final-gradient-direction" {
+            if seen_final_gradient_direction { return .None }
+            match burn_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.GradientDirection.parse(v) {
+                        .Some(g) => cfg.final_gradient_direction = g,
+                        .None => return .None,
+                    }
+                    seen_final_gradient_direction = true
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else {
+            return .None
+        }
+    }
+    .Some(cfg)
+}

@@ -1,0 +1,262 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Self-contained CLI option parser for the `thunderstorm` effect.
+namespace ttfx_cli
+
+priv fn thunderstorm_cli_take_list(args: Vec<str>, start: u64) -> (Vec<str>, u64) {
+    let out: Vec<str> = []
+    let i: u64 = start
+    while i < args.len() {
+        let tok: str = args[i].clone()
+        if tok.len() > 1u64 && tok.byte(0u64) == 45u8 { break }
+        out.push(tok)
+        i += 1u64
+    }
+    (out, i)
+}
+
+priv fn thunderstorm_cli_need_value(args: Vec<str>, i: u64) -> Option<(str, u64)> {
+    if i >= args.len() { return .None }
+    .Some((args[i].clone(), i + 1u64))
+}
+
+priv fn thunderstorm_cli_parse_colors(vals: Vec<str>) -> Option<Vec<ttfx.Color>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<ttfx.Color> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_color_arg(vals[i].clone()) {
+            .Some(c) => out.push(c),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+priv fn thunderstorm_cli_parse_steps(vals: Vec<str>) -> Option<Vec<i64>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<i64> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_positive_int(vals[i].clone()) {
+            .Some(v) => out.push(v),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+priv fn thunderstorm_cli_parse_symbols(vals: Vec<str>) -> Option<Vec<str>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<str> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_symbol(vals[i].clone()) {
+            .Some(sym) => out.push(sym),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+priv fn thunderstorm_cli_append_symbols(mut dest: Vec<str>, src: Vec<str>) {
+    let i: u64 = 0u64
+    while i < src.len() { dest.push(src[i].clone()); i += 1u64 }
+}
+
+priv fn thunderstorm_cli_append_colors(mut dest: Vec<ttfx.Color>, src: Vec<ttfx.Color>) {
+    let i: u64 = 0u64
+    while i < src.len() { dest.push(src[i]); i += 1u64 }
+}
+
+priv fn thunderstorm_cli_append_steps(mut dest: Vec<i64>, src: Vec<i64>) {
+    let i: u64 = 0u64
+    while i < src.len() { dest.push(src[i]); i += 1u64 }
+}
+
+pub fn parse_thunderstorm_args(args: Vec<str>) -> Option<ttfx.ThunderstormConfig> {
+    let cfg: ttfx.ThunderstormConfig = ttfx.ThunderstormConfig.default()
+    let seen_lightning_color: bool = false
+    let seen_glowing_text_color: bool = false
+    let seen_text_glow_time: bool = false
+    let seen_raindrop_symbols: bool = false
+    let seen_spark_symbols: bool = false
+    let seen_spark_glow_color: bool = false
+    let seen_spark_glow_time: bool = false
+    let seen_storm_time: bool = false
+    let seen_final_gradient_stops: bool = false
+    let seen_final_gradient_steps: bool = false
+    let seen_final_gradient_frames: bool = false
+    let seen_final_gradient_direction: bool = false
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a == "--lightning-color" {
+            if seen_lightning_color { return .None }
+            seen_lightning_color = true
+            match thunderstorm_cli_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_color_arg(v) {
+                        .Some(c) => cfg.lightning_color = c,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--glowing-text-color" {
+            if seen_glowing_text_color { return .None }
+            seen_glowing_text_color = true
+            match thunderstorm_cli_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_color_arg(v) {
+                        .Some(c) => cfg.glowing_text_color = c,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--text-glow-time" {
+            if seen_text_glow_time { return .None }
+            seen_text_glow_time = true
+            match thunderstorm_cli_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_positive_int(v) {
+                        .Some(n) => cfg.text_glow_time = n,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--raindrop-symbols" {
+            let (vals, ni) = thunderstorm_cli_take_list(args, i + 1u64)
+            match thunderstorm_cli_parse_symbols(vals) {
+                .Some(v) => {
+                    if seen_raindrop_symbols {
+                        thunderstorm_cli_append_symbols(mut cfg.raindrop_symbols, v)
+                    } else {
+                        cfg.raindrop_symbols = v
+                        seen_raindrop_symbols = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--spark-symbols" {
+            let (vals, ni) = thunderstorm_cli_take_list(args, i + 1u64)
+            match thunderstorm_cli_parse_symbols(vals) {
+                .Some(v) => {
+                    if seen_spark_symbols {
+                        thunderstorm_cli_append_symbols(mut cfg.spark_symbols, v)
+                    } else {
+                        cfg.spark_symbols = v
+                        seen_spark_symbols = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--spark-glow-color" {
+            if seen_spark_glow_color { return .None }
+            seen_spark_glow_color = true
+            match thunderstorm_cli_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_color_arg(v) {
+                        .Some(c) => cfg.spark_glow_color = c,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--spark-glow-time" {
+            if seen_spark_glow_time { return .None }
+            seen_spark_glow_time = true
+            match thunderstorm_cli_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_positive_int(v) {
+                        .Some(n) => cfg.spark_glow_time = n,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--storm-time" {
+            if seen_storm_time { return .None }
+            seen_storm_time = true
+            match thunderstorm_cli_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_positive_int(v) {
+                        .Some(n) => cfg.storm_time = n,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--final-gradient-stops" {
+            let (vals, ni) = thunderstorm_cli_take_list(args, i + 1u64)
+            match thunderstorm_cli_parse_colors(vals) {
+                .Some(cs) => {
+                    if seen_final_gradient_stops {
+                        thunderstorm_cli_append_colors(mut cfg.final_gradient_stops, cs)
+                    } else {
+                        cfg.final_gradient_stops = cs
+                        seen_final_gradient_stops = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = thunderstorm_cli_take_list(args, i + 1u64)
+            match thunderstorm_cli_parse_steps(vals) {
+                .Some(ss) => {
+                    if seen_final_gradient_steps {
+                        thunderstorm_cli_append_steps(mut cfg.final_gradient_steps, ss)
+                    } else {
+                        cfg.final_gradient_steps = ss
+                        seen_final_gradient_steps = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--final-gradient-frames" {
+            if seen_final_gradient_frames { return .None }
+            seen_final_gradient_frames = true
+            match thunderstorm_cli_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_positive_int(v) {
+                        .Some(n) => cfg.final_gradient_frames = n,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--final-gradient-direction" {
+            if seen_final_gradient_direction { return .None }
+            seen_final_gradient_direction = true
+            match thunderstorm_cli_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.GradientDirection.parse(v) {
+                        .Some(g) => cfg.final_gradient_direction = g,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else {
+            return .None
+        }
+    }
+    .Some(cfg)
+}

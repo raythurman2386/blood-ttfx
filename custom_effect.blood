@@ -1,0 +1,81 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// A minimal custom effect demonstrating the public `Effect` extension point: the effect
+/// paints every input character with one color, plays one frame, and finishes.
+///
+/// Register a custom effect by implementing `ttfx.Effect` for your config/state struct and
+/// dispatching the parsed CLI subcommand to `ttfx_cli.run_effect` in `host/main.blood`.
+namespace ttfx
+
+pub struct PulseConfig {
+    pub pulse_color: Color
+}
+
+pub fn PulseConfig.default() -> PulseConfig {
+    PulseConfig { pulse_color: Color.from_hex("ff9048") ?? Color.from_rgb(255u8, 144u8, 72u8) }
+}
+
+pub struct Pulse {
+    pub config: PulseConfig
+}
+
+pub fn Pulse.new(config: PulseConfig) -> Pulse {
+    Pulse { config: config.clone() }
+}
+
+impl Effect for Pulse {
+    fn build(mut e: Pulse, mut ctx: EngineCtx) -> Option<EngineError> {
+        let cfg: PulseConfig = e.config.clone()
+        let characters: Vec<u32> = ctx.get_characters(
+            CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+        )
+        let i: u64 = 0u64
+        while i < characters.len() {
+            let id: u32 = characters[i]
+            let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
+            let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+            ctx.set_appearance(id, 
+                input_symbol.clone(), uses_pre, .Some(input_symbol.clone()),
+                .Some(ColorPair.new(.Some(cfg.pulse_color), .None)),
+            )
+            let scene_id: str = ctx.new_scene(id, false, .None, .None, "pulse", uses_pre)
+            let params: VisualParams = VisualParams.default()
+            params.colors = .Some(ColorPair.new(.Some(cfg.pulse_color), .None))
+            let _ = ctx.add_frame(id, scene_id.clone(), input_symbol, 1i64, params)
+            EngineCtx.activate_scene<Pulse>(mut ctx, mut e, id, scene_id)
+            ctx.set_character_visibility(id, true)
+            ctx.active_insert(id)
+            i += 1u64
+        }
+        .None
+    }
+
+    fn next_frame(mut e: Pulse, mut ctx: EngineCtx) -> Option<str> {
+        if ctx.active_characters.len() > 0u64 {
+            EngineCtx.update<Pulse>(mut ctx, mut e)
+            return .Some(ctx.frame())
+        }
+        .None
+    }
+}
+
+test "custom pulse effect renders one colored frame" {
+    let cfg: TerminalConfig = TerminalConfig.default()
+    cfg.ignore_terminal_dimensions = true
+    let ctx_opt: Option<EngineCtx> = EngineCtx.parse("hi", cfg, 80i64, 24i64, Rng.seeded(1u64))
+    let ctx: EngineCtx = match ctx_opt {
+        .Some(c) => c,
+        .None => return,
+    }
+    let effect = Pulse.new(PulseConfig.default())
+    match effect.build(mut ctx) { .Some(_) => assert false, .None => {} }
+    match effect.next_frame(mut ctx) {
+        .Some(frame) => {
+            assert frame.contains("h")
+            assert frame.contains("i")
+            assert frame.contains("38;2;255;144;72")
+        }
+        .None => assert false,
+    }
+    assert effect.next_frame(mut ctx) is .None
+}

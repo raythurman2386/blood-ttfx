@@ -1,0 +1,17 @@
+{
+  "allow": [
+    "bool_param_flag",
+    "clone_in_loop",
+    "clone_then_clear",
+    "large_copy_struct",
+    "needless_clone",
+    "remove_front_in_loop",
+    "silent_catch",
+    "swappable_str_params",
+    "unmarked_copy",
+    "unused_fails",
+    "unused_local",
+    "unused_needs",
+    "while_push_grow"
+  ]
+}

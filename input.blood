@@ -1,0 +1,786 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// ANSI-aware input preprocessing ported from ttfx `engine/input.rs` (MIT):
+/// the mini terminal emulator from Terminal._preprocess_input_data.
+namespace ttfx
+
+@derive(Copy, std.Eq, std.Show)
+pub struct InputChar {
+    /// Python-compatible allocation id.
+    pub character_id: u32
+    pub symbol: u32
+    pub input_coord: Coord
+    pub coord: Coord
+    pub fg: Option<Color>
+    pub bg: Option<Color>
+    pub bold: bool
+    /// Parsed characters use their input colors; fill characters do not.
+    pub uses_preexisting_colors: bool
+    pub is_fill: bool
+}
+
+pub fn InputChar.is_blank(c: InputChar) -> bool {
+    c.symbol == 32u32 && c.fg is .None && c.bg is .None
+}
+
+pub struct PreprocessResult {
+    pub lines: Vec<Vec<u32>>
+    pub input_colors_frequency: Vec<(Color, i64)>
+    pub next_character_id: u32
+}
+
+/// Owned result of preprocessing: the created character arena, the kept screen
+/// rows of arena slot ids, the insertion-ordered color frequencies, and the next
+/// Python-compatible character id.
+pub struct Preprocessed {
+    pub chars: Vec<InputChar>
+    pub lines: Vec<Vec<u32>>
+    pub input_colors_frequency: Vec<(Color, i64)>
+    pub next_character_id: u32
+}
+
+@derive(Copy)
+priv struct AnsiState {
+    has_fg: bool
+    has_bg: bool
+    fg_color: Option<Color>
+    bg_color: Option<Color>
+    bold: bool
+    standard_fg_parameter: Option<i64>
+}
+
+priv fn ansi_state_default() -> AnsiState {
+    AnsiState {
+        has_fg: false,
+        has_bg: false,
+        fg_color: .None,
+        bg_color: .None,
+        bold: false,
+        standard_fg_parameter: .None,
+    }
+}
+
+@derive(Copy)
+priv struct CsiInfo {
+    params_start: u64
+    params_end: u64
+    intermediates_empty: bool
+    final_byte: u32
+}
+
+priv struct Preprocessor {
+    chars: Vec<InputChar>
+    input_colors_frequency: Vec<(Color, i64)>
+    next_character_id: u32
+    tab_width: i64
+}
+
+priv fn xterm_color_option(code: i64) -> Option<Color> {
+    if code >= 0i64 && code <= 255i64 {
+        .Some(Color.from_xterm(code.to_u8()))
+    } else {
+        .None
+    }
+}
+
+priv fn parse_csi_parameters(chars: [u32], start: u64, end: u64) -> Option<Vec<i64>> {
+    let values: Vec<i64> = []
+    if start == end {
+        return .Some(values)
+    }
+    let current: i64 = 0i64
+    let i: u64 = start
+    while i < end {
+        let c: u32 = chars[i]
+        if c == 59u32 {
+            values.push(current)
+            current = 0i64
+        } else if c >= 48u32 && c <= 57u32 {
+            let digit: i64 = (c - 48u32).to_i64()
+            if current > (std.i64.MAX - digit) / 10i64 {
+                return .None
+            }
+            current = current * 10i64 + digit
+        } else {
+            return .None
+        }
+        i += 1u64
+    }
+    values.push(current)
+    .Some(values)
+}
+
+/// Emulates upstream's ansi_escape_sequence_pattern.match at a position, with
+/// the same alternation order: OSC, CSI, then `\x1b.` (any char except newline).
+/// Returns the exclusive end index of the match.
+priv fn match_escape_sequence(chars: [u32], start: u64) -> Option<u64> {
+    if start + 1u64 < chars.len() && chars[start + 1u64] == 93u32 {
+        let run_start: u64 = start + 2u64
+        let t: u64 = run_start
+        while t < chars.len() && chars[t] != 7u32 {
+            t += 1u64
+        }
+        if t < chars.len() {
+            return .Some(t + 1u64)
+        }
+        let p: u64 = chars.len()
+        while p >= run_start + 2u64 {
+            if chars[p - 2u64] == 27u32 && chars[p - 1u64] == 92u32 {
+                return .Some(p)
+            }
+            p -= 1u64
+        }
+    }
+    if start + 1u64 < chars.len() && chars[start + 1u64] == 91u32 {
+        let t: u64 = start + 2u64
+        while t < chars.len() && chars[t] >= 48u32 && chars[t] <= 63u32 {
+            t += 1u64
+        }
+        while t < chars.len() && chars[t] >= 32u32 && chars[t] <= 47u32 {
+            t += 1u64
+        }
+        if t < chars.len() && chars[t] >= 64u32 && chars[t] <= 126u32 {
+            return .Some(t + 1u64)
+        }
+    }
+    if start + 1u64 < chars.len() && chars[start + 1u64] != 10u32 {
+        .Some(start + 2u64)
+    } else {
+        .None
+    }
+}
+
+/// Splits a full CSI sequence into params range, intermediates, and final byte,
+/// like csi_sequence_pattern.fullmatch; None if it isn't a well-formed CSI.
+priv fn split_csi(chars: [u32], start: u64, end: u64) -> Option<CsiInfo> {
+    if end < start + 3u64 {
+        return .None
+    }
+    if chars[start] != 27u32 || chars[start + 1u64] != 91u32 {
+        return .None
+    }
+    let t: u64 = start + 2u64
+    let params_start: u64 = t
+    while t < end && chars[t] >= 48u32 && chars[t] <= 63u32 {
+        t += 1u64
+    }
+    let params_end: u64 = t
+    let inter_start: u64 = t
+    while t < end && chars[t] >= 32u32 && chars[t] <= 47u32 {
+        t += 1u64
+    }
+    let intermediates_empty: bool = t == inter_start
+    if t != end - 1u64 {
+        return .None
+    }
+    let final_byte: u32 = chars[t]
+    if final_byte < 64u32 || final_byte > 126u32 {
+        return .None
+    }
+    .Some(CsiInfo { params_start, params_end, intermediates_empty, final_byte })
+}
+
+priv fn is_supported_private_mode(chars: [u32], start: u64, end: u64) -> bool {
+    let n: u64 = end - start
+    if n == 6u64 {
+        return chars[start] == 27u32 && chars[start + 1u64] == 91u32
+            && chars[start + 2u64] == 63u32 && chars[start + 3u64] == 50u32
+            && chars[start + 4u64] == 53u32
+            && (chars[start + 5u64] == 104u32 || chars[start + 5u64] == 108u32)
+    }
+    if n == 5u64 {
+        return chars[start] == 27u32 && chars[start + 1u64] == 91u32
+            && chars[start + 2u64] == 63u32 && chars[start + 3u64] == 55u32
+            && (chars[start + 4u64] == 104u32 || chars[start + 4u64] == 108u32)
+    }
+    false
+}
+
+priv fn apply_sgr_sequence(
+    chars: [u32], params_start: u64, params_end: u64, state_in: AnsiState,
+) -> Option<AnsiState> {
+    let parameters: Vec<i64> = parse_csi_parameters(chars, params_start, params_end) ?? return .None
+    if parameters.len() == 0u64 {
+        parameters.push(0i64)
+    }
+    let st: AnsiState = state_in
+    let idx: u64 = 0u64
+    while idx < parameters.len() {
+        let parameter: i64 = parameters[idx]
+        if parameter == 0i64 {
+            st.has_fg = false
+            st.has_bg = false
+            st.fg_color = .None
+            st.bg_color = .None
+            st.bold = false
+            st.standard_fg_parameter = .None
+        } else if parameter == 1i64 {
+            st.bold = true
+            if st.standard_fg_parameter is .Some(p) {
+                let color: Color = xterm_color_option(p - 30i64 + 8i64) ?? return .None
+                st.fg_color = .Some(color)
+            }
+        } else if parameter == 22i64 {
+            st.bold = false
+            if st.standard_fg_parameter is .Some(p) {
+                let color: Color = xterm_color_option(p - 30i64) ?? return .None
+                st.fg_color = .Some(color)
+            }
+        } else if parameter == 39i64 {
+            st.has_fg = false
+            st.fg_color = .None
+            st.standard_fg_parameter = .None
+        } else if parameter == 49i64 {
+            st.has_bg = false
+            st.bg_color = .None
+        } else if parameter >= 30i64 && parameter <= 37i64 {
+            let add: i64 = if st.bold { 8i64 } else { 0i64 }
+            let color: Color = xterm_color_option(parameter - 30i64 + add) ?? return .None
+            st.has_fg = true
+            st.fg_color = .Some(color)
+            st.standard_fg_parameter = .Some(parameter)
+        } else if parameter >= 90i64 && parameter <= 97i64 {
+            let color: Color = xterm_color_option(parameter - 90i64 + 8i64) ?? return .None
+            st.has_fg = true
+            st.fg_color = .Some(color)
+            st.standard_fg_parameter = .None
+        } else if parameter >= 40i64 && parameter <= 47i64 {
+            let color: Color = xterm_color_option(parameter - 40i64) ?? return .None
+            st.has_bg = true
+            st.bg_color = .Some(color)
+        } else if parameter >= 100i64 && parameter <= 107i64 {
+            let color: Color = xterm_color_option(parameter - 100i64 + 8i64) ?? return .None
+            st.has_bg = true
+            st.bg_color = .Some(color)
+        } else if parameter == 38i64 || parameter == 48i64 {
+            if idx + 1u64 >= parameters.len() {
+                return .None
+            }
+            let is_fg: bool = parameter == 38i64
+            let color_mode: i64 = parameters[idx + 1u64]
+            let color: Color = Color.from_rgb(0u8, 0u8, 0u8)
+            if color_mode == 5i64 {
+                if idx + 2u64 >= parameters.len() {
+                    return .None
+                }
+                let code: i64 = parameters[idx + 2u64]
+                color = xterm_color_option(code) ?? return .None
+                idx += 2u64
+            } else if color_mode == 2i64 {
+                if idx + 4u64 >= parameters.len() {
+                    return .None
+                }
+                let hex: str = ""
+                let part: i64 = 2i64
+                while part <= 4i64 {
+                    let comp: i64 = parameters[idx + part.to_u64()]
+                    if comp < 0i64 {
+                        return .None
+                    }
+                    std.text.push(mut hex, std.text.fmt_hex_u64_upper(comp.to_u64(), 2u64))
+                    part += 1i64
+                }
+                color = match Color.from_hex(hex) {
+                    .Some(c) => c,
+                    .None => return .None,
+                }
+                idx += 4u64
+            } else {
+                return .None
+            }
+            if is_fg {
+                st.has_fg = true
+                st.fg_color = .Some(color)
+                st.standard_fg_parameter = .None
+            } else {
+                st.has_bg = true
+                st.bg_color = .Some(color)
+            }
+        }
+        idx += 1u64
+    }
+    .Some(st)
+}
+
+priv fn default_parameter(parameters: Vec<i64>) -> i64 {
+    if parameters.len() == 0u64 {
+        return 1i64
+    }
+    let p: i64 = parameters[0]
+    if p > 1i64 { p } else { 1i64 }
+}
+
+priv fn apply_cursor_sequence(
+    chars: [u32], params_start: u64, params_end: u64, intermediates_empty: bool,
+    final_byte: u32, row_in: i64, column_in: i64,
+) -> Option<(i64, i64)> {
+    if !intermediates_empty {
+        return .None
+    }
+    if params_start < params_end && chars[params_start] == 63u32 {
+        return .None
+    }
+    let parameters: Vec<i64> = parse_csi_parameters(chars, params_start, params_end) ?? return .None
+    let step: i64 = default_parameter(parameters)
+    let row: i64 = row_in
+    let column: i64 = column_in
+    if final_byte == 65u32 {
+        row -= step
+    } else if final_byte == 66u32 {
+        row += step
+    } else if final_byte == 67u32 {
+        column += step
+    } else if final_byte == 68u32 {
+        column -= step
+    } else if final_byte == 69u32 {
+        row += step
+        column = 0i64
+    } else if final_byte == 70u32 {
+        row -= step
+        column = 0i64
+    } else if final_byte == 71u32 {
+        column = step - 1i64
+    } else if final_byte == 72u32 || final_byte == 102u32 {
+        row = step - 1i64
+        if parameters.len() > 1u64 && parameters[1] != 0i64 {
+            column = parameters[1] - 1i64
+        } else {
+            column = 0i64
+        }
+    } else {
+        return .None
+    }
+    if row < 0i64 { row = 0i64 }
+    if column < 0i64 { column = 0i64 }
+    .Some((row, column))
+}
+
+priv fn set_screen_cell(mut screen: Vec<(i64, i64, u32)>, row: i64, column: i64, id: u32) {
+    let i: u64 = 0u64
+    while i < screen.len() {
+        let cell = screen[i]
+        let (r, c, _old) = cell
+        if r == row && c == column {
+            screen[i] = (row, column, id)
+            return ()
+        }
+        i += 1u64
+    }
+    screen.push((row, column, id))
+}
+
+priv fn Preprocessor.increment_color_frequency(mut p: Preprocessor, color: Color) {
+    let i: u64 = 0u64
+    while i < p.input_colors_frequency.len() {
+        let entry = p.input_colors_frequency[i]
+        let (c, count) = entry
+        if c == color {
+            p.input_colors_frequency[i] = (c, count + 1i64)
+            return ()
+        }
+        i += 1u64
+    }
+    p.input_colors_frequency.push((color, 1i64))
+}
+
+/// build_character: allocates an id (even for characters later discarded),
+/// captures active colors, bumps the color frequency at CREATION time (even
+/// if a later cursor write overwrites the cell).
+priv fn Preprocessor.build_character(mut p: Preprocessor, symbol: u32, state: AnsiState) -> u32 {
+    let id: u32 = p.next_character_id
+    let ch: InputChar = InputChar {
+        character_id: id,
+        symbol,
+        input_coord: Coord.new(0i64, 0i64),
+        coord: Coord.new(0i64, 0i64),
+        fg: .None,
+        bg: .None,
+        bold: state.bold,
+        uses_preexisting_colors: true,
+        is_fill: false,
+    }
+    p.next_character_id += 1u32
+    if state.has_fg {
+        if state.fg_color is .Some(c) {
+            p.increment_color_frequency(c)
+            ch.fg = .Some(c)
+        }
+    }
+    if state.has_bg {
+        if state.bg_color is .Some(c) {
+            p.increment_color_frequency(c)
+            ch.bg = .Some(c)
+        }
+    }
+    let slot: u64 = p.chars.len()
+    p.chars.push(ch)
+    slot.to_u32()
+}
+
+/// The screen's rows (0..=max_row, columns 0..=max_column): a written cell's
+/// character, else a fresh space; trailing plain spaces and empty rows at the
+/// bottom trimmed. `end_state` is the end-of-input state used by the fallback.
+priv fn Preprocessor.build_screen_lines(
+    mut p: Preprocessor, max_row: i64, max_column: i64, end_state: AnsiState,
+    screen: Vec<(i64, i64, u32)>,
+) -> Vec<Vec<u32>> {
+    let empty_state: AnsiState = ansi_state_default()
+    let lines: Vec<Vec<u32>> = []
+    let screen_row: i64 = 0i64
+    while screen_row <= max_row {
+        let line: Vec<u32> = []
+        let screen_column: i64 = 0i64
+        while screen_column <= max_column {
+            let found: Option<u32> = .None
+            let si: u64 = 0u64
+            while si < screen.len() {
+                let cell = screen[si]
+                let (r, c, cid) = cell
+                if r == screen_row && c == screen_column {
+                    found = .Some(cid)
+                    break
+                }
+                si += 1u64
+            }
+            let id: u32 = match found {
+                .Some(v) => v,
+                .None => p.build_character(32u32, empty_state),
+            }
+            line.push(id)
+            screen_column += 1i64
+        }
+        while line.len() > 0u64 {
+            let last: u32 = line[line.len() - 1u64]
+            if p.chars[last.to_u64()].is_blank() {
+                line.truncate(line.len() - 1u64)
+            } else {
+                break
+            }
+        }
+        lines.push(line)
+        screen_row += 1i64
+    }
+    while lines.len() > 0u64 && lines[lines.len() - 1u64].len() == 0u64 {
+        lines.truncate(lines.len() - 1u64)
+    }
+    if lines.len() == 0u64 {
+        let id: u32 = p.build_character(32u32, end_state)
+        let fallback: Vec<u32> = []
+        fallback.push(id)
+        lines.push(fallback)
+    }
+    lines
+}
+
+priv fn has_esc_or_cr(input_data: str) -> bool {
+    let bytes: [u8] = input_data
+    let i: u64 = 0u64
+    while i < bytes.len() {
+        if bytes[i] == 27u8 || bytes[i] == 13u8 { return true }
+        i += 1u64
+    }
+    false
+}
+
+priv fn Preprocessor.build_screen_lines_plain(
+    mut p: Preprocessor, rows: Vec<Vec<u32>>, max_row: i64, max_column: i64, end_state: AnsiState,
+) -> Vec<Vec<u32>> {
+    let empty_state: AnsiState = ansi_state_default()
+    let lines: Vec<Vec<u32>> = []
+    let screen_row: i64 = 0i64
+    while screen_row <= max_row {
+        let line: Vec<u32> = Vec.with_capacity<u32>((max_column + 1i64).to_u64())
+        let row_ids: Vec<u32> = rows[screen_row.to_u64()].clone()
+        let screen_column: i64 = 0i64
+        while screen_column <= max_column {
+            let id: u32 = if screen_column.to_u64() < row_ids.len() {
+                row_ids[screen_column.to_u64()]
+            } else {
+                p.build_character(32u32, empty_state)
+            }
+            line.push(id)
+            screen_column += 1i64
+        }
+        while line.len() > 0u64 {
+            let last: u32 = line[line.len() - 1u64]
+            if p.chars[last.to_u64()].is_blank() {
+                line.truncate(line.len() - 1u64)
+            } else {
+                break
+            }
+        }
+        lines.push(line)
+        screen_row += 1i64
+    }
+    while lines.len() > 0u64 && lines[lines.len() - 1u64].len() == 0u64 {
+        lines.truncate(lines.len() - 1u64)
+    }
+    if lines.len() == 0u64 {
+        let id: u32 = p.build_character(32u32, end_state)
+        let fallback: Vec<u32> = []
+        fallback.push(id)
+        lines.push(fallback)
+    }
+    lines
+}
+
+priv fn Preprocessor.preprocess_plain(mut p: Preprocessor, input_data: str) -> Preprocessed {
+    let state: AnsiState = ansi_state_default()
+    let rows: Vec<Vec<u32>> = []
+    let current: Vec<u32> = []
+    for c: u32 in input_data.chars() {
+        if c == 10u32 {
+            rows.push(current.clone())
+            current.clear()
+            continue
+        }
+        let symbol: u32 = if c == 9u32 { 32u32 } else { c }
+        let count: i64 = if c == 9u32 {
+            p.tab_width - (current.len().to_i64() % p.tab_width)
+        } else {
+            1i64
+        }
+        let n: i64 = 0i64
+        while n < count {
+            let id: u32 = p.build_character(symbol, state)
+            current.push(id)
+            n += 1i64
+        }
+    }
+    rows.push(current.clone())
+    let max_row: i64 = rows.len().to_i64() - 1i64
+    let max_column: i64 = 0i64
+    let ri: u64 = 0u64
+    while ri < rows.len() {
+        let l: i64 = rows[ri].len().to_i64() - 1i64
+        if l > max_column { max_column = l }
+        ri += 1u64
+    }
+    let lines: Vec<Vec<u32>> = p.build_screen_lines_plain(rows, max_row, max_column, state)
+    let out_chars: Vec<InputChar> = p.chars.clone()
+    let out_frequency: Vec<(Color, i64)> = p.input_colors_frequency.clone()
+    let out_next_id: u32 = p.next_character_id
+    Preprocessed { chars: out_chars, lines, input_colors_frequency: out_frequency, next_character_id: out_next_id }
+}
+
+priv fn Preprocessor.preprocess(mut p: Preprocessor, input_data: str) -> Option<Preprocessed> {
+    if !has_esc_or_cr(input_data) {
+        return .Some(p.preprocess_plain(input_data))
+    }
+    let cps: Vec<u32> = []
+    for c: u32 in input_data.chars() {
+        cps.push(c)
+    }
+    let screen: Vec<(i64, i64, u32)> = []
+    let state: AnsiState = ansi_state_default()
+    let row: i64 = 0i64
+    let column: i64 = 0i64
+    let max_row: i64 = 0i64
+    let max_column: i64 = 0i64
+    let i: u64 = 0u64
+    while i < cps.len() {
+        let c: u32 = cps[i]
+        if c == 27u32 {
+            let end: u64 = match_escape_sequence(cps, i) ?? return .None
+            if i + 1u64 < end && cps[i + 1u64] == 91u32 {
+                let info: CsiInfo = split_csi(cps, i, end) ?? return .None
+                if info.final_byte == 109u32 {
+                    state = apply_sgr_sequence(
+                        cps, info.params_start, info.params_end, state,
+                    ) ?? return .None
+                } else if is_supported_private_mode(cps, i, end) {
+                    // ignored: cursor show/hide, autowrap on/off
+                } else {
+                    let (new_row, new_column) = apply_cursor_sequence(
+                        cps, info.params_start, info.params_end, info.intermediates_empty,
+                        info.final_byte, row, column,
+                    ) ?? return .None
+                    row = new_row
+                    column = new_column
+                    if row > max_row { max_row = row }
+                    if column > max_column { max_column = column }
+                }
+            } else {
+                return .None
+            }
+            i = end
+        } else if c == 10u32 {
+            row += 1i64
+            column = 0i64
+            if row > max_row { max_row = row }
+            i += 1u64
+        } else if c == 13u32 {
+            column = 0i64
+            i += 1u64
+        } else {
+            let symbol: u32 = if c == 9u32 { 32u32 } else { c }
+            let count: i64 = if c == 9u32 {
+                p.tab_width - (column % p.tab_width)
+            } else {
+                1i64
+            }
+            let n: i64 = 0i64
+            while n < count {
+                let id: u32 = p.build_character(symbol, state)
+                set_screen_cell(mut screen, row, column, id)
+                if row > max_row { max_row = row }
+                if column > max_column { max_column = column }
+                column += 1i64
+                n += 1i64
+            }
+            i += 1u64
+        }
+    }
+    let lines: Vec<Vec<u32>> = p.build_screen_lines(max_row, max_column, state, screen)
+    let out_chars: Vec<InputChar> = p.chars.clone()
+    let out_frequency: Vec<(Color, i64)> = p.input_colors_frequency.clone()
+    let out_next_id: u32 = p.next_character_id
+    .Some(Preprocessed {
+        chars: out_chars,
+        lines,
+        input_colors_frequency: out_frequency,
+        next_character_id: out_next_id,
+    })
+}
+
+/// Preprocess terminal input: ANSI cursor/SGR state, tab expansion, CR overwrite,
+/// trailing plain-space trimming, empty-row trimming, color frequency counts,
+/// and the blank-end fallback character.
+pub fn preprocess_input(input_data: str, config: TerminalConfig) -> Option<Preprocessed> {
+    let p = Preprocessor {
+        chars: [],
+        input_colors_frequency: [],
+        next_character_id: 0u32,
+        tab_width: config.tab_width,
+    }
+    p.preprocess(input_data)
+}
+
+priv fn fallback_preprocessed() -> Preprocessed {
+    Preprocessed {
+        chars: [],
+        lines: [],
+        input_colors_frequency: [],
+        next_character_id: 0u32,
+    }
+}
+
+test "plain preprocessing expands tabs, CRLF, and trims blanks" {
+    let config = TerminalConfig.default()
+    let prep = preprocess_input("ab\tc  \r\nxy  ", config) ?? fallback_preprocessed()
+    assert prep.lines.len() == 2u64
+    assert prep.lines[0u64].len() == 5u64
+    assert prep.lines[1u64].len() == 2u64
+    assert prep.chars[prep.lines[0u64][0u64].to_u64()].symbol == 97u32
+    assert prep.chars[prep.lines[0u64][1u64].to_u64()].symbol == 98u32
+    assert prep.chars[prep.lines[0u64][2u64].to_u64()].symbol == 32u32
+    assert prep.chars[prep.lines[0u64][3u64].to_u64()].symbol == 32u32
+    assert prep.chars[prep.lines[0u64][4u64].to_u64()].symbol == 99u32
+    assert prep.chars[prep.lines[1u64][0u64].to_u64()].symbol == 120u32
+    assert prep.chars[prep.lines[1u64][1u64].to_u64()].symbol == 121u32
+    // Every parsed character plus the row-major padding cells were allocated.
+    assert prep.chars.len() == 14u64
+    assert prep.next_character_id == 14u32
+    assert prep.input_colors_frequency.len() == 0u64
+
+    // Empty/blank input becomes one fallback space (with its padding cell allocated).
+    let blank = preprocess_input("\n\n", config) ?? fallback_preprocessed()
+    assert blank.lines.len() == 1u64 && blank.lines[0u64].len() == 1u64
+    assert blank.chars[blank.lines[0u64][0u64].to_u64()].symbol == 32u32
+    assert blank.chars.len() == 4u64
+    assert blank.next_character_id == 4u32
+}
+
+test "sgr colors, bold toggling, resets, and frequency order" {
+    let config = TerminalConfig.default()
+    let input = "\x1b[31mR\x1b[1mB\x1b[22mN\x1b[0m\x1b[38;2;255;0;128mT\x1b[38;5;42mX\x1b[mZ"
+    let prep = preprocess_input(input, config) ?? fallback_preprocessed()
+    assert prep.lines.len() == 1u64
+    let line = prep.lines[0u64]
+    assert line.len() == 6u64
+    let c0 = prep.chars[line[0u64].to_u64()]
+    let c1 = prep.chars[line[1u64].to_u64()]
+    let c2 = prep.chars[line[2u64].to_u64()]
+    let c3 = prep.chars[line[3u64].to_u64()]
+    let c4 = prep.chars[line[4u64].to_u64()]
+    let c5 = prep.chars[line[5u64].to_u64()]
+    let xterm1 = Color.from_xterm(1u8)
+    let xterm9 = Color.from_xterm(9u8)
+    let xterm42 = Color.from_xterm(42u8)
+    let rgb = Color.from_hex("FF0080") ?? Color.from_rgb(255u8, 0u8, 128u8)
+    assert c0.symbol == 82u32 && c0.fg == .Some(xterm1) && !c0.bold
+    assert c1.symbol == 66u32 && c1.fg == .Some(xterm9) && c1.bold
+    assert c2.symbol == 78u32 && c2.fg == .Some(xterm1) && !c2.bold
+    assert c3.symbol == 84u32 && c3.fg == .Some(rgb) && !c3.bold
+    assert c4.symbol == 88u32 && c4.fg == .Some(xterm42)
+    assert c5.symbol == 90u32 && c5.fg is .None && !c5.bold
+    assert c0.character_id == 0u32 && c5.character_id == 5u32
+    assert prep.next_character_id == 6u32
+    assert prep.input_colors_frequency.len() == 4u64
+    assert prep.input_colors_frequency[0u64] == (xterm1, 2i64)
+    assert prep.input_colors_frequency[1u64] == (xterm9, 1i64)
+    assert prep.input_colors_frequency[2u64] == (rgb, 1i64)
+    assert prep.input_colors_frequency[3u64] == (xterm42, 1i64)
+
+    let bg_input = "\x1b[44mA\x1b[48;2;1;2;3mB\x1b[49mC\x1b[101mD\x1b[0m"
+    let bg = preprocess_input(bg_input, config) ?? fallback_preprocessed()
+    let bg_line = bg.lines[0u64]
+    let xterm4 = Color.from_xterm(4u8)
+    let dark = Color.from_hex("010203") ?? Color.from_rgb(0u8, 0u8, 0u8)
+    assert bg.chars[bg_line[0u64].to_u64()].bg == .Some(xterm4)
+    assert bg.chars[bg_line[1u64].to_u64()].bg == .Some(dark)
+    assert bg.chars[bg_line[2u64].to_u64()].bg is .None
+    assert bg.chars[bg_line[3u64].to_u64()].bg == .Some(xterm9)
+
+    // No visible char: the fallback space carries the end-of-input color state.
+    let fallback = preprocess_input("\x1b[31m", config) ?? fallback_preprocessed()
+    assert fallback.lines.len() == 1u64 && fallback.lines[0u64].len() == 1u64
+    let only = fallback.chars[fallback.lines[0u64][0u64].to_u64()]
+    assert only.symbol == 32u32 && only.fg == .Some(xterm1)
+    assert fallback.input_colors_frequency == [(xterm1, 1i64)].to_vec()
+}
+
+test "cursor movement overwrites cells and allocates padding" {
+    let config = TerminalConfig.default()
+    let input = "ab\ncd\x1b[1A\x1b[2C!\x1b[1D?"
+    let prep = preprocess_input(input, config) ?? fallback_preprocessed()
+    assert prep.lines.len() == 2u64
+    assert prep.lines[0u64].len() == 5u64
+    assert prep.lines[1u64].len() == 2u64
+    let row0 = prep.lines[0u64]
+    assert prep.chars[row0[0u64].to_u64()].symbol == 97u32
+    assert prep.chars[row0[1u64].to_u64()].symbol == 98u32
+    assert prep.chars[row0[2u64].to_u64()].symbol == 32u32
+    assert prep.chars[row0[3u64].to_u64()].symbol == 32u32
+    assert prep.chars[row0[4u64].to_u64()].symbol == 63u32
+    // The overwritten '!' still occupies its arena slot (id 4).
+    assert prep.chars[4u64].symbol == 33u32
+    assert prep.chars[5u64].symbol == 63u32
+    let row1 = prep.lines[1u64]
+    assert prep.chars[row1[0u64].to_u64()].symbol == 99u32
+    assert prep.chars[row1[1u64].to_u64()].symbol == 100u32
+    assert prep.chars.len() == 11u64
+    assert prep.next_character_id == 11u32
+
+    // Absolute cursor H and private modes ignored.
+    let abs = preprocess_input("\x1b[?25l\x1b[?25h\x1b[?7ha\x1b[2;3HX", config) ?? fallback_preprocessed()
+    assert abs.lines.len() == 2u64
+    assert abs.lines[0u64].len() == 1u64
+    assert abs.lines[1u64].len() == 3u64
+    assert abs.chars[abs.lines[0u64][0u64].to_u64()].symbol == 97u32
+    assert abs.chars[abs.lines[1u64][2u64].to_u64()].symbol == 88u32
+    assert abs.chars[abs.lines[1u64][0u64].to_u64()].symbol == 32u32
+    assert abs.chars.len() == 6u64
+}
+
+test "unsupported and malformed escape sequences return None" {
+    let config = TerminalConfig.default()
+    assert preprocess_input("\x1b[2J", config) is .None
+    assert preprocess_input("\x1b[?25x", config) is .None
+    assert preprocess_input("\x1b]0;title\x07", config) is .None
+    assert preprocess_input("\x1b[31", config) is .None
+    assert preprocess_input("\x1b[31;:m", config) is .None
+    assert preprocess_input("\x1b[38;5;300m", config) is .None
+    assert preprocess_input("\x1b[?", config) is .None
+    assert preprocess_input("\x1b[?25h", config) is .Some(_)
+}

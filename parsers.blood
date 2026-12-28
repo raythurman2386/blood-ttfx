@@ -1,0 +1,197 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// CLI/effect value parsers ported from ttfx `effects/common.rs` and
+/// `cli.rs` (MIT). Every function returns .None on invalid input.
+namespace ttfx
+
+priv fn parse_f64_opt(s: str) -> Option<f64> {
+    let v: f64 = try {
+        std.num.parse_f64(s)?
+    } catch {
+        std.Malformed { .. } => return .None,
+    }
+    .Some(v)
+}
+
+priv fn parse_i64_opt(s: str) -> Option<i64> {
+    let v: i64 = try {
+        std.num.parse_i64(s)?
+    } catch {
+        std.Malformed { .. } | std.Overflow { .. } => return .None,
+    }
+    .Some(v)
+}
+
+priv fn parse_u8_opt(s: str) -> Option<u8> {
+    let v: u8 = try {
+        std.num.parse_u8(s)?
+    } catch {
+        std.Malformed { .. } | std.Overflow { .. } => return .None,
+    }
+    .Some(v)
+}
+
+pub fn parse_positive_float(s: str) -> Option<f64> {
+    let v: f64 = parse_f64_opt(s) ?? return .None
+    if v > 0.0 { .Some(v) } else { .None }
+}
+
+pub fn parse_non_negative_float(s: str) -> Option<f64> {
+    let v: f64 = parse_f64_opt(s) ?? return .None
+    if v >= 0.0 { .Some(v) } else { .None }
+}
+
+pub fn parse_positive_int(s: str) -> Option<i64> {
+    let v: i64 = parse_i64_opt(s) ?? return .None
+    if v > 0i64 { .Some(v) } else { .None }
+}
+
+pub fn parse_non_negative_int(s: str) -> Option<i64> {
+    let v: i64 = parse_i64_opt(s) ?? return .None
+    if v >= 0i64 { .Some(v) } else { .None }
+}
+
+pub fn parse_non_negative_ratio(s: str) -> Option<f64> {
+    let v: f64 = parse_f64_opt(s) ?? return .None
+    if v >= 0.0 && v <= 1.0 { .Some(v) } else { .None }
+}
+
+pub fn parse_positive_ratio(s: str) -> Option<f64> {
+    let v: f64 = parse_f64_opt(s) ?? return .None
+    if v > 0.0 && v <= 1.0 { .Some(v) } else { .None }
+}
+
+pub fn parse_character_group(s: str) -> Option<CharacterGroup> {
+    match s {
+        "column_left_to_right" => .Some(.ColumnLeftToRight)
+        "column_right_to_left" => .Some(.ColumnRightToLeft)
+        "row_top_to_bottom" => .Some(.RowTopToBottom)
+        "row_bottom_to_top" => .Some(.RowBottomToTop)
+        "diagonal_top_left_to_bottom_right" => .Some(.DiagonalTopLeftToBottomRight)
+        "diagonal_bottom_left_to_top_right" => .Some(.DiagonalBottomLeftToTopRight)
+        "diagonal_top_right_to_bottom_left" => .Some(.DiagonalTopRightToBottomLeft)
+        "diagonal_bottom_right_to_top_left" => .Some(.DiagonalBottomRightToTopLeft)
+        "center_to_outside" => .Some(.CenterToOutside)
+        "outside_to_center" => .Some(.OutsideToCenter)
+        _ => .None,
+    }
+}
+
+pub fn parse_character_sort(s: str) -> Option<CharacterSort> {
+    match s {
+        "random" => .Some(.Random)
+        "top_to_bottom_left_to_right" => .Some(.TopToBottomLeftToRight)
+        "top_to_bottom_right_to_left" => .Some(.TopToBottomRightToLeft)
+        "bottom_to_top_left_to_right" => .Some(.BottomToTopLeftToRight)
+        "bottom_to_top_right_to_left" => .Some(.BottomToTopRightToLeft)
+        "outside_row_to_middle" => .Some(.OutsideRowToMiddle)
+        "middle_row_to_outside" => .Some(.MiddleRowToOutside)
+        _ => .None,
+    }
+}
+
+/// argutils.Symbol: exactly one Unicode scalar.
+pub fn parse_symbol(s: str) -> Option<str> {
+    if s.char_count() == 1u64 {
+        .Some(s.clone())
+    } else {
+        .None
+    }
+}
+
+/// argutils.PositiveIntRange: "1-10" (split on the first '-').
+pub fn parse_positive_int_range(s: str) -> Option<(i64, i64)> {
+    let at: u64 = std.text.find(s, "-") ?? return .None
+    let a_text: str = s[0u64..at].clone()
+    let b_text: str = s[at + 1u64..s.len()].clone()
+    let a: i64 = parse_i64_opt(a_text) ?? return .None
+    let b: i64 = parse_i64_opt(b_text) ?? return .None
+    if a > 0i64 && a <= b { .Some((a, b)) } else { .None }
+}
+
+/// argutils.PositiveFloatRange: "0.25-0.5" (split on the first '-').
+pub fn parse_positive_float_range(s: str) -> Option<(f64, f64)> {
+    let at: u64 = std.text.find(s, "-") ?? return .None
+    let a_text: str = s[0u64..at].clone()
+    let b_text: str = s[at + 1u64..s.len()].clone()
+    let a: f64 = parse_f64_opt(a_text) ?? return .None
+    let b: f64 = parse_f64_opt(b_text) ?? return .None
+    if a > 0.0 && a <= b { .Some((a, b)) } else { .None }
+}
+
+/// cli::parse_color: byte length <= 3 -> xterm code 0..=255, else hex.
+pub fn parse_color_arg(s: str) -> Option<Color> {
+    if s.len() <= 3u64 {
+        match parse_u8_opt(s) {
+            .Some(code) => .Some(Color.from_xterm(code)),
+            .None => .None,
+        }
+    } else {
+        Color.from_hex(s)
+    }
+}
+
+test "value parsers accept valid values and reject invalid ones" {
+    assert parse_positive_float("1.5") == .Some(1.5)
+    assert parse_positive_float("0.0") is .None
+    assert parse_positive_float("-1") is .None
+    assert parse_positive_float("nope") is .None
+    assert parse_positive_float("NaN") is .None
+    assert parse_positive_float("inf") == .Some(std.f64.INFINITY)
+    assert parse_non_negative_float("0") == .Some(0.0)
+    assert parse_non_negative_float("-0.1") is .None
+    assert parse_positive_int("1") == .Some(1i64)
+    assert parse_positive_int("0") is .None
+    assert parse_positive_int("+3") == .Some(3i64)
+    assert parse_positive_int("x") is .None
+    assert parse_non_negative_int("0") == .Some(0i64)
+    assert parse_non_negative_int("-1") is .None
+    assert parse_non_negative_int("999999999999999999999999") is .None
+    assert parse_non_negative_ratio("0") == .Some(0.0)
+    assert parse_non_negative_ratio("1") == .Some(1.0)
+    assert parse_non_negative_ratio("1.01") is .None
+    assert parse_non_negative_ratio("-0.1") is .None
+    assert parse_positive_ratio("0") is .None
+    assert parse_positive_ratio("0.25") == .Some(0.25)
+    assert parse_positive_ratio("1") == .Some(1.0)
+    assert parse_positive_ratio("1.1") is .None
+
+    assert parse_character_group("column_left_to_right") is .Some(.ColumnLeftToRight)
+    assert parse_character_group("diagonal_top_right_to_bottom_left") is .Some(.DiagonalTopRightToBottomLeft)
+    assert parse_character_group("center_to_outside") is .Some(.CenterToOutside)
+    assert parse_character_group("column") is .None
+    assert parse_character_sort("random") is .Some(.Random)
+    assert parse_character_sort("outside_row_to_middle") is .Some(.OutsideRowToMiddle)
+    assert parse_character_sort("middle_row_to_outside") is .Some(.MiddleRowToOutside)
+    assert parse_character_sort("top") is .None
+
+    assert parse_symbol("a") is .Some("a")
+    assert (parse_symbol("🙂") ?? "") == "🙂"
+    assert parse_symbol("") is .None
+    assert parse_symbol("ab") is .None
+
+    assert parse_positive_int_range("1-10") == .Some((1i64, 10i64))
+    assert parse_positive_int_range("3-3") == .Some((3i64, 3i64))
+    assert parse_positive_int_range("0-5") is .None
+    assert parse_positive_int_range("5-1") is .None
+    assert parse_positive_int_range("1-") is .None
+    assert parse_positive_int_range("-1-5") is .None
+    assert parse_positive_int_range("1-2-3") is .None
+    assert parse_positive_int_range("abc") is .None
+    assert parse_positive_float_range("0.25-0.5") == .Some((0.25, 0.5))
+    assert parse_positive_float_range("0.5-0.5") == .Some((0.5, 0.5))
+    assert parse_positive_float_range("0-1") is .None
+    assert parse_positive_float_range("0.5-0.25") is .None
+    assert parse_positive_float_range("1-") is .None
+
+    let code = parse_color_arg("42") ?? Color.from_xterm(0u8)
+    assert code == Color.from_xterm(42u8)
+    let hex = parse_color_arg("ff0080") ?? Color.from_rgb(0u8, 0u8, 0u8)
+    assert hex == (Color.from_hex("ff0080") ?? Color.from_rgb(0u8, 0u8, 0u8))
+    assert Color.xterm_code(hex) is .None
+    assert Color.rgb_ints(hex) == (255u8, 0u8, 128u8)
+    assert parse_color_arg("256") is .None
+    assert parse_color_arg("abc") is .None
+    assert parse_color_arg("") is .None
+    assert parse_color_arg("gg0000") is .None
+}

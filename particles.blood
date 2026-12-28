@@ -1,0 +1,220 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Reusable particle pool ported from ttfx legacy `src/engine/particles.rs` (MIT).
+///
+/// Blood has no stored closures, so the initializer / on_emit callbacks are explicit
+/// inline closure parameters receiving `(mut EngineCtx, particle_id)`. The pool lives in
+/// effect state and operates through `EngineCtx`/arena ids, matching the reference order:
+/// `emit` acquires, positions, calls `on_emit`, sets visibility, then inserts active.
+namespace ttfx
+
+@derive(Copy, std.Eq, std.Show)
+pub struct ParticleReset {
+    pub clear_paths: bool
+    pub clear_scenes: bool
+    pub clear_events: bool
+    pub deactivate_path: bool
+    pub deactivate_scene: bool
+    pub reset_appearance: bool
+}
+
+pub fn ParticleReset.default() -> ParticleReset {
+    ParticleReset {
+        clear_paths: true,
+        clear_scenes: false,
+        clear_events: false,
+        deactivate_path: true,
+        deactivate_scene: true,
+        reset_appearance: false,
+    }
+}
+
+/// Pool of reusable particle characters. `available` is a stack: pop right, push right
+/// (Python `deque.pop` / `append`); `particles` owns every particle, active or available.
+pub struct ParticlePool {
+    pub symbols: Vec<str>
+    pub max_size: Option<u64>
+    pub coord: Coord
+    pub available: Vec<u32>
+    pub particles: Vec<u32>
+}
+
+/// ParticlePool.__init__ without preallocation. Call `preallocate` afterwards so the
+/// initializer can run against the engine. Returns None when `symbols` is empty.
+pub fn ParticlePool.new(
+    symbols: Vec<str>, max_size: Option<u64>, coord: Option<Coord>,
+) -> Option<ParticlePool> {
+    if symbols.len() == 0u64 { return .None }
+    let initial_coord: Coord = coord ?? Coord.new(0i64, 0i64)
+    .Some(ParticlePool {
+        symbols: symbols.clone(),
+        max_size,
+        coord: initial_coord,
+        available: [],
+        particles: [],
+    })
+}
+
+/// The `initial_count` loop from __init__. Fails (returns false) before creating any
+/// particle when `max_size < initial_count`.
+pub fn ParticlePool.preallocate(
+    mut p: ParticlePool, mut ctx: EngineCtx, initial_count: u64,
+    f: |mut EngineCtx, u32| -> () from { f },
+) -> bool {
+    if p.max_size is .Some(max) {
+        if max < initial_count { return false }
+    }
+    let i: u64 = 0u64
+    while i < initial_count {
+        let particle: u32 = p.create_particle(mut ctx, .None, f)
+        p.available.push(particle)
+        i += 1u64
+    }
+    true
+}
+
+pub fn ParticlePool.len(p: ParticlePool) -> u64 {
+    p.particles.len()
+}
+
+pub fn ParticlePool.is_empty(p: ParticlePool) -> bool {
+    p.particles.len() == 0u64
+}
+
+/// ParticlePool._create_particle: a random pool symbol unless one is given. The
+/// initializer runs only for newly created particles, before the particle is recorded
+/// in `particles` and before any reset/anchor positioning by the caller.
+pub fn ParticlePool.create_particle(
+    mut p: ParticlePool, mut ctx: EngineCtx, symbol: Option<str>,
+    f: |mut EngineCtx, u32| -> () from { f },
+) -> u32 {
+    let chosen: str = match symbol {
+        .Some(s) => s.clone(),
+        .None => {
+            let rng: Rng = ctx.rng
+            let pick: u64 = rng.choice_index(p.symbols.len())
+            ctx.rng = rng
+            p.symbols[pick].clone()
+        }
+    }
+    let particle: u32 = ctx.add_character(chosen, p.coord)
+    f(mut ctx, particle)
+    p.particles.push(particle)
+    particle
+}
+
+/// ParticlePool._reset_particle. Flag order matches the reference: deactivate path,
+/// deactivate scene, then clear paths/scenes/events, then restore appearance from the
+/// particle's `input_symbol`. `deactivate_scene` also clears Blood's cached active scene
+/// slot, which the legacy engine resolves from `active_scene` alone.
+pub fn ParticlePool.reset_particle(mut ctx: EngineCtx, id: u32, reset: ParticleReset) {
+    let idx: u64 = id.to_u64()
+    if reset.deactivate_path {
+        ctx.arena[idx].motion.deactivate_path(.None)
+    }
+    if reset.deactivate_scene {
+        ctx.deactivate_scene(id, .None)
+    }
+    if reset.clear_paths {
+        ctx.arena[idx].motion.paths.clear()
+    }
+    if reset.clear_scenes {
+        ctx.arena[idx].animation.scenes.clear()
+    }
+    if reset.clear_events {
+        ctx.arena[idx].event_handler.clear()
+    }
+    if reset.reset_appearance {
+        let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+        let uses: bool = ctx.arena[idx].uses_input_preexisting_colors
+        ctx.set_appearance(id, input_symbol.clone(), uses, .Some(input_symbol.clone()), .None)
+    }
+}
+
+/// ParticlePool.acquire: reuse the rightmost available particle (reset first, then apply
+/// an explicit symbol), else create a new particle while under `max_size` and reset it
+/// after the initializer. Returns None when exhausted.
+pub fn ParticlePool.acquire(
+    mut p: ParticlePool, mut ctx: EngineCtx, symbol: Option<str>, reset: ParticleReset,
+    f: |mut EngineCtx, u32| -> () from { f },
+) -> Option<u32> {
+    if p.available.len() > 0u64 {
+        let particle: u32 = p.available.pop() ?? 0u32
+        ParticlePool.reset_particle(mut ctx, particle, reset)
+        match symbol {
+            .Some(sym) => {
+                let idx: u64 = particle.to_u64()
+                ctx.arena[idx].input_symbol = sym.clone()
+                let uses: bool = ctx.arena[idx].uses_input_preexisting_colors
+                ctx.set_appearance(particle, sym.clone(), uses, .Some(sym.clone()), .None)
+            }
+            .None => {}
+        }
+        return .Some(particle)
+    }
+    if p.max_size is .Some(max) {
+        if p.particles.len() >= max { return .None }
+    }
+    let particle: u32 = p.create_particle(mut ctx, symbol, f)
+    ParticlePool.reset_particle(mut ctx, particle, reset)
+    .Some(particle)
+}
+
+/// ParticlePool.emit: acquire -> set_coordinate(origin) -> on_emit -> set visibility ->
+/// active_insert. Returns the particle id, or None when the pool is exhausted.
+pub fn ParticlePool.emit(
+    mut p: ParticlePool, mut ctx: EngineCtx, origin: Coord, symbol: Option<str>, visible: bool,
+    reset: ParticleReset,
+    initializer: |mut EngineCtx, u32| -> () from { initializer },
+    on_emit: |mut EngineCtx, u32| -> () from { on_emit },
+) -> Option<u32> {
+    let particle: u32 = match p.acquire(mut ctx, symbol, reset, initializer) {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    ctx.arena[particle.to_u64()].motion.set_coordinate(origin)
+    on_emit(mut ctx, particle)
+    ctx.set_character_visibility(particle, visible)
+    ctx.active_insert(particle)
+    .Some(particle)
+}
+
+/// ParticlePool.reclaim: optionally hide and deactivate path/scene, remove from the
+/// active set, and enqueue at the right of `available` exactly once.
+pub fn ParticlePool.reclaim(
+    mut p: ParticlePool, mut ctx: EngineCtx, id: u32, hide: bool, deactivate: bool,
+) {
+    if hide {
+        ctx.set_character_visibility(id, false)
+    }
+    if deactivate {
+        let idx: u64 = id.to_u64()
+        ctx.arena[idx].motion.deactivate_path(.None)
+        ctx.deactivate_scene(id, .None)
+    }
+    ctx.active_remove(id)
+    let found: bool = false
+    let i: u64 = 0u64
+    while i < p.available.len() {
+        if p.available[i] == id {
+            found = true
+            break
+        }
+        i += 1u64
+    }
+    if !found {
+        p.available.push(id)
+    }
+}
+
+/// ParticlePool.extend: adopt externally created characters without reset or quota
+/// checks, appending them to both `particles` and the right of `available`.
+pub fn ParticlePool.extend(mut p: ParticlePool, particles: [u32]) {
+    let i: u64 = 0u64
+    while i < particles.len() {
+        let particle: u32 = particles[i]
+        p.particles.push(particle)
+        p.available.push(particle)
+        i += 1u64
+    }
+}

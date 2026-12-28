@@ -1,0 +1,168 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Wave 0C infrastructure tests: virtual/live clock, NoopEffect, duplicate
+/// event registration, CoordColorMap.default and coords_in_circle alias.
+namespace ttfx
+
+priv fn approx_f64(a: f64, b: f64) -> bool {
+    let diff: f64 = a - b
+    let mag: f64 = if diff < 0.0 { -diff } else { diff }
+    mag < 0.000000001
+}
+
+test "virtual clock advances by 1/frame_rate per frame" {
+    let cfg: TerminalConfig = TerminalConfig.default()
+    cfg.ignore_terminal_dimensions = true
+    cfg.frame_rate = 120i64
+    let ctx_opt: Option<EngineCtx> = EngineCtx.parse("ab", cfg, 80i64, 24i64, Rng.seeded(1u64))
+    let ctx: EngineCtx = match ctx_opt {
+        .Some(c) => c,
+        .None => return,
+    }
+    ctx.virtual_clock = true
+    assert ctx.now_wall() == 0.0
+    assert ctx.now_monotonic() == 0.0
+    let dt: f64 = 1.0 / 120.0
+    let _ = ctx.frame()
+    assert approx_f64(ctx.now_wall(), dt)
+    assert approx_f64(ctx.now_monotonic(), dt)
+    let _ = ctx.frame()
+    assert approx_f64(ctx.now_wall(), dt * 2.0)
+    assert approx_f64(ctx.now_monotonic(), dt * 2.0)
+
+    let cfg30: TerminalConfig = TerminalConfig.default()
+    cfg30.ignore_terminal_dimensions = true
+    cfg30.frame_rate = 30i64
+    let ctx30_opt: Option<EngineCtx> = EngineCtx.parse("ab", cfg30, 80i64, 24i64, Rng.seeded(1u64))
+    let ctx30: EngineCtx = match ctx30_opt {
+        .Some(c) => c,
+        .None => return,
+    }
+    ctx30.virtual_clock = true
+    let _ = ctx30.frame()
+    assert approx_f64(ctx30.now_wall(), 1.0 / 30.0)
+
+    let cfg0: TerminalConfig = TerminalConfig.default()
+    cfg0.ignore_terminal_dimensions = true
+    cfg0.frame_rate = 0i64
+    let ctx0_opt: Option<EngineCtx> = EngineCtx.parse("ab", cfg0, 80i64, 24i64, Rng.seeded(1u64))
+    let ctx0: EngineCtx = match ctx0_opt {
+        .Some(c) => c,
+        .None => return,
+    }
+    ctx0.virtual_clock = true
+    let _ = ctx0.frame()
+    assert approx_f64(ctx0.now_wall(), 1.0 / 60.0)
+}
+
+test "live clock is host-driven and frame does not advance it" {
+    let cfg: TerminalConfig = TerminalConfig.default()
+    cfg.ignore_terminal_dimensions = true
+    let ctx_opt: Option<EngineCtx> = EngineCtx.parse("ab", cfg, 80i64, 24i64, Rng.seeded(1u64))
+    let ctx: EngineCtx = match ctx_opt {
+        .Some(c) => c,
+        .None => return,
+    }
+    assert !ctx.virtual_clock
+    let _ = ctx.frame()
+    assert ctx.now_wall() == 0.0
+    assert ctx.now_monotonic() == 0.0
+    ctx.clock_time = 0.25
+    assert ctx.now_wall() == 0.25
+    assert ctx.now_monotonic() == 0.25
+    let _ = ctx.frame()
+    assert ctx.now_wall() == 0.25
+}
+
+test "NoopEffect is inert" {
+    let cfg: TerminalConfig = TerminalConfig.default()
+    cfg.ignore_terminal_dimensions = true
+    let ctx_opt: Option<EngineCtx> = EngineCtx.parse("ab", cfg, 80i64, 24i64, Rng.seeded(1u64))
+    let ctx: EngineCtx = match ctx_opt {
+        .Some(c) => c,
+        .None => return,
+    }
+    let eff = NoopEffect.new()
+    assert eff.build(mut ctx) is .None
+    assert eff.next_frame(mut ctx) is .None
+    eff.dispatch_callback(mut ctx, 0u32, EffectCallback { id: 0u32, args: [] })
+}
+
+test "EventHandler.push rejects identical actions and appends distinct" {
+    let handler = EventHandler.new()
+    let caller = CallerKey.Scene("s")
+    let cb = EventAction.Callback(EffectCallback {
+        id: 1u32,
+        args: [CallbackValue.Int(7i64)].to_vec(),
+    })
+    assert handler.push(Event.PathComplete, caller.clone(), cb.clone()) == true
+    assert handler.push(Event.PathComplete, caller.clone(), cb.clone()) == false
+    assert handler.registered_events[0u64].actions.len() == 1u64
+
+    let cb_args = EventAction.Callback(EffectCallback {
+        id: 1u32,
+        args: [CallbackValue.Int(8i64)].to_vec(),
+    })
+    assert handler.push(Event.PathComplete, caller.clone(), cb_args) == true
+    let cb_id = EventAction.Callback(EffectCallback {
+        id: 2u32,
+        args: [CallbackValue.Int(7i64)].to_vec(),
+    })
+    assert handler.push(Event.PathComplete, caller.clone(), cb_id) == true
+    assert handler.registered_events[0u64].actions.len() == 3u64
+
+    assert handler.push(Event.PathComplete, caller.clone(), EventAction.SetLayer(1i64)) == true
+    assert handler.push(Event.PathComplete, caller.clone(), EventAction.SetLayer(2i64)) == true
+    assert handler.push(Event.PathComplete, caller.clone(), EventAction.SetLayer(1i64)) == false
+    assert handler.push(Event.PathComplete, CallerKey.Path("p"), cb.clone()) == true
+    assert handler.push(Event.SceneComplete, caller.clone(), cb.clone()) == true
+    assert handler.registered_events[0u64].actions.len() == 5u64
+    assert handler.registered_events.len() == 3u64
+    assert handler.subscribes(Event.PathComplete)
+    assert handler.subscribes(Event.SceneComplete)
+}
+
+test "EngineCtx.register_event propagates duplicate rejection" {
+    let cfg: TerminalConfig = TerminalConfig.default()
+    cfg.ignore_terminal_dimensions = true
+    let ctx_opt: Option<EngineCtx> = EngineCtx.parse("ab", cfg, 80i64, 24i64, Rng.seeded(1u64))
+    let ctx: EngineCtx = match ctx_opt {
+        .Some(c) => c,
+        .None => return,
+    }
+    let id: u32 = ctx.input_characters[0u64]
+    let _ = ctx.new_scene(id, false, .None, .None, "s", false)
+    let cb = EventAction.Callback(EffectCallback { id: 3u32, args: [] })
+    assert ctx.register_event(id, Event.SceneComplete, CallerKey.Scene("s"), cb.clone()) == true
+    assert ctx.register_event(id, Event.SceneComplete, CallerKey.Scene("s"), cb.clone()) == false
+    let cb2 = EventAction.Callback(EffectCallback {
+        id: 3u32,
+        args: [CallbackValue.Int(1i64)].to_vec(),
+    })
+    assert ctx.register_event(id, Event.SceneComplete, CallerKey.Scene("s"), cb2) == true
+    assert ctx.register_event(id, Event.SceneComplete, CallerKey.Scene("s"), EventAction.SetLayer(2i64)) == true
+    assert ctx.arena[id.to_u64()].event_handler.registered_events[0u64].actions.len() == 3u64
+    assert ctx.register_event(id, Event.SceneComplete, CallerKey.Scene("missing"), cb.clone()) == false
+}
+
+test "CoordColorMap.default is an empty map" {
+    let map = CoordColorMap.default()
+    assert map.get(Coord.new(0i64, 0i64)) is .None
+    assert map.get(Coord.new(1i64, 1i64)) is .None
+    assert map.get(Coord.new(-5i64, -5i64)) is .None
+}
+
+test "coords_in_circle matches find_coords_in_circle order" {
+    let center = Coord.new(5i64, 4i64)
+    let direct: Vec<Coord> = find_coords_in_circle(center, 3i64)
+    let alias: Vec<Coord> = coords_in_circle(center, 3i64)
+    assert direct.len() > 0u64
+    assert direct.len() == alias.len()
+    let i: u64 = 0u64
+    while i < direct.len() {
+        assert direct[i] == alias[i]
+        i += 1u64
+    }
+    assert find_coords_in_circle(center, 0i64).len() == 0u64
+    assert coords_in_circle(center, 0i64).len() == 0u64
+}

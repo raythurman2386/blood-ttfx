@@ -1,0 +1,116 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Shared engine configuration and query enums ported from ttfx `engine/terminal.rs` (MIT).
+namespace ttfx
+
+pub enum EngineError {
+    UnsupportedAnsiSequence(str)
+    Other(str)
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Anchor { N, Ne, E, Se, S, Sw, W, Nw, C }
+
+pub fn Anchor.parse(s: str) -> Option<Anchor> {
+    match s {
+        "n" => .Some(.N)
+        "ne" => .Some(.Ne)
+        "e" => .Some(.E)
+        "se" => .Some(.Se)
+        "s" => .Some(.S)
+        "sw" => .Some(.Sw)
+        "w" => .Some(.W)
+        "nw" => .Some(.Nw)
+        "c" => .Some(.C)
+        _ => .None
+    }
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub enum ExistingColorHandling { Always, Dynamic, Ignore }
+
+@derive(Copy, std.Eq, std.Show)
+pub enum SyncMetric { Distance, Step }
+
+@derive(Copy, std.Eq, std.Show)
+pub enum CharacterSort {
+    Random
+    TopToBottomLeftToRight
+    BottomToTopRightToLeft
+    BottomToTopLeftToRight
+    TopToBottomRightToLeft
+    OutsideRowToMiddle
+    MiddleRowToOutside
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub enum CharacterGroup {
+    ColumnLeftToRight
+    ColumnRightToLeft
+    RowTopToBottom
+    RowBottomToTop
+    DiagonalBottomLeftToTopRight
+    DiagonalTopRightToBottomLeft
+    DiagonalTopLeftToBottomRight
+    DiagonalBottomRightToTopLeft
+    CenterToOutside
+    OutsideToCenter
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub enum ColorSort { LeastToMost, MostToLeast, Random }
+
+@derive(Copy, std.Eq, std.Show)
+pub struct CharacterFilter {
+    pub input_chars: bool
+    pub inner_fill_chars: bool
+    pub outer_fill_chars: bool
+    pub added_chars: bool
+}
+
+pub fn CharacterFilter.default() -> CharacterFilter {
+    CharacterFilter {
+        input_chars: true,
+        inner_fill_chars: false,
+        outer_fill_chars: false,
+        added_chars: false,
+    }
+}
+
+pub struct TerminalConfig {
+    pub tab_width: i64
+    pub xterm_colors: bool
+    pub no_color: bool
+    pub terminal_background_color: Color
+    pub existing_color_handling: ExistingColorHandling
+    pub wrap_text: bool
+    pub frame_rate: i64
+    pub canvas_width: i64
+    pub canvas_height: i64
+    pub anchor_canvas: Anchor
+    pub anchor_text: Anchor
+    pub ignore_terminal_dimensions: bool
+    pub reuse_canvas: bool
+    pub no_eol: bool
+    pub no_restore_cursor: bool
+}
+
+pub fn TerminalConfig.default() -> TerminalConfig {
+    TerminalConfig {
+        tab_width: 4i64,
+        xterm_colors: false,
+        no_color: false,
+        terminal_background_color: Color.from_hex("000000") ?? Color.from_rgb(0u8, 0u8, 0u8),
+        existing_color_handling: ExistingColorHandling.Ignore,
+        wrap_text: false,
+        frame_rate: 60i64,
+        canvas_width: -1i64,
+        canvas_height: -1i64,
+        anchor_canvas: Anchor.Sw,
+        anchor_text: Anchor.Sw,
+        ignore_terminal_dimensions: false,
+        reuse_canvas: false,
+        no_eol: false,
+        no_restore_cursor: false,
+    }
+}

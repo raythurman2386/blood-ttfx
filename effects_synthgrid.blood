@@ -1,0 +1,603 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// synthgrid, ported from ttfx legacy `src/effects/synthgrid.rs` (MIT), itself
+/// ported from TerminalTextEffects.
+namespace ttfx
+
+fn synthgrid_hex_or(hex: str) -> Color {
+    Color.from_hex(hex) ?? Color.from_rgb(0u8, 0u8, 0u8)
+}
+
+fn synthgrid_error(msg: str) -> Option<EngineError> {
+    .Some(EngineError.Other(msg.clone()))
+}
+
+fn synthgrid_params(colors: ColorPair) -> VisualParams {
+    let p: VisualParams = VisualParams.default()
+    p.colors = .Some(colors)
+    p
+}
+
+pub struct SynthGridConfig {
+    pub grid_gradient_stops: Vec<Color>
+    pub grid_gradient_steps: Vec<i64>
+    pub grid_gradient_direction: GradientDirection
+    pub text_gradient_stops: Vec<Color>
+    pub text_gradient_steps: Vec<i64>
+    pub text_gradient_direction: GradientDirection
+    pub grid_row_symbol: str
+    pub grid_column_symbol: str
+    pub text_generation_symbols: Vec<str>
+    pub max_active_blocks: f64
+}
+
+pub fn SynthGridConfig.default() -> SynthGridConfig {
+    let grid_stops: Vec<Color> = []
+    grid_stops.push(synthgrid_hex_or("CC00CC"))
+    grid_stops.push(synthgrid_hex_or("ffffff"))
+    let text_stops: Vec<Color> = []
+    text_stops.push(synthgrid_hex_or("8A008A"))
+    text_stops.push(synthgrid_hex_or("00D1FF"))
+    text_stops.push(synthgrid_hex_or("FFFFFF"))
+    let generation_symbols: Vec<str> = ["░", "▒", "▓"].to_vec()
+    SynthGridConfig {
+        grid_gradient_stops: grid_stops,
+        grid_gradient_steps: [12i64].to_vec(),
+        grid_gradient_direction: GradientDirection.Diagonal,
+        text_gradient_stops: text_stops,
+        text_gradient_steps: [12i64].to_vec(),
+        text_gradient_direction: GradientDirection.Vertical,
+        grid_row_symbol: "─",
+        grid_column_symbol: "│",
+        text_generation_symbols: generation_symbols,
+        max_active_blocks: 0.1,
+    }
+}
+
+@derive(Copy, std.Eq, std.Show)
+enum SynthGridDirection { Horizontal, Vertical }
+
+@derive(Copy, std.Eq, std.Show)
+enum SynthGridPhase { GridExpand, AddChars, Collapse, Complete }
+
+struct SynthGridLine {
+    direction: SynthGridDirection
+    collapsed_characters: Vec<u32>
+    extended_characters: Vec<u32>
+}
+
+fn synthgrid_line_is_extended(line: SynthGridLine) -> bool {
+    line.collapsed_characters.len() == 0u64
+}
+
+fn synthgrid_line_is_collapsed(line: SynthGridLine) -> bool {
+    line.extended_characters.len() == 0u64
+}
+
+fn synthgrid_line_extend(mut line: SynthGridLine, mut ctx: EngineCtx) {
+    let count: i64 = if line.direction is SynthGridDirection.Horizontal { 3i64 } else { 1i64 }
+    let k: i64 = 0i64
+    while k < count {
+        if line.collapsed_characters.len() > 0u64 {
+            let next_char: u32 = line.collapsed_characters.remove(0u64) ?? 0u32
+            ctx.set_character_visibility(next_char, true)
+            line.extended_characters.push(next_char)
+        }
+        k += 1i64
+    }
+}
+
+fn synthgrid_line_collapse(mut line: SynthGridLine, mut ctx: EngineCtx) {
+    let count: i64 = if line.direction is SynthGridDirection.Horizontal { 3i64 } else { 1i64 }
+    if line.collapsed_characters.len() == 0u64 {
+        line.extended_characters.reverse()
+    }
+    let k: i64 = 0i64
+    while k < count {
+        if line.extended_characters.len() > 0u64 {
+            let next_char: u32 = line.extended_characters.remove(0u64) ?? 0u32
+            ctx.set_character_visibility(next_char, false)
+            line.collapsed_characters.push(next_char)
+        }
+        k += 1i64
+    }
+}
+
+fn synthgrid_find_even_gap(dimension_in: i64) -> i64 {
+    let dimension: i64 = dimension_in - 2i64
+    if dimension <= 0i64 { return 0i64 }
+    let target: i64 = floor_div(dimension, 5i64)
+    let best: i64 = 4i64
+    let best_set: bool = false
+    let best_key: i64 = 0i64
+    let i: i64 = dimension
+    while i > 4i64 {
+        if dimension % i <= 1i64 {
+            let key: i64 = if i >= target { i - target } else { target - i }
+            if !best_set || key < best_key {
+                best = i
+                best_key = key
+                best_set = true
+            }
+        }
+        i -= 1i64
+    }
+    if best_set { best } else { 4i64 }
+}
+
+pub struct SynthGrid {
+    pub config: SynthGridConfig
+    pending_groups: Vec<(i64, Vec<u32>)>
+    grid_lines: Vec<SynthGridLine>
+    group_tracker: Vec<i64>
+    character_final_color_map: Vec<Option<ColorPair>>
+    phase: SynthGridPhase
+    total_group_count: u64
+    active_groups: i64
+}
+
+pub fn SynthGrid.new(config: SynthGridConfig) -> SynthGrid {
+    SynthGrid {
+        config: config.clone(),
+        pending_groups: [],
+        grid_lines: [],
+        group_tracker: [],
+        character_final_color_map: [],
+        phase: SynthGridPhase.GridExpand,
+        total_group_count: 0u64,
+        active_groups: 0i64,
+    }
+}
+
+fn synthgrid_make_line(
+    mut e: SynthGrid, mut ctx: EngineCtx, origin: Coord, direction: SynthGridDirection,
+    grid_gradient_mapping: CoordColorMap,
+) -> Option<SynthGridLine> {
+    let cfg: SynthGridConfig = e.config.clone()
+    let grid_symbol: str = if direction is SynthGridDirection.Horizontal {
+        cfg.grid_row_symbol.clone()
+    } else {
+        cfg.grid_column_symbol.clone()
+    }
+    let coords: Vec<Coord> = []
+    if direction is SynthGridDirection.Horizontal {
+        let column: i64 = ctx.canvas.left
+        while column <= ctx.canvas.right {
+            coords.push(Coord.new(column, origin.row))
+            column += 1i64
+        }
+    } else {
+        // Legacy GridLine.__init__ iterates bottom..top (top-row excluded) while
+        // horizontal lines use left..=right (right column included).
+        let row: i64 = ctx.canvas.bottom
+        while row < ctx.canvas.top {
+            coords.push(Coord.new(origin.column, row))
+            row += 1i64
+        }
+    }
+    let collapsed: Vec<u32> = []
+    let ci: u64 = 0u64
+    while ci < coords.len() {
+        let coord: Coord = coords[ci]
+        let effect_char: u32 = ctx.add_character(grid_symbol.clone(), Coord.new(0i64, 0i64))
+        let uses_pre: bool = ctx.arena[effect_char.to_u64()].uses_input_preexisting_colors
+        let grid_scn: str = ctx.new_scene(effect_char, false, .None, .None, "", uses_pre)
+        let fg: Color = match grid_gradient_mapping.get(coord) {
+            .Some(c) => c,
+            .None => return .None,
+        }
+        let params: VisualParams = synthgrid_params(ColorPair.new(.Some(fg), .None))
+        let ok: bool = ctx.add_frame(effect_char, grid_scn.clone(), grid_symbol.clone(), 1i64, params)
+        if !ok { return .None }
+        EngineCtx.activate_scene<SynthGrid>(mut ctx, mut e, effect_char, grid_scn.clone())
+        ctx.arena[effect_char.to_u64()].layer = 2i64
+        ctx.arena[effect_char.to_u64()].motion.set_coordinate(coord)
+        collapsed.push(effect_char)
+        ci += 1u64
+    }
+    .Some(SynthGridLine {
+        direction: direction,
+        collapsed_characters: collapsed.clone(),
+        extended_characters: [],
+    })
+}
+
+impl Effect for SynthGrid {
+    fn dispatch_callback(mut e: SynthGrid, mut ctx: EngineCtx, _id: u32, cb: EffectCallback) {
+        if cb.id == 0u32 {
+            if cb.args.len() > 0u64 {
+                let arg: CallbackValue = cb.args[0].clone()
+                match arg {
+                    CallbackValue.Int(group_number) => {
+                        if group_number >= 0i64 && group_number.to_u64() < e.group_tracker.len() {
+                            let gi: u64 = group_number.to_u64()
+                            e.group_tracker[gi] = e.group_tracker[gi] - 1i64
+                        }
+                    }
+                    _ => {},
+                }
+            }
+        }
+    }
+
+    fn build(mut e: SynthGrid, mut ctx: EngineCtx) -> Option<EngineError> {
+        let cfg: SynthGridConfig = e.config.clone()
+        let grid_gradient: Gradient = match Gradient.new(
+            cfg.grid_gradient_stops.clone(), cfg.grid_gradient_steps.clone(), false, false,
+        ) {
+            .Some(g) => g,
+            .None => return synthgrid_error("invalid grid gradient"),
+        }
+        let grid_gradient_mapping: CoordColorMap = match grid_gradient.build_coordinate_color_mapping(
+            1i64, ctx.canvas.top, 1i64, ctx.canvas.right, cfg.grid_gradient_direction,
+        ) {
+            .Some(m) => m,
+            .None => return synthgrid_error("invalid grid gradient mapping"),
+        }
+        let text_gradient: Gradient = match Gradient.new(
+            cfg.text_gradient_stops.clone(), cfg.text_gradient_steps.clone(), false, false,
+        ) {
+            .Some(g) => g,
+            .None => return synthgrid_error("invalid text gradient"),
+        }
+        let text_gradient_mapping: CoordColorMap = match text_gradient.build_coordinate_color_mapping(
+            ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left, ctx.canvas.text_right,
+            cfg.text_gradient_direction,
+        ) {
+            .Some(m) => m,
+            .None => return synthgrid_error("invalid text gradient mapping"),
+        }
+        let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        let characters: Vec<u32> = ctx.get_characters(
+            CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+        )
+        e.character_final_color_map = Vec.filled<Option<ColorPair>>(ctx.arena.len(), .None)
+        let ci: u64 = 0u64
+        while ci < characters.len() {
+            let id: u32 = characters[ci]
+            let input_fg: Option<Color> = ctx.arena[id.to_u64()].animation.input_fg_color
+            let input_bg: Option<Color> = ctx.arena[id.to_u64()].animation.input_bg_color
+            let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
+            let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+            let colors: ColorPair = if dynamic {
+                ColorPair.new(input_fg, input_bg)
+            } else if input_symbol != " " {
+                match text_gradient_mapping.get(input_coord) {
+                    .Some(c) => ColorPair.new(.Some(c), .None),
+                    .None => return synthgrid_error("missing text gradient coordinate"),
+                }
+            } else {
+                ColorPair.default()
+            }
+            e.character_final_color_map[id.to_u64()] = .Some(colors)
+            ci += 1u64
+        }
+
+        let canvas_left: i64 = ctx.canvas.left
+        let canvas_right: i64 = ctx.canvas.right
+        let canvas_bottom: i64 = ctx.canvas.bottom
+        let canvas_top: i64 = ctx.canvas.top
+
+        match synthgrid_make_line(
+            mut e, mut ctx, Coord.new(canvas_left, canvas_bottom),
+            SynthGridDirection.Horizontal, grid_gradient_mapping.clone(),
+        ) {
+            .Some(line) => e.grid_lines.push(line),
+            .None => return synthgrid_error("could not create grid line"),
+        }
+        match synthgrid_make_line(
+            mut e, mut ctx, Coord.new(canvas_left, canvas_top),
+            SynthGridDirection.Horizontal, grid_gradient_mapping.clone(),
+        ) {
+            .Some(line) => e.grid_lines.push(line),
+            .None => return synthgrid_error("could not create grid line"),
+        }
+        match synthgrid_make_line(
+            mut e, mut ctx, Coord.new(canvas_left, canvas_bottom),
+            SynthGridDirection.Vertical, grid_gradient_mapping.clone(),
+        ) {
+            .Some(line) => e.grid_lines.push(line),
+            .None => return synthgrid_error("could not create grid line"),
+        }
+        match synthgrid_make_line(
+            mut e, mut ctx, Coord.new(canvas_right, canvas_bottom),
+            SynthGridDirection.Vertical, grid_gradient_mapping.clone(),
+        ) {
+            .Some(line) => e.grid_lines.push(line),
+            .None => return synthgrid_error("could not create grid line"),
+        }
+
+        let gaps: (i64, i64) = if canvas_top > 2i64 * canvas_right {
+            let row_gap: i64 = synthgrid_find_even_gap(canvas_top) + 1i64
+            (row_gap, row_gap * 2i64)
+        } else {
+            let column_gap: i64 = synthgrid_find_even_gap(canvas_right) + 1i64
+            (floor_div(column_gap, 2i64), column_gap)
+        }
+        let row_gap: i64 = gaps.0
+        let column_gap: i64 = gaps.1
+
+        let row_indexes: Vec<i64> = []
+        let column_indexes: Vec<i64> = []
+        let row_step: i64 = std.num.max(row_gap, 1i64)
+        let row_index: i64 = canvas_bottom + row_gap
+        while row_index < canvas_top {
+            if canvas_top - row_index >= 2i64 {
+                row_indexes.push(row_index)
+                match synthgrid_make_line(
+                    mut e, mut ctx, Coord.new(canvas_left, row_index),
+                    SynthGridDirection.Horizontal, grid_gradient_mapping.clone(),
+                ) {
+                    .Some(line) => e.grid_lines.push(line),
+                    .None => return synthgrid_error("could not create grid line"),
+                }
+            }
+            row_index += row_step
+        }
+        let column_step: i64 = std.num.max(column_gap, 1i64)
+        let column_index: i64 = canvas_left + column_gap
+        while column_index < canvas_right {
+            if canvas_right - column_index >= 2i64 {
+                column_indexes.push(column_index)
+                match synthgrid_make_line(
+                    mut e, mut ctx, Coord.new(column_index, canvas_bottom),
+                    SynthGridDirection.Vertical, grid_gradient_mapping.clone(),
+                ) {
+                    .Some(line) => e.grid_lines.push(line),
+                    .None => return synthgrid_error("could not create grid line"),
+                }
+            }
+            column_index += column_step
+        }
+        row_indexes.push(canvas_top + 1i64)
+        column_indexes.push(canvas_right + 1i64)
+
+        let prev_row_index: i64 = 1i64
+        let ri: u64 = 0u64
+        while ri < row_indexes.len() {
+            let row_index_value: i64 = row_indexes[ri]
+            let block_row_index: i64 = row_index_value
+            let prev_column_index: i64 = 1i64
+            let cj: u64 = 0u64
+            while cj < column_indexes.len() {
+                let column_index: i64 = column_indexes[cj]
+                if block_row_index == canvas_top {
+                    block_row_index += 1i64
+                }
+                let characters_in_block: Vec<u32> = []
+                let row: i64 = prev_row_index
+                while row < block_row_index {
+                    let column: i64 = prev_column_index
+                    while column < column_index {
+                        match ctx.get_character_by_input_coord(Coord.new(column, row)) {
+                            .Some(id) => characters_in_block.push(id),
+                            .None => {},
+                        }
+                        column += 1i64
+                    }
+                    row += 1i64
+                }
+                if characters_in_block.len() > 0u64 {
+                    let group_number: i64 = e.pending_groups.len().to_i64()
+                    e.pending_groups.push((group_number, characters_in_block))
+                }
+                prev_column_index = column_index
+                cj += 1u64
+            }
+            prev_row_index = block_row_index
+            ri += 1u64
+        }
+
+        e.group_tracker = Vec.filled<i64>(e.pending_groups.len(), 0i64)
+        let pending_groups: Vec<(i64, Vec<u32>)> = e.pending_groups.clone()
+        e.pending_groups = []
+        let gi: u64 = 0u64
+        while gi < pending_groups.len() {
+            let group_number: i64 = pending_groups[gi].0
+            let group: Vec<u32> = pending_groups[gi].1.clone()
+            let k: u64 = 0u64
+            while k < group.len() {
+                let character: u32 = group[k]
+                let input_symbol: str = ctx.arena[character.to_u64()].input_symbol.clone()
+                let uses_pre: bool = ctx.arena[character.to_u64()].uses_input_preexisting_colors
+                let dissolve_scn: str = ctx.new_scene(character, false, .None, .None, "", uses_pre)
+                let rng_count: Rng = ctx.rng
+                let frame_count: i64 = rng_count.randint(15i64, 30i64)
+                ctx.rng = rng_count
+                let fi: i64 = 0i64
+                while fi < frame_count {
+                    let rng_pick: Rng = ctx.rng
+                    let symbol_index: u64 = rng_pick.choice_index(cfg.text_generation_symbols.len())
+                    let color_index: u64 = rng_pick.choice_index(text_gradient.spectrum.len())
+                    ctx.rng = rng_pick
+                    let symbol: str = cfg.text_generation_symbols[symbol_index].clone()
+                    let fg: Color = text_gradient.spectrum[color_index]
+                    let params: VisualParams = synthgrid_params(ColorPair.new(.Some(fg), .None))
+                    let ok: bool = ctx.add_frame(
+                        character, dissolve_scn.clone(), symbol, 2i64, params,
+                    )
+                    if !ok { return synthgrid_error("add_frame failed") }
+                    fi += 1i64
+                }
+                let final_colors: ColorPair = match e.character_final_color_map[character.to_u64()] {
+                    .Some(cp) => cp,
+                    .None => ColorPair.default(),
+                }
+                let final_params: VisualParams = synthgrid_params(final_colors)
+                let ok_final: bool = ctx.add_frame(
+                    character, dissolve_scn.clone(), input_symbol.clone(), 1i64, final_params,
+                )
+                if !ok_final { return synthgrid_error("add_frame failed") }
+                EngineCtx.activate_scene<SynthGrid>(
+                    mut ctx, mut e, character, dissolve_scn.clone(),
+                )
+                let cb_arg: Vec<CallbackValue> = [CallbackValue.Int(group_number)].to_vec()
+                let ok_ev: bool = ctx.register_event(
+                    character, Event.SceneComplete, CallerKey.Scene(dissolve_scn.clone()),
+                    EventAction.Callback(EffectCallback { id: 0u32, args: cb_arg }),
+                )
+                if !ok_ev { return synthgrid_error("register_event failed") }
+                k += 1u64
+            }
+            gi += 1u64
+        }
+        e.pending_groups = pending_groups
+        if e.pending_groups.len() > 1u64 {
+            ctx.rng.shuffle(mut e.pending_groups)
+        }
+        e.phase = SynthGridPhase.GridExpand
+        e.total_group_count = e.pending_groups.len()
+        if e.total_group_count == 0u64 {
+            let all_chars: Vec<u32> = ctx.get_characters(
+                CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+            )
+            let ai: u64 = 0u64
+            while ai < all_chars.len() {
+                let character: u32 = all_chars[ai]
+                ctx.set_character_visibility(character, true)
+                ctx.active_insert(character)
+                ai += 1u64
+            }
+        }
+        e.active_groups = 0i64
+        .None
+    }
+
+    fn next_frame(mut e: SynthGrid, mut ctx: EngineCtx) -> Option<str> {
+        if e.pending_groups.len() > 0u64 || ctx.active_characters.len() > 0u64
+            || !(e.phase is SynthGridPhase.Complete)
+        {
+            match e.phase {
+                SynthGridPhase.GridExpand => {
+                    let all_extended: bool = true
+                    let li: u64 = 0u64
+                    while li < e.grid_lines.len() {
+                        if !synthgrid_line_is_extended(e.grid_lines[li]) {
+                            all_extended = false
+                            break
+                        }
+                        li += 1u64
+                    }
+                    if !all_extended {
+                        let moved: Vec<SynthGridLine> = []
+                        while e.grid_lines.len() > 0u64 {
+                            let remove_opt: Option<SynthGridLine> = try {
+                                Option.Some(e.grid_lines.remove(0u64)?)
+                            } catch { _ => Option.None }
+                            match remove_opt {
+                                .Some(line) => {
+                                    if !synthgrid_line_is_extended(line) {
+                                        synthgrid_line_extend(mut line, mut ctx)
+                                    }
+                                    moved.push(line)
+                                }
+                                .None => break,
+                            }
+                        }
+                        e.grid_lines = moved
+                    } else {
+                        e.phase = SynthGridPhase.AddChars
+                    }
+                }
+                SynthGridPhase.AddChars => {
+                    if e.pending_groups.len() > 0u64
+                        && e.active_groups.to_f64()
+                            < e.total_group_count.to_f64() * e.config.max_active_blocks
+                    {
+                        let group_opt: Option<(i64, Vec<u32>)> = try {
+                            Option.Some(e.pending_groups.remove(0u64)?)
+                        } catch { _ => Option.None }
+                        match group_opt {
+                            .Some(group_entry) => {
+                                let group_number: i64 = group_entry.0
+                                let next_group: Vec<u32> = group_entry.1
+                                let k: u64 = 0u64
+                                while k < next_group.len() {
+                                    let ch: u32 = next_group[k]
+                                    ctx.set_character_visibility(ch, true)
+                                    ctx.active_insert(ch)
+                                    let gidx: u64 = group_number.to_u64()
+                                    e.group_tracker[gidx] = e.group_tracker[gidx] + 1i64
+                                    k += 1u64
+                                }
+                            }
+                            .None => {},
+                        }
+                    }
+                    if e.pending_groups.len() == 0u64
+                        && ctx.active_characters.len() == 0u64
+                        && e.active_groups == 0i64
+                    {
+                        e.phase = SynthGridPhase.Collapse
+                    }
+                }
+                SynthGridPhase.Collapse => {
+                    let all_collapsed: bool = true
+                    let li: u64 = 0u64
+                    while li < e.grid_lines.len() {
+                        if !synthgrid_line_is_collapsed(e.grid_lines[li]) {
+                            all_collapsed = false
+                            break
+                        }
+                        li += 1u64
+                    }
+                    if !all_collapsed {
+                        let moved: Vec<SynthGridLine> = []
+                        while e.grid_lines.len() > 0u64 {
+                            let remove_opt: Option<SynthGridLine> = try {
+                                Option.Some(e.grid_lines.remove(0u64)?)
+                            } catch { _ => Option.None }
+                            match remove_opt {
+                                .Some(line) => {
+                                    if !synthgrid_line_is_collapsed(line) {
+                                        synthgrid_line_collapse(mut line, mut ctx)
+                                    }
+                                    moved.push(line)
+                                }
+                                .None => break,
+                            }
+                        }
+                        e.grid_lines = moved
+                    } else {
+                        e.phase = SynthGridPhase.Complete
+                    }
+                }
+                SynthGridPhase.Complete => {}
+            }
+            EngineCtx.update<SynthGrid>(mut ctx, mut e)
+            e.active_groups = 0i64
+            let ti: u64 = 0u64
+            while ti < e.group_tracker.len() {
+                if e.group_tracker[ti] != 0i64 {
+                    e.active_groups += 1i64
+                }
+                ti += 1u64
+            }
+            return .Some(ctx.frame())
+        }
+        .None
+    }
+}
+
+test "synthgrid defaults and first frame render" {
+    let cfg = SynthGridConfig.default()
+    assert cfg.grid_gradient_stops.len() == 2u64
+    assert cfg.grid_gradient_steps.len() == 1u64 && cfg.grid_gradient_steps[0] == 12i64
+    assert cfg.grid_gradient_direction is GradientDirection.Diagonal
+    assert cfg.text_gradient_stops.len() == 3u64
+    assert cfg.text_gradient_direction is GradientDirection.Vertical
+    assert cfg.grid_row_symbol == "─"
+    assert cfg.grid_column_symbol == "│"
+    assert cfg.text_generation_symbols.len() == 3u64
+    assert cfg.max_active_blocks == 0.1
+    let tcfg = TerminalConfig.default()
+    tcfg.ignore_terminal_dimensions = true
+    let ctx_opt = EngineCtx.parse("hi", tcfg, 80i64, 24i64, Rng.seeded(42u64))
+    let ctx = match ctx_opt { .Some(c) => c, .None => return }
+    let eff = SynthGrid.new(cfg)
+    match eff.build(mut ctx) { .Some(_) => assert false, .None => {} }
+    match eff.next_frame(mut ctx) {
+        .Some(frame) => assert frame.len() > 0u64,
+        .None => assert false,
+    }
+}

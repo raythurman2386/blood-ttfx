@@ -1,0 +1,777 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// matrix, ported from ttfx legacy `src/effects/matrix.rs` (MIT), itself ported from
+/// TerminalTextEffects (MIT).
+///
+/// The wall-clock effect: the rain phase deadline uses `ctx.now_wall()`, matching
+/// the reference's virtual/live clock bridge.
+namespace ttfx
+
+pub struct MatrixConfig {
+    pub highlight_color: Color
+    pub rain_color_gradient: Vec<Color>
+    pub rain_symbols: Vec<str>
+    pub rain_fall_delay_range: (i64, i64)
+    pub rain_column_delay_range: (i64, i64)
+    pub rain_time: i64
+    pub symbol_swap_chance: f64
+    pub color_swap_chance: f64
+    pub resolve_delay: i64
+    pub final_gradient_stops: Vec<Color>
+    pub final_gradient_steps: Vec<i64>
+    pub final_gradient_frames: i64
+    pub final_gradient_direction: GradientDirection
+}
+
+pub fn MatrixConfig.default() -> MatrixConfig {
+    let rain_gradient: Vec<Color> = [
+        hex_or("92be92"), hex_or("185318"),
+    ].to_vec()
+    let symbols: Vec<str> = [
+        "2", "5", "9", "8", "Z", "*", ")", ":", ".", "\"", "=", "+", "-", "¦", "|", "_",
+        "ｦ", "ｱ", "ｳ", "ｴ", "ｵ", "ｶ", "ｷ", "ｹ", "ｺ", "ｻ", "ｼ", "ｽ", "ｾ", "ｿ", "ﾀ", "ﾂ",
+        "ﾃ", "ﾅ", "ﾆ", "ﾇ", "ﾈ", "ﾊ", "ﾋ", "ﾎ", "ﾏ", "ﾐ", "ﾑ", "ﾒ", "ﾓ", "ﾔ", "ﾕ", "ﾗ",
+        "ﾘ", "ﾜ",
+    ].to_vec()
+    let stops: Vec<Color> = [
+        hex_or("92be92"), hex_or("336b33"),
+    ].to_vec()
+    MatrixConfig {
+        highlight_color: hex_or("dbffdb"),
+        rain_color_gradient: rain_gradient,
+        rain_symbols: symbols,
+        rain_fall_delay_range: (2i64, 15i64),
+        rain_column_delay_range: (3i64, 9i64),
+        rain_time: 15i64,
+        symbol_swap_chance: 0.005,
+        color_swap_chance: 0.001,
+        resolve_delay: 3i64,
+        final_gradient_stops: stops,
+        final_gradient_steps: [12i64].to_vec(),
+        final_gradient_frames: 3i64,
+        final_gradient_direction: GradientDirection.Radial,
+    }
+}
+
+priv fn matrix_error(msg: str) -> Option<EngineError> {
+    .Some(EngineError.Other(msg.clone()))
+}
+
+priv fn matrix_params(colors: ColorPair) -> VisualParams {
+    let p: VisualParams = VisualParams.default()
+    p.colors = .Some(colors)
+    p
+}
+
+@derive(Copy, std.Eq, std.Show)
+enum MatrixColumnPhase { Rain, Fill }
+
+@derive(Copy, std.Eq, std.Show)
+enum MatrixPhase { Rain, Fill, Resolve }
+
+struct MatrixColumn {
+    characters: Vec<u32>
+    pending_characters: Vec<u32>
+    visible_characters: Vec<u32>
+    phase: MatrixColumnPhase
+    column_drop_chance: f64
+    base_rain_fall_delay: i64
+    active_rain_fall_delay: i64
+    length: u64
+    hold_time: i64
+}
+
+pub struct Matrix {
+    pub config: MatrixConfig
+    columns: Vec<MatrixColumn>
+    pending_columns: Vec<u64>
+    active_columns: Vec<u64>
+    full_columns: Vec<u64>
+    character_final_color_map: Vec<Option<ColorPair>>
+    rain_colors: Vec<Color>
+    column_delay: i64
+    resolve_delay: i64
+    final_frame_shown: bool
+    rain_complete: bool
+    phase: MatrixPhase
+    rain_start: f64
+}
+
+pub fn Matrix.new(config: MatrixConfig) -> Matrix {
+    let resolve_delay: i64 = config.resolve_delay
+    Matrix {
+        config: config.clone(),
+        columns: [],
+        pending_columns: [],
+        active_columns: [],
+        full_columns: [],
+        character_final_color_map: [],
+        rain_colors: [],
+        column_delay: 0i64,
+        resolve_delay: resolve_delay,
+        final_frame_shown: false,
+        rain_complete: false,
+        phase: MatrixPhase.Rain,
+        rain_start: 0.0,
+    }
+}
+
+priv fn matrix_contains_u64(xs: Vec<u64>, value: u64) -> bool {
+    let i: u64 = 0u64
+    while i < xs.len() {
+        if xs[i] == value { return true }
+        i += 1u64
+    }
+    false
+}
+
+/// `set_appearance` shorthand with the character's input symbol / preexisting colors.
+priv fn matrix_set_appearance(mut ctx: EngineCtx, id: u32, symbol: str, colors: ColorPair) {
+    let idx: u64 = id.to_u64()
+    let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+    let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+    ctx.set_appearance(id, input_symbol, uses_pre, .Some(symbol.clone()), .Some(colors))
+}
+
+priv fn matrix_current_symbol(ctx: EngineCtx, id: u32) -> str {
+    let vis_id: u32 = ctx.arena[id.to_u64()].animation.current_character_visual
+    ctx.visuals.visuals[vis_id.to_u64()].symbol.clone()
+}
+
+priv fn matrix_current_fg(ctx: EngineCtx, id: u32) -> Option<Color> {
+    let vis_id: u32 = ctx.arena[id.to_u64()].animation.current_character_visual
+    match ctx.visuals.visuals[vis_id.to_u64()].params.colors {
+        .Some(colors) => colors.fg_color,
+        .None => .None,
+    }
+}
+
+priv fn matrix_has_input_colors(ctx: EngineCtx, character: u32) -> bool {
+    let fg: Option<Color> = ctx.arena[character.to_u64()].animation.input_fg_color
+    let bg: Option<Color> = ctx.arena[character.to_u64()].animation.input_bg_color
+    let has_fg: bool = match fg {
+        .Some(_) => true,
+        .None => false,
+    }
+    let has_bg: bool = match bg {
+        .Some(_) => true,
+        .None => false,
+    }
+    has_fg || has_bg
+}
+
+priv fn matrix_column_new(
+    mut ctx: EngineCtx, cfg: MatrixConfig, characters: Vec<u32>,
+) -> MatrixColumn {
+    let column = MatrixColumn {
+        characters: characters.clone(),
+        pending_characters: [],
+        visible_characters: [],
+        phase: MatrixColumnPhase.Rain,
+        column_drop_chance: 0.08,
+        base_rain_fall_delay: 0i64,
+        active_rain_fall_delay: 0i64,
+        length: 0u64,
+        hold_time: 0i64,
+    }
+    matrix_column_setup(mut column, mut ctx, cfg, MatrixColumnPhase.Rain)
+    column
+}
+
+priv fn matrix_column_setup(
+    mut col: MatrixColumn, mut ctx: EngineCtx, cfg: MatrixConfig, phase: MatrixColumnPhase,
+) {
+    col.pending_characters.clear()
+    col.phase = phase
+    let ci: u64 = 0u64
+    while ci < col.characters.len() {
+        let character: u32 = col.characters[ci]
+        ctx.set_character_visibility(character, false)
+        col.pending_characters.push(character)
+        let input_coord: Coord = ctx.arena[character.to_u64()].input_coord
+        ctx.arena[character.to_u64()].motion.current_coord = input_coord
+        ci += 1u64
+    }
+    col.visible_characters = []
+    if col.phase is MatrixColumnPhase.Fill {
+        let lo: i64 = std.num.max(floor_div(cfg.rain_fall_delay_range.0, 3i64), 1i64)
+        let hi: i64 = std.num.max(floor_div(cfg.rain_fall_delay_range.1, 3i64), 1i64)
+        let rng: Rng = ctx.rng
+        col.base_rain_fall_delay = rng.randint(lo, hi)
+        ctx.rng = rng
+    } else {
+        let rng: Rng = ctx.rng
+        col.base_rain_fall_delay = rng.randint(
+            cfg.rain_fall_delay_range.0, cfg.rain_fall_delay_range.1,
+        )
+        ctx.rng = rng
+    }
+    col.active_rain_fall_delay = 0i64
+    if col.phase is MatrixColumnPhase.Rain {
+        let length_f: i64 = (col.characters.len().to_f64() * 0.1).to_i64()
+        let lo_len: i64 = std.num.max(1i64, length_f)
+        let rng_len: Rng = ctx.rng
+        let picked_len: i64 = rng_len.randint(lo_len, col.characters.len().to_i64())
+        ctx.rng = rng_len
+        col.length = picked_len.to_u64()
+    } else {
+        col.length = col.characters.len()
+    }
+    col.hold_time = 0i64
+    if col.length == col.characters.len() {
+        let rng_hold: Rng = ctx.rng
+        col.hold_time = rng_hold.randint(20i64, 45i64)
+        ctx.rng = rng_hold
+    }
+}
+
+priv fn matrix_column_fade_last(
+    mut col: MatrixColumn, mut ctx: EngineCtx, rain_colors: Vec<Color>,
+) {
+    let n: u64 = rain_colors.len()
+    let start: u64 = if n > 3u64 { n - 3u64 } else { 0u64 }
+    let rng: Rng = ctx.rng
+    let pick: u64 = rng.choice_index(n - start)
+    ctx.rng = rng
+    let darker_color: Color = adjust_color_brightness(rain_colors[start + pick], 0.65)
+    let target: u32 = col.visible_characters[0u64]
+    let symbol: str = matrix_current_symbol(ctx, target)
+    matrix_set_appearance(mut ctx, target, symbol, ColorPair.new(.Some(darker_color), .None))
+}
+
+priv fn matrix_column_trim(
+    mut col: MatrixColumn, mut ctx: EngineCtx, rain_colors: Vec<Color>,
+) {
+    if col.visible_characters.len() == 0u64 { return }
+    let popped_char: u32 = col.visible_characters.remove(0u64) ?? 0u32
+    ctx.set_character_visibility(popped_char, false)
+    if col.visible_characters.len() > 1u64 {
+        matrix_column_fade_last(mut col, mut ctx, rain_colors)
+    }
+}
+
+priv fn matrix_column_drop(mut col: MatrixColumn, mut ctx: EngineCtx) {
+    let canvas_bottom: i64 = ctx.canvas.bottom
+    let out_of_canvas: Vec<u32> = []
+    let ci: u64 = 0u64
+    while ci < col.visible_characters.len() {
+        let character: u32 = col.visible_characters[ci]
+        let idx: u64 = character.to_u64()
+        let current: Coord = ctx.arena[idx].motion.current_coord
+        let new_coord: Coord = Coord.new(current.column, current.row - 1i64)
+        ctx.arena[idx].motion.current_coord = new_coord
+        if new_coord.row < canvas_bottom {
+            ctx.set_character_visibility(character, false)
+            out_of_canvas.push(character)
+        }
+        ci += 1u64
+    }
+    let kept: Vec<u32> = []
+    let vi: u64 = 0u64
+    while vi < col.visible_characters.len() {
+        let character: u32 = col.visible_characters[vi]
+        let found: bool = false
+        let oi: u64 = 0u64
+        while oi < out_of_canvas.len() {
+            if out_of_canvas[oi] == character {
+                found = true
+                break
+            }
+            oi += 1u64
+        }
+        if !found { kept.push(character) }
+        vi += 1u64
+    }
+    col.visible_characters = kept
+}
+
+priv fn matrix_column_resolve_char(mut col: MatrixColumn, mut ctx: EngineCtx) -> u32 {
+    let rng: Rng = ctx.rng
+    let index: i64 = rng.randint(0i64, col.visible_characters.len().to_i64() - 1i64)
+    ctx.rng = rng
+    col.visible_characters.remove(index.to_u64()) ?? 0u32
+}
+
+priv fn matrix_column_tick(
+    mut col: MatrixColumn, mut ctx: EngineCtx, cfg: MatrixConfig, rain_colors: Vec<Color>,
+) {
+    if col.active_rain_fall_delay == 0i64 {
+        if col.pending_characters.len() > 0u64 {
+            let next_char: u32 = col.pending_characters.remove(0u64) ?? 0u32
+            let rng_sym: Rng = ctx.rng
+            let sym_idx: u64 = rng_sym.choice_index(cfg.rain_symbols.len())
+            ctx.rng = rng_sym
+            let symbol: str = cfg.rain_symbols[sym_idx].clone()
+            matrix_set_appearance(
+                mut ctx, next_char, symbol,
+                ColorPair.new(.Some(cfg.highlight_color), .None),
+            )
+            let has_prev: bool = col.visible_characters.len() > 0u64
+            if has_prev {
+                let previous_character: u32 = col.visible_characters[col.visible_characters.len() - 1u64]
+                let prev_symbol: str = matrix_current_symbol(ctx, previous_character)
+                let rng_col: Rng = ctx.rng
+                let col_idx: u64 = rng_col.choice_index(rain_colors.len())
+                ctx.rng = rng_col
+                let fg: Color = rain_colors[col_idx]
+                matrix_set_appearance(
+                    mut ctx, previous_character, prev_symbol,
+                    ColorPair.new(.Some(fg), .None),
+                )
+            }
+            ctx.set_character_visibility(next_char, true)
+            col.visible_characters.push(next_char)
+        } else if col.visible_characters.len() > 0u64 {
+            let last_char: u32 = col.visible_characters[col.visible_characters.len() - 1u64]
+            let last_is_highlight: bool = matrix_current_fg(ctx, last_char) == .Some(cfg.highlight_color)
+            if last_is_highlight {
+                let symbol: str = matrix_current_symbol(ctx, last_char)
+                let rng_col2: Rng = ctx.rng
+                let col_idx2: u64 = rng_col2.choice_index(rain_colors.len())
+                ctx.rng = rng_col2
+                let fg: Color = rain_colors[col_idx2]
+                matrix_set_appearance(
+                    mut ctx, last_char, symbol,
+                    ColorPair.new(.Some(fg), .None),
+                )
+            }
+            if col.hold_time != 0i64 {
+                col.hold_time -= 1i64
+            } else if col.phase is MatrixColumnPhase.Rain {
+                let rng_roll: Rng = ctx.rng
+                let roll: f64 = rng_roll.random()
+                ctx.rng = rng_roll
+                if roll < col.column_drop_chance {
+                    matrix_column_drop(mut col, mut ctx)
+                }
+                matrix_column_trim(mut col, mut ctx, rain_colors)
+            }
+        }
+        if col.visible_characters.len() > col.length {
+            matrix_column_trim(mut col, mut ctx, rain_colors)
+        }
+        col.active_rain_fall_delay = col.base_rain_fall_delay
+    } else {
+        col.active_rain_fall_delay -= 1i64
+    }
+
+    let vi: u64 = 0u64
+    while vi < col.visible_characters.len() {
+        let character: u32 = col.visible_characters[vi]
+        let rng_sym_roll: Rng = ctx.rng
+        let symbol_roll: f64 = rng_sym_roll.random()
+        ctx.rng = rng_sym_roll
+        let has_symbol: bool = false
+        let next_symbol: str = ""
+        if symbol_roll < cfg.symbol_swap_chance {
+            let rng_sym_pick: Rng = ctx.rng
+            let sym_idx: u64 = rng_sym_pick.choice_index(cfg.rain_symbols.len())
+            ctx.rng = rng_sym_pick
+            next_symbol = cfg.rain_symbols[sym_idx].clone()
+            has_symbol = true
+        }
+        let rng_col_roll: Rng = ctx.rng
+        let color_roll: f64 = rng_col_roll.random()
+        ctx.rng = rng_col_roll
+        let has_color: bool = false
+        let next_color: Color = cfg.highlight_color
+        if color_roll < cfg.color_swap_chance {
+            let rng_col_pick: Rng = ctx.rng
+            let col_idx: u64 = rng_col_pick.choice_index(rain_colors.len())
+            ctx.rng = rng_col_pick
+            next_color = rain_colors[col_idx]
+            has_color = true
+        }
+        if !has_symbol && !has_color {
+            vi += 1u64
+            continue
+        }
+        let current_symbol: str = matrix_current_symbol(ctx, character)
+        let current_fg: Option<Color> = matrix_current_fg(ctx, character)
+        let unchanged: bool = true
+        if has_symbol && next_symbol != current_symbol {
+            unchanged = false
+        }
+        if has_color && current_fg != .Some(next_color) {
+            unchanged = false
+        }
+        if unchanged {
+            vi += 1u64
+            continue
+        }
+        if has_symbol && has_color {
+            matrix_set_appearance(
+                mut ctx, character, next_symbol.clone(),
+                ColorPair.new(.Some(next_color), .None),
+            )
+        } else if has_symbol {
+            matrix_set_appearance(
+                mut ctx, character, next_symbol.clone(),
+                ColorPair.new(current_fg, .None),
+            )
+        } else if has_color {
+            matrix_set_appearance(
+                mut ctx, character, current_symbol,
+                ColorPair.new(.Some(next_color), .None),
+            )
+        }
+        vi += 1u64
+    }
+}
+
+impl Effect for Matrix {
+    fn build(mut e: Matrix, mut ctx: EngineCtx) -> Option<EngineError> {
+        let cfg: MatrixConfig = e.config.clone()
+        let rain_gradient: Gradient = match Gradient.with_steps(cfg.rain_color_gradient, 6i64, false) {
+            .Some(g) => g,
+            .None => return matrix_error("invalid rain gradient"),
+        }
+        e.rain_colors = rain_gradient.spectrum
+
+        let final_gradient: Gradient = match Gradient.new(
+            cfg.final_gradient_stops, cfg.final_gradient_steps, false, false,
+        ) {
+            .Some(g) => g,
+            .None => return matrix_error("invalid final gradient"),
+        }
+        let final_gradient_mapping: CoordColorMap = match final_gradient.build_coordinate_color_mapping(
+            ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left, ctx.canvas.text_right,
+            cfg.final_gradient_direction,
+        ) {
+            .Some(m) => m,
+            .None => return matrix_error("invalid gradient mapping"),
+        }
+        let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        let characters: Vec<u32> = ctx.get_characters(
+            CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+        )
+        e.character_final_color_map = Vec.filled<Option<ColorPair>>(ctx.arena.len(), .None)
+        let ci: u64 = 0u64
+        while ci < characters.len() {
+            let character: u32 = characters[ci]
+            let idx: u64 = character.to_u64()
+            let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+            let input_coord: Coord = ctx.arena[idx].input_coord
+            let input_fg: Option<Color> = ctx.arena[idx].animation.input_fg_color
+            let input_bg: Option<Color> = ctx.arena[idx].animation.input_bg_color
+            let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+            let final_colors: ColorPair = if dynamic {
+                ColorPair.new(input_fg, input_bg)
+            } else {
+                match final_gradient_mapping.get(input_coord) {
+                    .Some(c) => ColorPair.new(.Some(c), .None),
+                    .None => return matrix_error("missing gradient coordinate"),
+                }
+            }
+            e.character_final_color_map[idx] = .Some(final_colors)
+            let resolve_scn: str = ctx.new_scene(
+                character, false, .None, .None, "resolve", uses_pre,
+            )
+            if dynamic {
+                let fg_colors: Vec<Color> = []
+                let bg_colors: Vec<Color> = []
+                match final_colors.fg_color {
+                    .Some(fg) => match Gradient.with_steps([cfg.highlight_color, fg], 8i64, false) {
+                        .Some(g) => fg_colors = g.spectrum,
+                        .None => return matrix_error("invalid resolve fg gradient"),
+                    },
+                    .None => {},
+                }
+                match final_colors.bg_color {
+                    .Some(bg) => match Gradient.with_steps([cfg.highlight_color, bg], 8i64, false) {
+                        .Some(g) => bg_colors = g.spectrum,
+                        .None => return matrix_error("invalid resolve bg gradient"),
+                    },
+                    .None => {},
+                }
+                if fg_colors.len() > 0u64 || bg_colors.len() > 0u64 {
+                    let one: Vec<str> = [input_symbol.clone()].to_vec()
+                    let ok: bool = ctx.apply_gradient(
+                        character, resolve_scn.clone(), one,
+                        cfg.final_gradient_frames, fg_colors, bg_colors,
+                    )
+                    if !ok { return matrix_error("apply_gradient failed") }
+                } else {
+                    let params: VisualParams = matrix_params(ColorPair.default())
+                    let ok: bool = ctx.add_frame(
+                        character, resolve_scn.clone(), input_symbol.clone(),
+                        cfg.final_gradient_frames, params,
+                    )
+                    if !ok { return matrix_error("add_frame failed") }
+                }
+            } else {
+                let final_fg: Color = match final_colors.fg_color {
+                    .Some(c) => c,
+                    .None => return matrix_error("non-dynamic final fg color missing"),
+                }
+                let resolve_gradient: Gradient = match Gradient.with_steps(
+                    [cfg.highlight_color, final_fg], 8i64, false,
+                ) {
+                    .Some(g) => g,
+                    .None => return matrix_error("invalid resolve gradient"),
+                }
+                let si: u64 = 0u64
+                while si < resolve_gradient.spectrum.len() {
+                    let color: Color = resolve_gradient.spectrum[si]
+                    let params: VisualParams = matrix_params(ColorPair.new(.Some(color), .None))
+                    let ok: bool = ctx.add_frame(
+                        character, resolve_scn.clone(), input_symbol.clone(),
+                        cfg.final_gradient_frames, params,
+                    )
+                    if !ok { return matrix_error("add_frame failed") }
+                    si += 1u64
+                }
+            }
+            ci += 1u64
+        }
+
+        let all_chars_filter: CharacterFilter = CharacterFilter {
+            input_chars: true,
+            inner_fill_chars: true,
+            outer_fill_chars: true,
+            added_chars: false,
+        }
+        let groups: Vec<Vec<u32>> = ctx.get_characters_grouped(
+            all_chars_filter, CharacterGroup.ColumnLeftToRight,
+        )
+        let gi: u64 = 0u64
+        while gi < groups.len() {
+            let column_chars: Vec<u32> = groups[gi].clone()
+            let reversed: Vec<u32> = []
+            let ri: u64 = 0u64
+            while ri < column_chars.len() {
+                reversed.push(column_chars[column_chars.len() - 1u64 - ri])
+                ri += 1u64
+            }
+            let col: MatrixColumn = matrix_column_new(mut ctx, cfg.clone(), reversed)
+            e.columns.push(col)
+            e.pending_columns.push(e.columns.len() - 1u64)
+            gi += 1u64
+        }
+        let rng: Rng = ctx.rng
+        rng.shuffle(mut e.pending_columns)
+        ctx.rng = rng
+
+        e.rain_start = ctx.now_wall()
+        .None
+    }
+
+    fn next_frame(mut e: Matrix, mut ctx: EngineCtx) -> Option<str> {
+        if e.phase is MatrixPhase.Rain || e.phase is MatrixPhase.Fill {
+            if e.column_delay == 0i64 {
+                if e.phase is MatrixPhase.Rain {
+                    let rng_add: Rng = ctx.rng
+                    let add_count: i64 = rng_add.randint(1i64, 3i64)
+                    ctx.rng = rng_add
+                    let ai: i64 = 0i64
+                    while ai < add_count {
+                        if e.pending_columns.len() > 0u64 {
+                            let next_col: u64 = e.pending_columns.remove(0u64) ?? 0u64
+                            e.active_columns.push(next_col)
+                        }
+                        ai += 1i64
+                    }
+                    let rng_delay: Rng = ctx.rng
+                    e.column_delay = rng_delay.randint(
+                        e.config.rain_column_delay_range.0, e.config.rain_column_delay_range.1,
+                    )
+                    ctx.rng = rng_delay
+                } else {
+                    while e.pending_columns.len() > 0u64 {
+                        let next_col: u64 = e.pending_columns.remove(0u64) ?? 0u64
+                        e.active_columns.push(next_col)
+                    }
+                    e.column_delay = 1i64
+                }
+            } else {
+                e.column_delay -= 1i64
+            }
+            let active_snapshot: Vec<u64> = e.active_columns.clone()
+            let ac: u64 = 0u64
+            while ac < active_snapshot.len() {
+                let column_index: u64 = active_snapshot[ac]
+                let col: MatrixColumn = e.columns[column_index].clone()
+                matrix_column_tick(
+                    mut col, mut ctx, e.config.clone(), e.rain_colors.clone(),
+                )
+                if col.pending_characters.len() == 0u64 {
+                    if col.phase is MatrixColumnPhase.Fill
+                        && !matrix_contains_u64(e.full_columns, column_index)
+                    {
+                        e.full_columns.push(column_index)
+                    } else if col.visible_characters.len() == 0u64 {
+                        let phase_for_col: MatrixColumnPhase = if e.phase is MatrixPhase.Fill {
+                            MatrixColumnPhase.Fill
+                        } else {
+                            MatrixColumnPhase.Rain
+                        }
+                        matrix_column_setup(mut col, mut ctx, e.config.clone(), phase_for_col)
+                        e.pending_columns.push(column_index)
+                    }
+                }
+                e.columns[column_index] = col
+                ac += 1u64
+            }
+            let kept_active: Vec<u64> = []
+            let ka: u64 = 0u64
+            while ka < e.active_columns.len() {
+                let column_index: u64 = e.active_columns[ka]
+                if e.columns[column_index].visible_characters.len() > 0u64 {
+                    kept_active.push(column_index)
+                }
+                ka += 1u64
+            }
+            e.active_columns = kept_active
+            if e.phase is MatrixPhase.Fill && e.pending_columns.len() == 0u64 {
+                let all_ready: bool = true
+                let rc: u64 = 0u64
+                while rc < e.active_columns.len() {
+                    let column_index: u64 = e.active_columns[rc]
+                    if !(e.columns[column_index].pending_characters.len() == 0u64
+                        && e.columns[column_index].phase is MatrixColumnPhase.Fill)
+                    {
+                        all_ready = false
+                        break
+                    }
+                    rc += 1u64
+                }
+                if all_ready {
+                    e.phase = MatrixPhase.Resolve
+                    e.active_columns.clear()
+                }
+            }
+            if e.phase is MatrixPhase.Rain
+                && e.config.rain_time > 0i64
+                && ctx.now_wall() - e.rain_start > e.config.rain_time.to_f64()
+            {
+                e.rain_complete = true
+                e.phase = MatrixPhase.Fill
+                let aci: u64 = 0u64
+                while aci < e.active_columns.len() {
+                    let column_index: u64 = e.active_columns[aci]
+                    e.columns[column_index].hold_time = 0i64
+                    e.columns[column_index].column_drop_chance = 1.0
+                    aci += 1u64
+                }
+                let pending_snapshot: Vec<u64> = e.pending_columns.clone()
+                let pi: u64 = 0u64
+                while pi < pending_snapshot.len() {
+                    let column_index: u64 = pending_snapshot[pi]
+                    let col: MatrixColumn = e.columns[column_index].clone()
+                    matrix_column_setup(
+                        mut col, mut ctx, e.config.clone(), MatrixColumnPhase.Fill,
+                    )
+                    e.columns[column_index] = col
+                    pi += 1u64
+                }
+            }
+        } else if e.phase is MatrixPhase.Resolve {
+            let full_snapshot: Vec<u64> = e.full_columns.clone()
+            let fi: u64 = 0u64
+            while fi < full_snapshot.len() {
+                let column_index: u64 = full_snapshot[fi]
+                let col: MatrixColumn = e.columns[column_index].clone()
+                matrix_column_tick(
+                    mut col, mut ctx, e.config.clone(), e.rain_colors.clone(),
+                )
+                if col.visible_characters.len() > 0u64 {
+                    if e.resolve_delay == 0i64 {
+                        let rng_resolve: Rng = ctx.rng
+                        let resolve_count: i64 = rng_resolve.randint(1i64, 4i64)
+                        ctx.rng = rng_resolve
+                        let ri: i64 = 0i64
+                        while ri < resolve_count {
+                            if col.visible_characters.len() > 0u64 {
+                                let next_char: u32 = matrix_column_resolve_char(
+                                    mut col, mut ctx,
+                                )
+                                let input_symbol: str = ctx.arena[next_char.to_u64()].input_symbol.clone()
+                                let has_colors: bool = matrix_has_input_colors(ctx, next_char)
+                                if input_symbol != " " || has_colors {
+                                    EngineCtx.activate_scene<Matrix>(
+                                        mut ctx, mut e, next_char, "resolve",
+                                    )
+                                    ctx.active_insert(next_char)
+                                } else {
+                                    ctx.set_character_visibility(next_char, false)
+                                }
+                            }
+                            ri += 1i64
+                        }
+                        e.resolve_delay = e.config.resolve_delay
+                    } else {
+                        e.resolve_delay -= 1i64
+                    }
+                }
+                e.columns[column_index] = col
+                fi += 1u64
+            }
+            let kept_full: Vec<u64> = []
+            let kf: u64 = 0u64
+            while kf < e.full_columns.len() {
+                let column_index: u64 = e.full_columns[kf]
+                if e.columns[column_index].visible_characters.len() > 0u64 {
+                    kept_full.push(column_index)
+                }
+                kf += 1u64
+            }
+            e.full_columns = kept_full
+        }
+
+        if e.full_columns.len() > 0u64
+            || e.active_columns.len() > 0u64
+            || ctx.active_characters.len() > 0u64
+            || e.pending_columns.len() > 0u64
+            || !e.rain_complete
+        {
+            EngineCtx.update<Matrix>(mut ctx, mut e)
+            return .Some(ctx.frame())
+        }
+        if !e.final_frame_shown {
+            e.final_frame_shown = true
+            EngineCtx.update<Matrix>(mut ctx, mut e)
+            return .Some(ctx.frame())
+        }
+        .None
+    }
+}
+
+test "matrix defaults and short render" {
+    let cfg: MatrixConfig = MatrixConfig.default()
+    assert cfg.highlight_color == (Color.from_hex("dbffdb") ?? Color.from_rgb(0u8, 0u8, 0u8))
+    assert cfg.rain_color_gradient.len() == 2u64
+    assert cfg.rain_symbols.len() == 50u64
+    assert cfg.rain_symbols[13u64] == "¦"
+    assert cfg.rain_symbols[16u64] == "ｦ"
+    assert cfg.rain_fall_delay_range == (2i64, 15i64)
+    assert cfg.rain_column_delay_range == (3i64, 9i64)
+    assert cfg.rain_time == 15i64
+    assert cfg.symbol_swap_chance == 0.005
+    assert cfg.color_swap_chance == 0.001
+    assert cfg.resolve_delay == 3i64
+    assert cfg.final_gradient_stops.len() == 2u64
+    assert cfg.final_gradient_steps.len() == 1u64 && cfg.final_gradient_steps[0] == 12i64
+    assert cfg.final_gradient_frames == 3i64
+    assert cfg.final_gradient_direction is GradientDirection.Radial
+
+    let short: MatrixConfig = MatrixConfig.default()
+    short.rain_time = 1i64
+    let tcfg: TerminalConfig = TerminalConfig.default()
+    tcfg.ignore_terminal_dimensions = true
+    let ctx_opt: Option<EngineCtx> = EngineCtx.parse(
+        "hi", tcfg, 80i64, 24i64, Rng.seeded(42u64),
+    )
+    let ctx: EngineCtx = match ctx_opt {
+        .Some(c) => c,
+        .None => return,
+    }
+    let eff: Matrix = Matrix.new(short)
+    match eff.build(mut ctx) {
+        .Some(_) => assert false,
+        .None => {},
+    }
+    match eff.next_frame(mut ctx) {
+        .Some(frame) => assert frame.len() > 0u64,
+        .None => assert false,
+    }
+}

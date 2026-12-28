@@ -1,0 +1,192 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// spray, ported from ttfx legacy `src/effects/spray.rs` (MIT), itself ported from
+/// TerminalTextEffects.
+namespace ttfx
+
+@derive(Copy, std.Eq, std.Show)
+pub enum SprayPosition { N, Ne, E, Se, S, Sw, W, Nw, Center }
+
+pub struct SprayConfig {
+    pub spray_position: SprayPosition
+    pub spray_volume: f64
+    pub movement_speed_range: (f64, f64)
+    pub movement_easing: Easing
+    pub final_gradient_stops: Vec<Color>
+    pub final_gradient_steps: Vec<i64>
+    pub final_gradient_direction: GradientDirection
+}
+
+pub fn SprayConfig.default() -> SprayConfig {
+    let stops: Vec<Color> = []
+    stops.push(hex_or("8A008A"))
+    stops.push(hex_or("00D1FF"))
+    stops.push(hex_or("FFFFFF"))
+    SprayConfig {
+        spray_position: SprayPosition.E,
+        spray_volume: 0.005,
+        movement_speed_range: (0.6, 1.4),
+        movement_easing: Easing.OutExpo,
+        final_gradient_stops: stops,
+        final_gradient_steps: [12i64].to_vec(),
+        final_gradient_direction: GradientDirection.Vertical,
+    }
+}
+
+pub struct Spray {
+    pub config: SprayConfig
+    pending_chars: Vec<u32>
+    volume: i64
+}
+
+pub fn Spray.new(config: SprayConfig) -> Spray {
+    Spray { config: config.clone(), pending_chars: [], volume: 1i64 }
+}
+
+impl Effect for Spray {
+    fn build(mut e: Spray, mut ctx: EngineCtx) -> Option<EngineError> {
+        let cfg: SprayConfig = e.config.clone()
+        let final_gradient: Gradient = match Gradient.new(
+            cfg.final_gradient_stops.clone(), cfg.final_gradient_steps.clone(), false, false,
+        ) {
+            .Some(g) => g,
+            .None => return error_other("invalid final gradient"),
+        }
+        let mapping: CoordColorMap = match final_gradient.build_coordinate_color_mapping(
+            ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left, ctx.canvas.text_right,
+            cfg.final_gradient_direction,
+        ) {
+            .Some(m) => m,
+            .None => return error_other("invalid gradient mapping"),
+        }
+        let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        let characters: Vec<u32> = ctx.get_characters(CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight)
+        let final_store: Vec<Option<ColorPair>> = Vec.filled<Option<ColorPair>>(ctx.arena.len(), .None)
+        let ci: u64 = 0u64
+        while ci < characters.len() {
+            let id: u32 = characters[ci]
+            let input_fg: Option<Color> = ctx.arena[id.to_u64()].animation.input_fg_color
+            let input_bg: Option<Color> = ctx.arena[id.to_u64()].animation.input_bg_color
+            let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+            let final_colors: ColorPair = if dynamic {
+                ColorPair.new(input_fg, input_bg)
+            } else {
+                match mapping.get(input_coord) {
+                    .Some(c) => ColorPair.new(.Some(c), .None),
+                    .None => return error_other("missing gradient coordinate"),
+                }
+            }
+            final_store[id.to_u64()] = .Some(final_colors)
+            ci += 1u64
+        }
+
+        let spray_origin: Coord = match cfg.spray_position {
+            SprayPosition.Center => ctx.canvas.center,
+            SprayPosition.N => Coord.new(floor_div(ctx.canvas.right, 2i64), ctx.canvas.top),
+            SprayPosition.Nw => Coord.new(ctx.canvas.left, ctx.canvas.top),
+            SprayPosition.W => Coord.new(ctx.canvas.left, floor_div(ctx.canvas.top, 2i64)),
+            SprayPosition.Sw => Coord.new(ctx.canvas.left, ctx.canvas.bottom),
+            SprayPosition.S => Coord.new(floor_div(ctx.canvas.right, 2i64), ctx.canvas.bottom),
+            SprayPosition.Se => Coord.new(ctx.canvas.right - 1i64, ctx.canvas.bottom),
+            SprayPosition.E => Coord.new(ctx.canvas.right - 1i64, floor_div(ctx.canvas.top, 2i64)),
+            SprayPosition.Ne => Coord.new(ctx.canvas.right - 1i64, ctx.canvas.top),
+        }
+
+        let i: u64 = 0u64
+        while i < characters.len() {
+            let id: u32 = characters[i]
+            let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+            let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
+            let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+            let rng: Rng = ctx.rng
+            let speed: f64 = rng.uniform(cfg.movement_speed_range.0, cfg.movement_speed_range.1)
+            ctx.rng = rng
+            ctx.arena[id.to_u64()].motion.set_coordinate(spray_origin)
+            let path_opt: Option<str> = ctx.arena[id.to_u64()].motion.new_path(
+                speed, .Some(cfg.movement_easing), .None, 0i64, false, "",
+            )
+            let path_id: str = match path_opt {
+                .Some(p) => p,
+                .None => return error_other("could not create path"),
+            }
+            let pidx: u64 = match ctx.arena[id.to_u64()].motion.path_index(path_id.clone()) {
+                .Some(v) => v,
+                .None => return error_other("path disappeared"),
+            }
+            let wp: Option<Waypoint> = ctx.arena[id.to_u64()].motion.paths[pidx].new_waypoint(input_coord, [], "")
+            if wp is .None { return error_other("could not create waypoint") }
+            if !ctx.register_event(
+                id, Event.PathActivated, CallerKey.Path(path_id.clone()), EventAction.SetLayer(1i64),
+            ) {
+                return error_other("register_event failed")
+            }
+            if !ctx.register_event(
+                id, Event.PathComplete, CallerKey.Path(path_id.clone()), EventAction.SetLayer(0i64),
+            ) {
+                return error_other("register_event failed")
+            }
+
+            let droplet_scn: str = ctx.new_scene(id, false, .None, .None, "", uses_pre)
+            let final_colors: ColorPair = final_store[id.to_u64()] ?? ColorPair.default()
+            if dynamic {
+                let k: i64 = 0i64
+                while k < 7i64 {
+                    let params: VisualParams = color_pair_params(final_colors)
+                    let ok: bool = ctx.add_frame(
+                        id, droplet_scn.clone(), input_symbol.clone(), 20i64, params,
+                    )
+                    if !ok { return error_other("add_frame failed") }
+                    k += 1i64
+                }
+            } else {
+                let rng: Rng = ctx.rng
+                let pick: u64 = rng.choice_index(final_gradient.spectrum.len())
+                let start_color: Color = final_gradient.spectrum[pick]
+                ctx.rng = rng
+                let final_fg: Color = match final_colors.fg_color {
+                    .Some(c) => c,
+                    .None => return error_other("gradient mapping fg missing"),
+                }
+                let spray_gradient: Gradient = match Gradient.with_steps([start_color, final_fg], 7i64, false) {
+                    .Some(g) => g,
+                    .None => return error_other("invalid spray gradient"),
+                }
+                let symbols: Vec<str> = [input_symbol.clone()].to_vec()
+                let ok: bool = ctx.apply_gradient(
+                    id, droplet_scn.clone(), symbols, 20i64, spray_gradient.spectrum, [],
+                )
+                if !ok { return error_other("apply_gradient failed") }
+            }
+            EngineCtx.activate_scene<Spray>(mut ctx, mut e, id, droplet_scn)
+            EngineCtx.activate_path<Spray>(mut ctx, mut e, id, path_id)
+            e.pending_chars.push(id)
+            i += 1u64
+        }
+        ctx.rng.shuffle(mut e.pending_chars)
+        let raw_volume: i64 = (e.pending_chars.len().to_f64() * cfg.spray_volume).to_i64()
+        e.volume = if raw_volume > 1i64 { raw_volume } else { 1i64 }
+        .None
+    }
+
+    fn next_frame(mut e: Spray, mut ctx: EngineCtx) -> Option<str> {
+        if e.pending_chars.len() > 0u64 || ctx.active_characters.len() > 0u64 {
+            if e.pending_chars.len() > 0u64 {
+                let rng: Rng = ctx.rng
+                let count: i64 = rng.randint(1i64, e.volume)
+                ctx.rng = rng
+                let n: i64 = 0i64
+                while n < count {
+                    if e.pending_chars.len() > 0u64 {
+                        let next_character: u32 = e.pending_chars.pop() ?? 0u32
+                        ctx.set_character_visibility(next_character, true)
+                        ctx.active_insert(next_character)
+                    }
+                    n += 1i64
+                }
+            }
+            EngineCtx.update<Spray>(mut ctx, mut e)
+            return .Some(ctx.frame())
+        }
+        .None
+    }
+}

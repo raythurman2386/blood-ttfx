@@ -1,0 +1,41 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Core engine smoke tests.
+namespace ttfx
+
+test "parse renders plain text first frame" {
+    let cfg: TerminalConfig = TerminalConfig.default()
+    cfg.ignore_terminal_dimensions = true
+    let ctx_opt: Option<EngineCtx> = EngineCtx.parse("ab", cfg, 80i64, 24i64, Rng.seeded(1u64))
+    let ctx: EngineCtx = match ctx_opt {
+        .Some(c) => c,
+        .None => return,
+    }
+    let coords: Vec<(Coord, u32)> = ctx.character_by_input_coord.clone()
+    let i: u64 = 0u64
+    while i < coords.len() {
+        ctx.set_character_visibility(coords[i].1, true)
+        i += 1u64
+    }
+    assert ctx.render_string() == "ab"
+}
+
+test "prep and restore bytes follow TTE" {
+    let cfg: TerminalConfig = TerminalConfig.default()
+    cfg.ignore_terminal_dimensions = true
+    let ctx_opt: Option<EngineCtx> = EngineCtx.parse("ab", cfg, 80i64, 24i64, Rng.seeded(1u64))
+    let ctx: EngineCtx = match ctx_opt {
+        .Some(c) => c,
+        .None => return,
+    }
+    let prep: str = ctx.prep_canvas_bytes()
+    assert prep.starts_with("\x1b[?25l")
+    assert prep.ends_with("\x1b7")
+    assert ctx.restore_bytes("\n") == "\x1b[?25h\n"
+}
+
+test "rng stream matches ttfx xoshiro256++" {
+    let r = Rng.seeded(42u64)
+    assert r.next_u64() == 15021278609987233951u64
+    assert r.next_u64() == 5881210131331364753u64
+}

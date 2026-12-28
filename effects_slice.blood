@@ -1,0 +1,319 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Slice effect ported from ttfx legacy `src/effects/slice.rs` (MIT).
+namespace ttfx
+
+priv fn slice_error(msg: str) -> Option<EngineError> {
+    .Some(EngineError.Other(msg.clone()))
+}
+
+priv fn slice_hex_or(hex: str) -> Color {
+    Color.from_hex(hex) ?? Color.from_rgb(0u8, 0u8, 0u8)
+}
+
+pub struct SliceConfig {
+    pub slice_direction: str
+    pub movement_speed: f64
+    pub movement_easing: Easing
+    pub final_gradient_stops: Vec<Color>
+    pub final_gradient_steps: Vec<i64>
+    pub final_gradient_direction: GradientDirection
+}
+
+pub fn SliceConfig.default() -> SliceConfig {
+    let fstops: Vec<Color> = []
+    fstops.push(slice_hex_or("8A008A"))
+    fstops.push(slice_hex_or("00D1FF"))
+    fstops.push(slice_hex_or("FFFFFF"))
+    SliceConfig {
+        slice_direction: "vertical",
+        movement_speed: 0.25,
+        movement_easing: Easing.InOutExpo,
+        final_gradient_stops: fstops,
+        final_gradient_steps: [12i64].to_vec(),
+        final_gradient_direction: GradientDirection.Diagonal,
+    }
+}
+
+pub struct Slice {
+    pub config: SliceConfig
+}
+
+pub fn Slice.new(config: SliceConfig) -> Slice {
+    Slice { config: config.clone() }
+}
+
+priv fn slice_send_to(
+    mut ctx: EngineCtx, mut e: Slice, id: u32, origin: Coord,
+) -> Option<EngineError> {
+    let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+    ctx.arena[id.to_u64()].motion.set_coordinate(origin)
+    let path_opt: Option<str> = ctx.arena[id.to_u64()].motion.new_path(
+        e.config.movement_speed, .Some(e.config.movement_easing), .None, 0i64, false, "",
+    )
+    let path_id: str = match path_opt {
+        .Some(p) => p,
+        .None => return slice_error("could not create motion path"),
+    }
+    let pidx: u64 = match ctx.arena[id.to_u64()].motion.path_index(path_id.clone()) {
+        .Some(v) => v,
+        .None => return slice_error("path disappeared"),
+    }
+    let wp_opt: Option<Waypoint> = ctx.arena[id.to_u64()].motion.paths[pidx].new_waypoint(
+        input_coord, [], "",
+    )
+    if wp_opt is .None { return slice_error("could not create waypoint") }
+    EngineCtx.activate_path<Slice>(mut ctx, mut e, id, path_id)
+    .None
+}
+
+impl Effect for Slice {
+    fn build(mut e: Slice, mut ctx: EngineCtx) -> Option<EngineError> {
+        let cfg: SliceConfig = e.config.clone()
+        let final_gradient: Gradient = match Gradient.new(
+            cfg.final_gradient_stops, cfg.final_gradient_steps, false, false,
+        ) {
+            .Some(g) => g,
+            .None => return slice_error("invalid final gradient"),
+        }
+        let mapping: CoordColorMap = match final_gradient.build_coordinate_color_mapping(
+            ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left, ctx.canvas.text_right,
+            cfg.final_gradient_direction,
+        ) {
+            .Some(m) => m,
+            .None => return slice_error("invalid gradient mapping"),
+        }
+        let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        let characters: Vec<u32> = ctx.get_characters(
+            CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+        )
+        let ci: u64 = 0u64
+        while ci < characters.len() {
+            let id: u32 = characters[ci]
+            let input_fg: Option<Color> = ctx.arena[id.to_u64()].animation.input_fg_color
+            let input_bg: Option<Color> = ctx.arena[id.to_u64()].animation.input_bg_color
+            let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+            let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
+            let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+            let final_colors: ColorPair = if dynamic {
+                ColorPair.new(input_fg, input_bg)
+            } else {
+                match mapping.get(input_coord) {
+                    .Some(c) => ColorPair.new(.Some(c), .None),
+                    .None => return slice_error("missing gradient coordinate"),
+                }
+            }
+            ctx.set_appearance(
+                id, input_symbol.clone(), uses_pre, .Some(input_symbol.clone()), .Some(final_colors),
+            )
+            ci += 1u64
+        }
+
+        let canvas_top: i64 = ctx.canvas.top
+        let canvas_bottom: i64 = ctx.canvas.bottom
+        let canvas_left: i64 = ctx.canvas.left
+        let canvas_right: i64 = ctx.canvas.right
+        let text_center_column: i64 = ctx.canvas.text_center_column
+        let text_center_row: i64 = ctx.canvas.text_center_row
+        let text_left: i64 = ctx.canvas.text_left
+        let text_right: i64 = ctx.canvas.text_right
+        let text_top: i64 = ctx.canvas.text_top
+        let text_bottom: i64 = ctx.canvas.text_bottom
+
+        if cfg.slice_direction == "vertical" {
+            let rows: Vec<Vec<u32>> = ctx.get_characters_grouped(
+                CharacterFilter.default(), CharacterGroup.RowBottomToTop,
+            )
+            let row_index: u64 = 0u64
+            while row_index < rows.len() {
+                let row: Vec<u32> = rows[row_index].clone()
+                let left_half: Vec<u32> = []
+                let li: u64 = 0u64
+                while li < row.len() {
+                    let id: u32 = row[li]
+                    if ctx.arena[id.to_u64()].input_coord.column <= text_center_column {
+                        left_half.push(id)
+                    }
+                    li += 1u64
+                }
+                let lsi: u64 = 0u64
+                while lsi < left_half.len() {
+                    let id: u32 = left_half[lsi]
+                    let column: i64 = ctx.arena[id.to_u64()].input_coord.column
+                    match slice_send_to(mut ctx, mut e, id, Coord.new(column, canvas_top + 1i64)) {
+                        .Some(err) => return .Some(err),
+                        .None => {},
+                    }
+                    lsi += 1u64
+                }
+                let opposite_row: Vec<u32> = rows[rows.len() - (row_index + 1u64)].clone()
+                let right_half: Vec<u32> = []
+                let ri: u64 = 0u64
+                while ri < opposite_row.len() {
+                    let id: u32 = opposite_row[ri]
+                    if ctx.arena[id.to_u64()].input_coord.column > text_center_column {
+                        right_half.push(id)
+                    }
+                    ri += 1u64
+                }
+                let rsi: u64 = 0u64
+                while rsi < right_half.len() {
+                    let id: u32 = right_half[rsi]
+                    let column: i64 = ctx.arena[id.to_u64()].input_coord.column
+                    match slice_send_to(mut ctx, mut e, id, Coord.new(column, canvas_bottom - 1i64)) {
+                        .Some(err) => return .Some(err),
+                        .None => {},
+                    }
+                    rsi += 1u64
+                }
+                ctx.active_extend(left_half.clone())
+                ctx.active_extend(right_half.clone())
+                row_index += 1u64
+            }
+        } else if cfg.slice_direction == "horizontal" {
+            let speed: f64 = e.config.movement_speed * 2.0
+            e.config.movement_speed = speed
+            let all_filter: CharacterFilter = CharacterFilter {
+                input_chars: true,
+                inner_fill_chars: true,
+                outer_fill_chars: true,
+                added_chars: false,
+            }
+            let columns: Vec<Vec<u32>> = ctx.get_characters_grouped(
+                all_filter, CharacterGroup.ColumnRightToLeft,
+            )
+            let trimmed_columns: Vec<Vec<u32>> = []
+            let cci: u64 = 0u64
+            while cci < columns.len() {
+                let column: Vec<u32> = columns[cci].clone()
+                let new_column: Vec<u32> = []
+                let k: u64 = 0u64
+                while k < column.len() {
+                    let id: u32 = column[k]
+                    let c: Coord = ctx.arena[id.to_u64()].input_coord
+                    if text_left <= c.column && c.column <= text_right
+                        && text_bottom <= c.row && c.row <= text_top {
+                        new_column.push(id)
+                    }
+                    k += 1u64
+                }
+                if new_column.len() > 0u64 { trimmed_columns.push(new_column) }
+                cci += 1u64
+            }
+            let mid_point: i64 = text_center_row
+            let column_index: u64 = 0u64
+            while column_index < trimmed_columns.len() {
+                let column: Vec<u32> = trimmed_columns[column_index].clone()
+                let bottom_half: Vec<u32> = []
+                let bi: u64 = 0u64
+                while bi < column.len() {
+                    let id: u32 = column[bi]
+                    if ctx.arena[id.to_u64()].input_coord.row <= mid_point {
+                        bottom_half.push(id)
+                    }
+                    bi += 1u64
+                }
+                let bsi: u64 = 0u64
+                while bsi < bottom_half.len() {
+                    let id: u32 = bottom_half[bsi]
+                    let row: i64 = ctx.arena[id.to_u64()].input_coord.row
+                    match slice_send_to(mut ctx, mut e, id, Coord.new(canvas_left - 1i64, row)) {
+                        .Some(err) => return .Some(err),
+                        .None => {},
+                    }
+                    bsi += 1u64
+                }
+                let opposite_column: Vec<u32> = trimmed_columns[
+                    trimmed_columns.len() - (column_index + 1u64)
+                ].clone()
+                let top_half: Vec<u32> = []
+                let ti: u64 = 0u64
+                while ti < opposite_column.len() {
+                    let id: u32 = opposite_column[ti]
+                    if ctx.arena[id.to_u64()].input_coord.row > mid_point {
+                        top_half.push(id)
+                    }
+                    ti += 1u64
+                }
+                let tsi: u64 = 0u64
+                while tsi < top_half.len() {
+                    let id: u32 = top_half[tsi]
+                    let row: i64 = ctx.arena[id.to_u64()].input_coord.row
+                    match slice_send_to(mut ctx, mut e, id, Coord.new(canvas_right + 1i64, row)) {
+                        .Some(err) => return .Some(err),
+                        .None => {},
+                    }
+                    tsi += 1u64
+                }
+                ctx.active_extend(bottom_half.clone())
+                ctx.active_extend(top_half.clone())
+                column_index += 1u64
+            }
+        } else if cfg.slice_direction == "diagonal" {
+            let diagonals: Vec<Vec<u32>> = ctx.get_characters_grouped(
+                CharacterFilter.default(), CharacterGroup.DiagonalBottomLeftToTopRight,
+            )
+            let half: u64 = diagonals.len() / 2u64
+            let left: Vec<Vec<u32>> = []
+            let right: Vec<Vec<u32>> = []
+            let di: u64 = 0u64
+            while di < diagonals.len() {
+                if di < half {
+                    left.push(diagonals[di].clone())
+                } else {
+                    right.push(diagonals[di].clone())
+                }
+                di += 1u64
+            }
+            while left.len() > 0u64 || right.len() > 0u64 {
+                if left.len() > 0u64 {
+                    let left_group: Vec<u32> = left.remove(0u64) ?? []
+                    let first_id: u32 = left_group[0]
+                    let origin_coord: Coord = Coord.new(
+                        ctx.arena[first_id.to_u64()].input_coord.column, canvas_bottom - 1i64,
+                    )
+                    let k: u64 = 0u64
+                    while k < left_group.len() {
+                        match slice_send_to(mut ctx, mut e, left_group[k], origin_coord) {
+                            .Some(err) => return .Some(err),
+                            .None => {},
+                        }
+                        k += 1u64
+                    }
+                    ctx.active_extend(left_group.clone())
+                }
+                if right.len() > 0u64 {
+                    let right_group: Vec<u32> = right.remove(0u64) ?? []
+                    let last_id: u32 = right_group[right_group.len() - 1u64]
+                    let origin_coord: Coord = Coord.new(
+                        ctx.arena[last_id.to_u64()].input_coord.column, canvas_top + 1i64,
+                    )
+                    let k: u64 = 0u64
+                    while k < right_group.len() {
+                        match slice_send_to(mut ctx, mut e, right_group[k], origin_coord) {
+                            .Some(err) => return .Some(err),
+                            .None => {},
+                        }
+                        k += 1u64
+                    }
+                    ctx.active_extend(right_group.clone())
+                }
+            }
+        }
+        let active: Vec<u32> = ctx.active_characters.clone()
+        let ai: u64 = 0u64
+        while ai < active.len() {
+            ctx.set_character_visibility(active[ai], true)
+            ai += 1u64
+        }
+        .None
+    }
+
+    fn next_frame(mut e: Slice, mut ctx: EngineCtx) -> Option<str> {
+        if ctx.active_characters.len() > 0u64 {
+            EngineCtx.update<Slice>(mut ctx, mut e)
+            return .Some(ctx.frame())
+        }
+        .None
+    }
+}

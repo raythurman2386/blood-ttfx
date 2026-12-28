@@ -1,0 +1,442 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Spanning-tree generators and character links ported from ttfx legacy
+/// `utils/spanning_tree.rs` (MIT, itself ported from TerminalTextEffects).
+///
+/// AldousBroder is deliberately omitted: no shipped effect uses it.
+/// `links` are kept sorted ascending by character id on insert so that
+/// BreadthFirst iterates them deterministically in the canonical order.
+namespace ttfx
+
+const ST_WEIGHT_BUCKETS: u64 = 100u64
+
+/// Insert `id` into a sorted link list when absent.
+priv fn st_insert_sorted(mut links: Vec<u32>, id: u32) {
+    let i: u64 = 0u64
+    while i < links.len() {
+        let existing: u32 = links[i]
+        if existing == id { return }
+        if existing > id {
+            let _ = links.insert(i, id) ?? ()
+            return
+        }
+        i += 1u64
+    }
+    links.push(id)
+}
+
+/// EffectCharacter._link: bidirectional sorted-set add.
+pub fn link_characters(mut ctx: EngineCtx, a: u32, b: u32) {
+    st_insert_sorted(mut ctx.arena[a.to_u64()].links, b)
+    st_insert_sorted(mut ctx.arena[b.to_u64()].links, a)
+}
+
+/// SpanningTreeGenerator.get_neighbors: cardinal neighbors in north, east,
+/// south, west order, optionally limited to the text boundary and/or unlinked
+/// characters only.
+pub fn get_neighbors(ctx: EngineCtx, id: u32, unlinked_only: bool, limit_to_text_boundary: bool) -> Vec<u32> {
+    let ch: Neighbors = ctx.arena[id.to_u64()].neighbors
+    let candidates: [Option<u32>] = [ch.north, ch.east, ch.south, ch.west]
+    let neighbors: Vec<u32> = []
+    let i: u64 = 0u64
+    while i < 4u64 {
+        match candidates[i] {
+            .Some(n) => {
+                let keep_text: bool = !limit_to_text_boundary
+                    || ctx.canvas.coord_is_in_text(ctx.arena[n.to_u64()].input_coord)
+                let keep_unlinked: bool = !unlinked_only
+                    || ctx.arena[n.to_u64()].links.len() == 0u64
+                if keep_text && keep_unlinked { neighbors.push(n) }
+            }
+            .None => {},
+        }
+        i += 1u64
+    }
+    neighbors
+}
+
+priv fn st_default_starting_char(mut ctx: EngineCtx, within_text_boundary: bool) -> Option<u32> {
+    let rng: Rng = ctx.rng
+    let coord: Coord = ctx.canvas.random_coord(mut rng, false, within_text_boundary)
+    ctx.rng = rng
+    ctx.get_character_by_input_coord(coord)
+}
+
+/// randrange(0, upper) using the copied-out/in EngineCtx rng idiom.
+priv fn st_randrange(mut ctx: EngineCtx, upper: u64) -> u64 {
+    let rng: Rng = ctx.rng
+    let v: i64 = rng.randrange(0i64, upper.to_i64())
+    ctx.rng = rng
+    v.to_u64()
+}
+
+/// choice_index using the copied-out/in EngineCtx rng idiom.
+priv fn st_choice_index(mut ctx: EngineCtx, len: u64) -> u64 {
+    let rng: Rng = ctx.rng
+    let v: u64 = rng.choice_index(len)
+    ctx.rng = rng
+    v
+}
+
+priv fn st_cmp_neg_row_col(a: Coord, b: Coord) -> std.Ordering {
+    let x: i64 = -a.row
+    let y: i64 = -b.row
+    if x < y { return .Less }
+    if x > y { return .Greater }
+    if a.column < b.column { return .Less }
+    if a.column > b.column { return .Greater }
+    .Equal
+}
+
+// ------------------------------------------------------------------ PrimsSimple
+
+/// algo/primssimple.py PrimsSimple.
+pub struct PrimsSimple {
+    pub limit_to_text_boundary: bool
+    current_char: u32
+    pub char_last_linked: Option<u32>
+    pub char_link_order: Vec<u32>
+    pub edge_chars: Vec<u32>
+    pub edge_last_added: Option<u32>
+    pub edge_last_popped: Option<u32>
+    pub complete: bool
+}
+
+pub fn PrimsSimple.new(
+    mut ctx: EngineCtx, starting_char: Option<u32>, limit_to_text_boundary: bool,
+) -> Option<PrimsSimple> {
+    let start: u32 = match starting_char {
+        .Some(c) => c,
+        .None => match st_default_starting_char(mut ctx, limit_to_text_boundary) {
+            .Some(c) => c,
+            .None => return .None,
+        },
+    }
+    .Some(PrimsSimple {
+        limit_to_text_boundary,
+        current_char: start,
+        char_last_linked: .Some(start),
+        char_link_order: [start].to_vec(),
+        edge_chars: [start].to_vec(),
+        edge_last_added: .Some(start),
+        edge_last_popped: .None,
+        complete: false,
+    })
+}
+
+/// One step. Faithful quirk: `complete` becomes true only when `edge_chars`
+/// was already empty at entry; exhausting the edge on this step needs one
+/// more call.
+pub fn PrimsSimple.step(mut g: PrimsSimple, mut ctx: EngineCtx) {
+    if g.edge_chars.len() > 0u64 {
+        let edge_len: u64 = g.edge_chars.len()
+        let edge_idx: u64 = st_randrange(mut ctx, edge_len)
+        g.current_char = g.edge_chars.remove(edge_idx) ?? 0u32
+        g.edge_last_popped = .Some(g.current_char)
+        let unlinked: Vec<u32> = get_neighbors(ctx, g.current_char, true, g.limit_to_text_boundary)
+        if unlinked.len() > 0u64 {
+            let neighbor_idx: u64 = st_randrange(mut ctx, unlinked.len())
+            let next_char: u32 = unlinked.remove(neighbor_idx) ?? 0u32
+            link_characters(mut ctx, g.current_char, next_char)
+            g.char_link_order.push(next_char)
+            g.char_last_linked = .Some(next_char)
+            if unlinked.len() > 0u64 {
+                g.edge_chars.push(g.current_char)
+            }
+            let next_neighbors: Vec<u32> = get_neighbors(ctx, next_char, true, g.limit_to_text_boundary)
+            if next_neighbors.len() > 0u64 {
+                g.edge_chars.push(next_char)
+                g.edge_last_added = .Some(next_char)
+            }
+        }
+    } else {
+        g.complete = true
+    }
+}
+
+// ------------------------------------------------------------------ PrimsWeighted
+
+/// algo/primsweighted.py WeightedLink.
+@derive(Copy, std.Eq, std.Show)
+pub struct WeightedLink {
+    pub char_a: u32
+    pub char_b: u32
+    pub weight: i64
+}
+
+pub fn WeightedLink.new(char_a: u32, char_b: u32, weight: i64) -> WeightedLink {
+    WeightedLink { char_a, char_b, weight }
+}
+
+/// algo/primsweighted.py PrimsWeighted.
+pub struct PrimsWeighted {
+    pub limit_to_text_boundary: bool
+    char_weights: Map<u32, i64>
+    pub char_last_linked: Option<u32>
+    pub char_link_order: Vec<u32>
+    pub neighbors_last_added: Vec<u32>
+    pub complete: bool
+    pending_links: Vec<Vec<WeightedLink>>
+}
+
+pub fn PrimsWeighted.new(
+    mut ctx: EngineCtx, starting_char: Option<u32>, limit_to_text_boundary: bool,
+) -> Option<PrimsWeighted> {
+    let start: u32 = match starting_char {
+        .Some(c) => c,
+        .None => match st_default_starting_char(mut ctx, limit_to_text_boundary) {
+            .Some(c) => c,
+            .None => return .None,
+        },
+    }
+    // Weights are assigned over collected input + inner fill + outer fill
+    // characters sorted by (-row, column), consuming one randint(0, 99) per
+    // character in that order.
+    let filter: CharacterFilter = CharacterFilter {
+        input_chars: true,
+        inner_fill_chars: true,
+        outer_fill_chars: true,
+        added_chars: false,
+    }
+    let ordered: Vec<u32> = ctx.collect_characters(filter)
+    ordered.sort_by { a, b => st_cmp_neg_row_col(ctx.arena[a.to_u64()].input_coord, ctx.arena[b.to_u64()].input_coord) }
+    let char_weights: Map<u32, i64> = Map.new<u32, i64>()
+    let i: u64 = 0u64
+    while i < ordered.len() {
+        let rng: Rng = ctx.rng
+        let w: i64 = rng.randint(0i64, 99i64)
+        ctx.rng = rng
+        char_weights.insert(ordered[i], w)
+        i += 1u64
+    }
+    let pending_links: Vec<Vec<WeightedLink>> = []
+    let bi: u64 = 0u64
+    while bi < ST_WEIGHT_BUCKETS {
+        pending_links.push([])
+        bi += 1u64
+    }
+    let generator = PrimsWeighted {
+        limit_to_text_boundary,
+        char_weights,
+        char_last_linked: .Some(start),
+        char_link_order: [start].to_vec(),
+        neighbors_last_added: [],
+        complete: false,
+        pending_links,
+    }
+    generator.st_add_weighted_links(ctx, start)
+    .Some(generator)
+}
+
+priv fn PrimsWeighted.st_add_weighted_links(mut w: PrimsWeighted, ctx: EngineCtx, char_id: u32) {
+    w.neighbors_last_added.clear()
+    let neighbors: Vec<u32> = get_neighbors(ctx, char_id, true, w.limit_to_text_boundary)
+    let i: u64 = 0u64
+    while i < neighbors.len() {
+        let neighbor: u32 = neighbors[i]
+        w.neighbors_last_added.push(neighbor)
+        let weight: i64 = match w.char_weights.lookup(neighbor) {
+            .Some(v) => v,
+            .None => 0i64,
+        }
+        let bucket: u64 = if weight < 0i64 {
+            0u64
+        } else if weight >= ST_WEIGHT_BUCKETS.to_i64() {
+            ST_WEIGHT_BUCKETS - 1u64
+        } else {
+            weight.to_u64()
+        }
+        w.pending_links[bucket].push(WeightedLink { char_a: char_id, char_b: neighbor, weight })
+        i += 1u64
+    }
+}
+
+priv fn PrimsWeighted.st_get_lowest_weight_link(mut w: PrimsWeighted, mut ctx: EngineCtx) -> Option<WeightedLink> {
+    loop {
+        let lowest: Option<u64> = .None
+        let bi: u64 = 0u64
+        while bi < ST_WEIGHT_BUCKETS {
+            if w.pending_links[bi].len() > 0u64 {
+                lowest = .Some(bi)
+                break
+            }
+            bi += 1u64
+        }
+        let bucket: u64 = match lowest {
+            .Some(v) => v,
+            .None => return .None,
+        }
+        let pick: u64 = st_randrange(mut ctx, w.pending_links[bucket].len())
+        let link: WeightedLink = match w.pending_links[bucket].try_remove(pick) {
+            .Some(v) => v,
+            .None => return .None,
+        }
+        if ctx.arena[link.char_b.to_u64()].links.len() == 0u64 {
+            return .Some(link)
+        }
+    }
+}
+
+pub fn PrimsWeighted.step(mut w: PrimsWeighted, mut ctx: EngineCtx) {
+    let any_pending: bool = false
+    let bi: u64 = 0u64
+    while bi < ST_WEIGHT_BUCKETS {
+        if w.pending_links[bi].len() > 0u64 {
+            any_pending = true
+            break
+        }
+        bi += 1u64
+    }
+    if any_pending {
+        let next_link: Option<WeightedLink> = w.st_get_lowest_weight_link(mut ctx)
+        match next_link {
+            .Some(link) => {
+                link_characters(mut ctx, link.char_a, link.char_b)
+                w.char_last_linked = .Some(link.char_b)
+                w.char_link_order.push(link.char_b)
+                w.st_add_weighted_links(ctx, link.char_b)
+            }
+            .None => {
+                w.complete = true
+                return
+            }
+        }
+    } else {
+        w.complete = true
+        w.char_last_linked = .None
+        w.neighbors_last_added.clear()
+    }
+}
+
+// ------------------------------------------------------------------ RecursiveBacktracker
+
+/// algo/recursivebacktracker.py RecursiveBacktracker.
+pub struct RecursiveBacktracker {
+    pub limit_to_text_boundary: bool
+    current_char: u32
+    pub char_last_linked: Option<u32>
+    pub char_link_order: Vec<u32>
+    pub stack: Vec<u32>
+    pub stack_last_popped: Option<u32>
+    pub complete: bool
+}
+
+pub fn RecursiveBacktracker.new(
+    mut ctx: EngineCtx, starting_char: Option<u32>, limit_to_text_boundary: bool,
+) -> Option<RecursiveBacktracker> {
+    let start: u32 = match starting_char {
+        .Some(c) => c,
+        .None => match st_default_starting_char(mut ctx, limit_to_text_boundary) {
+            .Some(c) => c,
+            .None => return .None,
+        },
+    }
+    .Some(RecursiveBacktracker {
+        limit_to_text_boundary,
+        current_char: start,
+        char_last_linked: .Some(start),
+        char_link_order: [start].to_vec(),
+        stack: [start].to_vec(),
+        stack_last_popped: .None,
+        complete: false,
+    })
+}
+
+pub fn RecursiveBacktracker.step(mut b: RecursiveBacktracker, mut ctx: EngineCtx) {
+    b.char_last_linked = .None
+    b.stack_last_popped = .None
+    if b.stack.len() > 0u64 {
+        let unvisited: Vec<u32> = get_neighbors(ctx, b.current_char, true, b.limit_to_text_boundary)
+        if unvisited.len() > 0u64 {
+            let pick: u64 = st_choice_index(mut ctx, unvisited.len())
+            let next_char: u32 = unvisited[pick]
+            link_characters(mut ctx, b.current_char, next_char)
+            b.char_link_order.push(next_char)
+            b.char_last_linked = .Some(next_char)
+            b.stack.push(next_char)
+            b.current_char = next_char
+        } else {
+            b.stack_last_popped = b.stack.try_pop()
+            if b.stack.len() > 0u64 {
+                b.current_char = b.stack[b.stack.len() - 1u64]
+            }
+        }
+    } else {
+        b.complete = true
+    }
+}
+
+// ------------------------------------------------------------------ BreadthFirst
+
+/// algo/breadthfirst.py BreadthFirst: traverses the linked graph layer by
+/// layer in ascending character-id link order. It consumes no randomness
+/// except the optional starting-coordinate draw in `new`.
+pub struct BreadthFirst {
+    pub starting_char: u32
+    frontier: Vec<u32>
+    explored: Map<u32, bool>
+    pub explored_last_step: Vec<u32>
+    pub char_explore_order: Vec<u32>
+    pub complete: bool
+}
+
+pub fn BreadthFirst.new(
+    mut ctx: EngineCtx, starting_char: Option<u32>, limit_to_text_boundary: bool,
+) -> Option<BreadthFirst> {
+    let start: u32 = match starting_char {
+        .Some(c) => c,
+        .None => match st_default_starting_char(mut ctx, limit_to_text_boundary) {
+            .Some(c) => c,
+            .None => return .None,
+        },
+    }
+    let explored: Map<u32, bool> = Map.new<u32, bool>()
+    explored.insert(start, true)
+    .Some(BreadthFirst {
+        starting_char: start,
+        frontier: [start].to_vec(),
+        explored,
+        explored_last_step: [],
+        char_explore_order: [],
+        complete: false,
+    })
+}
+
+pub fn BreadthFirst.step(mut b: BreadthFirst, ctx: EngineCtx) {
+    b.explored_last_step.clear()
+    if b.frontier.len() == 0u64 {
+        b.complete = true
+        return
+    }
+    let new_edges: Vec<u32> = []
+    while b.frontier.len() > 0u64 {
+        let position: u32 = b.frontier.remove(0u64) ?? 0u32
+        let links: Vec<u32> = ctx.arena[position.to_u64()].links.clone()
+        let position_new_edges: Vec<u32> = []
+        let li: u64 = 0u64
+        while li < links.len() {
+            let n: u32 = links[li]
+            let seen_explored: bool = match b.explored.lookup(n) { .Some(_) => true, .None => false }
+            let seen_frontier: bool = b.frontier.contains(n)
+            let seen_new: bool = new_edges.contains(n)
+            if !seen_explored && !seen_frontier && !seen_new {
+                position_new_edges.push(n)
+            }
+            li += 1u64
+        }
+        let ei: u64 = 0u64
+        while ei < position_new_edges.len() {
+            let character: u32 = position_new_edges[ei]
+            b.explored.insert(character, true)
+            b.explored_last_step.push(character)
+            b.char_explore_order.push(character)
+            ei += 1u64
+        }
+        let ei2: u64 = 0u64
+        while ei2 < position_new_edges.len() {
+            new_edges.push(position_new_edges[ei2])
+            ei2 += 1u64
+        }
+    }
+    b.frontier = new_edges
+}

@@ -1,0 +1,445 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Host-side TTY runtime helpers for long-running screensaver/player loops.
+///
+/// This module is pure host glue (no core state): terminal escape sequences, raw-mode
+/// sessions, non-blocking key polling, terminal size lookup, signal watching, and a combined
+/// runtime event poller. All functions degrade cleanly when stdin/stdout is not a terminal
+/// or when the host cannot provide a capability (returning `.None` / defaults).
+namespace ttfx_cli
+
+/// Enter the alternate screen, hide the cursor, clear the screen and home the cursor.
+pub fn alt_screen_enter() -> str {
+    "\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H"
+}
+
+/// Reset SGR attributes, show the cursor, and leave the alternate screen.
+pub fn alt_screen_leave() -> str {
+    "\x1b[0m\x1b[?25h\x1b[?1049l"
+}
+
+/// Clear the screen and move the cursor to the top-left cell.
+pub fn clear_home() -> str {
+    "\x1b[2J\x1b[H"
+}
+
+/// An active raw-mode session on stdin or stdout. Holds the previous terminal mode so
+/// [[raw_leave]] can restore it. Dropping the value without calling `raw_leave` leaves the
+/// terminal in raw mode; callers should pair it with `defer` after a structured exit.
+pub struct RawSession {
+    priv fd: i32,
+    priv saved: std.sys.TtyMode,
+    priv active: bool,
+}
+
+/// Puts stdin (fd 0) in raw mode when it is a terminal, otherwise stdout (fd 1). Returns
+/// `.None` when neither is a TTY or the host refuses raw mode.
+pub fn raw_enter() -> Option<RawSession> needs { std.sys.Stdio, std.sys.Tty } {
+    let target: i32 = if std.sys.Stdio.is_tty(0i32) {
+        0i32
+    } else if std.sys.Stdio.is_tty(1i32) {
+        1i32
+    } else {
+        return .None
+    }
+    let fd: std.os.Fd = std.os.from_raw(target)
+    let got: Option<std.sys.TtyMode> = try {
+        .Some(std.sys.Tty.raw_mode(fd)?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    let _ = std.os.into_raw(move fd)
+    match got {
+        .Some(mode) => .Some(RawSession { fd: target, saved: mode, active: true }),
+        .None => .None,
+    }
+}
+
+/// Restores the terminal mode captured by [[raw_enter]]. Safe to call more than once:
+/// the session becomes inactive after the first call. Restore errors are swallowed.
+pub fn raw_leave(mut session: RawSession) needs { std.sys.Tty } {
+    if !session.active {
+        return ()
+    }
+    session.active = false
+    let fd: std.os.Fd = std.os.from_raw(session.fd)
+    let restored: bool = try {
+        std.sys.Tty.restore(fd, session.saved)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    let _ = std.os.into_raw(move fd)
+    let _ = restored
+}
+
+/// Whether the raw session is still active (has not been left).
+pub fn raw_active(session: RawSession) -> bool {
+    session.active
+}
+
+priv fn tty_timeout_ns(timeout_ms: i64) -> u64 {
+    if timeout_ms <= 0i64 {
+        0u64
+    } else if timeout_ms > 1_152_921_504_606u64.to_i64() {
+        // Clamp to roughly 36 years to avoid u64 overflow on ms -> ns.
+        1_152_921_504_606u64 * 1_000_000u64
+    } else {
+        timeout_ms.to_u64() * 1_000_000u64
+    }
+}
+
+/// Reads one byte from a ready stdin without blocking. Requires that poll already reported
+/// fd 0 readable (or hangup); returns `.None` on EOF, error, or a zero-byte read.
+priv fn tty_read_stdin_byte() -> Option<u8> needs { std.sys.Stdio } {
+    let one: std.bytes.Bytes = std.bytes.Bytes.with_capacity(1u64)
+    let n: u64 = try {
+        std.sys.Stdio.read_in_max(mut one, 1u64)?
+    } catch {
+        std.sys.IoError { .. } => return .None
+    }
+    if n == 0u64 || one.len() == 0u64 { return .None }
+    let view: [u8] = one.view_of()
+    .Some(view[0])
+}
+
+/// Waits up to `timeout_ms` milliseconds for one byte on stdin (fd 0) using `std.sys.Poll`
+/// (epoll on Linux / kqueue on macOS). `timeout_ms == 0` polls without blocking; negative
+/// values are treated as zero. Returns `.Some(byte)` when a byte is available, or `.None`
+/// on timeout, EOF, non-ready/hangup descriptors, or a poll setup failure.
+///
+/// This opens and closes a poller per call. For hot per-frame loops, prefer [[KeyReader]]
+/// to keep one poller open.
+pub fn read_key(timeout_ms: i64) -> Option<u8> needs { std.sys.Poll, std.sys.Stdio } {
+    let p: std.sys.Poller = try {
+        std.sys.Poll.open()?
+    } catch {
+        std.sys.IoError { .. } => return .None
+    }
+    let result: Option<u8> = try {
+        std.sys.Poll.register(
+            mut p,
+            0i32,
+            std.sys.Token { raw: 1u64 },
+            std.sys.Interest.of(std.sys.InterestFlag.Readable),
+        )?
+        let out: Vec<std.sys.PollEvent> = Vec.with_capacity(1u64)
+        let ready: u64 = std.sys.Poll.wait(mut p, mut out, .Some(tty_timeout_ns(timeout_ms)))?
+        if ready == 0u64 {
+            Option.None
+        } else {
+            tty_read_stdin_byte()
+        }
+    } catch {
+        std.sys.IoError { .. } => Option.None,
+    }
+    let closed: bool = try {
+        std.sys.Poll.close(mut p)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    let _ = closed
+    result
+}
+
+/// Consumes all currently pending bytes on stdin without blocking. Returns the number of
+/// bytes discarded. Useful before entering an alternate screen to drop type-ahead input.
+pub fn drain_input() -> u64 needs { std.sys.Poll, std.sys.Stdio } {
+    let count: u64 = 0u64
+    loop {
+        match read_key(0i64) {
+            .Some(_) => {
+                count += 1u64
+                // Bound the drain so a misbehaving stream cannot spin forever.
+                if count >= 65_536u64 { break }
+            }
+            .None => break,
+        }
+    }
+    count
+}
+
+/// A persistent poller for stdin key reads. Open once in a long-running loop and call
+/// [[key_reader_read]] repeatedly to avoid creating a kernel poller per frame.
+pub struct KeyReader {
+    priv poller: std.sys.Poller,
+    priv active: bool,
+}
+
+/// Opens a poller and registers stdin (fd 0) for readability. Returns `.None` if the host
+/// cannot open/register the poller.
+pub fn key_reader_open() -> Option<KeyReader> needs { std.sys.Poll } {
+    let p: std.sys.Poller = try {
+        std.sys.Poll.open()?
+    } catch {
+        std.sys.IoError { .. } => return .None
+    }
+    let registered: bool = try {
+        std.sys.Poll.register(
+            mut p,
+            0i32,
+            std.sys.Token { raw: 1u64 },
+            std.sys.Interest.of(std.sys.InterestFlag.Readable),
+        )?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !registered {
+        let _ = try { std.sys.Poll.close(mut p)?; true } catch { std.sys.IoError { .. } => false }
+        return .None
+    }
+    .Some(KeyReader { poller: p, active: true })
+}
+
+/// Waits up to `timeout_ms` milliseconds for one stdin byte using this reader's poller.
+/// Same semantics as [[read_key]]: zero or negative timeouts never block.
+pub fn key_reader_read(mut reader: KeyReader, timeout_ms: i64) -> Option<u8> needs { std.sys.Poll, std.sys.Stdio } {
+    if !reader.active { return .None }
+    let out: Vec<std.sys.PollEvent> = Vec.with_capacity(1u64)
+    let ready: u64 = try {
+        std.sys.Poll.wait(mut reader.poller, mut out, .Some(tty_timeout_ns(timeout_ms)))?
+    } catch {
+        std.sys.IoError { .. } => return .None
+    }
+    if ready == 0u64 { return .None }
+    tty_read_stdin_byte()
+}
+
+/// Closes the reader's poller. Idempotent: further calls do nothing and later reads return
+/// `.None`.
+pub fn key_reader_close(mut reader: KeyReader) needs { std.sys.Poll } {
+    if !reader.active { return () }
+    reader.active = false
+    let _ = try { std.sys.Poll.close(mut reader.poller)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn tty_env_i64(name: str) -> Option<i64> needs { std.sys.Env } {
+    match std.sys.Env.var(name) {
+        .Some(text) => {
+            let parsed: Option<i64> = try {
+                let v: i64 = std.num.parse_i64(text)?
+                Option.Some(v)
+            } catch {
+                _ => Option.None,
+            }
+            parsed
+        }
+        .None => .None,
+    }
+}
+
+/// Terminal size as `(columns, lines)`. Prefers the `COLUMNS`/`LINES` environment variables
+/// (each independently overrides the ioctl result), then `std.sys.Tty.winsize` on fd 1,
+/// falling back to `(80, 24)`. Non-positive ioctl values are ignored.
+pub fn terminal_size() -> (i64, i64) needs { std.sys.Env, std.sys.Tty } {
+    let cols_env: Option<i64> = tty_env_i64("COLUMNS")
+    let lines_env: Option<i64> = tty_env_i64("LINES")
+    let fd: std.os.Fd = std.os.from_raw(1i32)
+    let ws: Option<std.sys.Winsize> = try {
+        .Some(std.sys.Tty.winsize(fd)?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    let _ = std.os.into_raw(move fd)
+    let w: i64 = 80i64
+    let h: i64 = 24i64
+    match ws {
+        .Some(sz) => {
+            if sz.cols > 0u16 { w = sz.cols.to_i64() }
+            if sz.rows > 0u16 { h = sz.rows.to_i64() }
+        }
+        .None => (),
+    }
+    match cols_env {
+        .Some(c) => w = c,
+        .None => (),
+    }
+    match lines_env {
+        .Some(l) => h = l,
+        .None => (),
+    }
+    (w, h)
+}
+
+/// Tracks the last observed terminal size to detect resizes without a SIGWINCH handler.
+/// SIGWINCH is not one of `std.sys.Signal`'s watchable signals in Blood 0.0.19, so callers
+/// poll this once per frame (a single cheap `TIOCGWINSZ` ioctl / env lookup).
+pub struct SizeWatch {
+    priv cols: i64,
+    priv rows: i64,
+}
+
+/// Captures the current terminal size as the baseline for [[size_watch_changed]].
+pub fn size_watch() -> SizeWatch needs { std.sys.Env, std.sys.Tty } {
+    let (c, r) = terminal_size()
+    SizeWatch { cols: c, rows: r }
+}
+
+/// Returns `true` if the terminal size changed since the last call, updating the baseline.
+/// If unchanged (or on the first call) returns `false`.
+pub fn size_watch_changed(mut watch: SizeWatch) -> bool needs { std.sys.Env, std.sys.Tty } {
+    let (c, r) = terminal_size()
+    if c != watch.cols || r != watch.rows {
+        watch.cols = c
+        watch.rows = r
+        true
+    } else {
+        false
+    }
+}
+
+/// One owned signal watcher. Linear: must be spent with [[signals_close]]. Watches SIGINT,
+/// SIGTERM, SIGHUP, and SIGQUIT. SIGWINCH is not supported by `std.sys.Signals` (no variant
+/// in `std.sys.Signal`); use [[size_watch_changed]] for resize detection.
+pub linear struct SignalSession {
+    priv watcher: std.sys.SignalWatcher,
+}
+
+/// Opens a watcher for SIGINT, SIGTERM, SIGHUP, and SIGQUIT. Returns `.None` when the host
+/// cannot watch signals (e.g. unsupported platform or simulated layer). While open on Linux
+/// the watched signals are blocked in the calling thread's mask and read from a signalfd,
+/// so their default terminate action is suppressed until [[signals_close]].
+pub fn signals_watch() -> Option<SignalSession> needs { std.sys.Signals } {
+    let got: Option<std.sys.SignalWatcher> = try {
+        Option.Some(std.sys.Signals.open([
+            std.sys.Signal.Int,
+            std.sys.Signal.Term,
+            std.sys.Signal.Hup,
+            std.sys.Signal.Quit,
+        ])?)
+    } catch {
+        std.sys.IoError { .. } => Option.None,
+    }
+    match got {
+        .Some(w) => .Some(SignalSession { watcher: w }),
+        .None => .None,
+    }
+}
+
+/// Non-blocking receive of one pending watched signal, or `.None` when none is pending or
+/// the read fails. Call in a loop to drain multiple signals.
+pub fn signals_poll(mut session: SignalSession) -> Option<std.sys.Signal> needs { std.sys.Signals } {
+    try {
+        std.sys.Signals.try_recv(session.watcher)?
+    } catch {
+        std.sys.IoError { .. } => Option.None,
+    }
+}
+
+/// Returns the watcher's pollable kernel descriptor (signalfd on Linux, kqueue on macOS)
+/// as a raw fd, or `.None` if unavailable. For callers building their own combined poller;
+/// the descriptor is owned by the session and valid only until [[signals_close]].
+pub fn signals_fd(session: SignalSession) -> Option<i32> needs { std.sys.Signals } {
+    match std.sys.Signals.poll_fd(session.watcher) {
+        .Some(bfd) => Option.Some(std.os.BorrowedFd.raw_fd(bfd)),
+        .None => Option.None,
+    }
+}
+
+/// Closes the signal watcher and restores prior dispositions/masks when this was the last
+/// watcher. Idempotent by linear ownership; close errors are swallowed.
+pub fn signals_close(move session: SignalSession) needs { std.sys.Signals } {
+    let SignalSession { watcher } = move session
+    let _ = try {
+        std.sys.Signals.close(move watcher)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+/// Combined runtime event delivered to a screensaver/player loop.
+@derive(std.Eq, std.Show, std.Copy)
+pub enum RuntimeEvent {
+    Key(u8),
+    Resize,
+    Interrupt,
+    Hangup,
+}
+
+priv fn tty_signal_event(sig: std.sys.Signal) -> RuntimeEvent {
+    match sig {
+        std.sys.Signal.Hup => RuntimeEvent.Hangup,
+        std.sys.Signal.Int => RuntimeEvent.Interrupt,
+        std.sys.Signal.Term => RuntimeEvent.Interrupt,
+        std.sys.Signal.Quit => RuntimeEvent.Interrupt,
+        std.sys.Signal.Usr1 => RuntimeEvent.Interrupt,
+        std.sys.Signal.Usr2 => RuntimeEvent.Interrupt,
+    }
+}
+
+/// Polls signals and stdin for up to `timeout_ms` milliseconds using a single poller, and
+/// returns the first event: a pending signal (mapped to [[RuntimeEvent.Interrupt]] or
+/// [[RuntimeEvent.Hangup]]) takes priority over key input. A key byte on stdin becomes
+/// [[RuntimeEvent.Key]]. Returns `.None` on timeout/EOF/error. Resize is not emitted here;
+/// poll [[size_watch_changed]] separately. Signals are consumed one per call.
+pub fn runtime_event(timeout_ms: i64, mut signals: SignalSession) -> Option<RuntimeEvent> needs { std.sys.Poll, std.sys.Stdio, std.sys.Signals } {
+    let pending: Option<std.sys.Signal> = signals_poll(mut signals)
+    if pending is .Some(sig) { return .Some(tty_signal_event(sig)) }
+    let p: std.sys.Poller = try {
+        std.sys.Poll.open()?
+    } catch {
+        std.sys.IoError { .. } => return .None
+    }
+    let result: Option<RuntimeEvent> = try {
+        std.sys.Poll.register(
+            mut p,
+            0i32,
+            std.sys.Token { raw: 1u64 },
+            std.sys.Interest.of(std.sys.InterestFlag.Readable),
+        )?
+        let sig_watched: bool = match std.sys.Signals.poll_fd(signals.watcher) {
+            .Some(sfd) => {
+                std.sys.Poll.register_fd(
+                    mut p,
+                    sfd,
+                    std.sys.Token { raw: 2u64 },
+                    std.sys.Interest.of(std.sys.InterestFlag.Readable),
+                )?
+                true
+            }
+            .None => false,
+        }
+        let out: Vec<std.sys.PollEvent> = Vec.with_capacity(2u64)
+        let ready: u64 = std.sys.Poll.wait(mut p, mut out, .Some(tty_timeout_ns(timeout_ms)))?
+        if ready == 0u64 {
+            Option.None
+        } else {
+            let sig_hit: bool = false
+            let key_hit: bool = false
+            let i: u64 = 0u64
+            while i < out.len() {
+                let ev: std.sys.PollEvent = out[i]
+                if ev.token.raw == 2u64 { sig_hit = true }
+                if ev.token.raw == 1u64 { key_hit = true }
+                i += 1u64
+            }
+            let _ = sig_watched
+            if sig_hit {
+                match std.sys.Signals.try_recv(signals.watcher)? {
+                    .Some(sig) => Option.Some(tty_signal_event(sig)),
+                    .None => Option.None,
+                }
+            } else if key_hit {
+                match tty_read_stdin_byte() {
+                    .Some(b) => Option.Some(RuntimeEvent.Key(b)),
+                    .None => Option.None,
+                }
+            } else {
+                Option.None
+            }
+        }
+    } catch {
+        std.sys.IoError { .. } => Option.None,
+    }
+    let closed: bool = try {
+        std.sys.Poll.close(mut p)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    let _ = closed
+    result
+}

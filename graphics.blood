@@ -1,0 +1,634 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Color, ColorPair, and Gradient, ported from ttfx `utils/graphics.rs` (MIT)
+/// and `Animation.adjust_color_brightness` from `engine/animation.rs` (MIT).
+namespace ttfx
+
+priv fn pack_hex(s: str) -> u64 {
+    let packed: u64 = 0u64
+    let i: u64 = 0u64
+    while i < s.len() && i < 7u64 {
+        packed |= std.text.byte(s, i).to_u64() << (8u64 * i)
+        i += 1u64
+    }
+    packed
+}
+
+priv fn rgb_hex_string(r: u8, g: u8, b: u8) -> str {
+    let s: str = ""
+    std.text.push_hex_u64(mut s, r.to_u64(), 2u64)
+    std.text.push_hex_u64(mut s, g.to_u64(), 2u64)
+    std.text.push_hex_u64(mut s, b.to_u64(), 2u64)
+    s
+}
+
+/// Upstream `Color` preserves its original constructor argument for equality:
+/// an xterm code, or the '#'-stripped hex string with its case and length
+/// (so `from_xterm(15) != from_hex("ffffff")` and `from_rgb(255,255,255) !=
+/// from_hex("FFFFFF")`). Fixed Copy fields encode that argument.
+@derive(Copy, std.Eq, std.Hash, std.Show)
+pub struct Color {
+    /// xterm code for `from_xterm`, -1 for hex/rgb constructors.
+    pub xterm: i16
+    hex_key: u64
+    hex_len: u8
+    red: u8
+    green: u8
+    blue: u8
+}
+
+pub fn Color.from_xterm(code: u8) -> Color {
+    let hex = xterm_to_hex(code)
+    let rgb: (u8, u8, u8) = parse_hex_rgb(hex) ?? (0u8, 0u8, 0u8)
+    let (r, g, b) = rgb
+    Color {
+        xterm: code.to_i16(),
+        hex_key: pack_hex(hex),
+        hex_len: hex.len().to_u8(),
+        red: r,
+        green: g,
+        blue: b,
+    }
+}
+
+pub fn Color.from_hex(hex: str) -> Option<Color> {
+    let stripped = std.text.trim_matches(hex, "#")
+    if !is_valid_hex_color(stripped) {
+        return .None
+    }
+    let rgb = match parse_hex_rgb(stripped) {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    let (r, g, b) = rgb
+    .Some(Color {
+        xterm: -1i16,
+        hex_key: pack_hex(stripped),
+        hex_len: stripped.len().to_u8(),
+        red: r,
+        green: g,
+        blue: b,
+    })
+}
+
+priv fn hex_digit_ascii(n: u8) -> u64 {
+    if n < 10u8 { 48u64 + n.to_u64() } else { 87u64 + n.to_u64() }
+}
+
+pub fn Color.from_rgb(red: u8, green: u8, blue: u8) -> Color {
+    let packed: u64 = hex_digit_ascii(red >> 4u8)
+        | (hex_digit_ascii(red & 15u8) << 8u64)
+        | (hex_digit_ascii(green >> 4u8) << 16u64)
+        | (hex_digit_ascii(green & 15u8) << 24u64)
+        | (hex_digit_ascii(blue >> 4u8) << 32u64)
+        | (hex_digit_ascii(blue & 15u8) << 40u64)
+    Color {
+        xterm: -1i16,
+        hex_key: packed,
+        hex_len: 6u8,
+        red,
+        green,
+        blue,
+    }
+}
+
+pub fn Color.rgb_ints(c: Color) -> (u8, u8, u8) {
+    (c.red, c.green, c.blue)
+}
+
+pub fn Color.xterm_code(c: Color) -> Option<u8> {
+    if c.xterm < 0i16 {
+        .None
+    } else {
+        .Some(c.xterm.to_u8())
+    }
+}
+
+pub fn Color.rgb_hex(c: Color) -> str {
+    rgb_hex_string(c.red, c.green, c.blue)
+}
+
+@derive(Copy, std.Eq, std.Hash, std.Show)
+pub struct ColorPair {
+    pub fg_color: Option<Color>
+    pub bg_color: Option<Color>
+}
+
+pub fn ColorPair.new(fg: Option<Color>, bg: Option<Color>) -> ColorPair {
+    ColorPair { fg_color: fg, bg_color: bg }
+}
+
+pub fn ColorPair.default() -> ColorPair {
+    ColorPair { fg_color: .None, bg_color: .None }
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub enum GradientDirection {
+    Vertical
+    Horizontal
+    Radial
+    Diagonal
+}
+
+/// ttfx `parse_gradient_direction`: exact lowercase names.
+pub fn GradientDirection.parse(s: str) -> Option<GradientDirection> {
+    match s {
+        "horizontal" => .Some(.Horizontal)
+        "vertical" => .Some(.Vertical)
+        "diagonal" => .Some(.Diagonal)
+        "radial" => .Some(.Radial)
+        _ => .None,
+    }
+}
+
+/// Insertion-ordered Coord -> Color mapping from a gradient rectangle.
+pub struct CoordColorMap {
+    colors: Vec<Color>
+    min_row: i64
+    min_column: i64
+    width: u64
+    height: u64
+    column_major: bool
+}
+
+/// Empty coordinate map, matching reference `CoordColorMap::default()`.
+pub fn CoordColorMap.default() -> CoordColorMap {
+    CoordColorMap {
+        colors: [], min_row: 0i64, min_column: 0i64,
+        width: 0u64, height: 0u64, column_major: false,
+    }
+}
+
+pub fn CoordColorMap.get(m: CoordColorMap, coord: Coord) -> Option<Color> {
+    if coord.column < m.min_column || coord.row < m.min_row {
+        return .None
+    }
+    let column: u64 = (coord.column - m.min_column).to_u64()
+    let row: u64 = (coord.row - m.min_row).to_u64()
+    if column >= m.width || row >= m.height {
+        return .None
+    }
+    let index: u64 = if m.column_major {
+        column * m.height + row
+    } else {
+        row * m.width + column
+    }
+    if index >= m.colors.len() {
+        return .None
+    }
+    .Some(m.colors[index])
+}
+
+/// graphics.Gradient. The spectrum is NOT float lerp: channel deltas use
+/// Python integer floor division and the exact end stop is appended per pair.
+pub struct Gradient {
+    pub spectrum: Vec<Color>
+}
+
+priv fn clamp_channel(v: i64) -> u8 {
+    if v < 0i64 {
+        0u8
+    } else if v > 255i64 {
+        255u8
+    } else {
+        v.to_u8()
+    }
+}
+
+pub fn Gradient.new(stops: [Color], steps: [i64], steps_was_int: bool, do_loop: bool) -> Option<Gradient> {
+    if stops.len() == 0u64 { return .None }
+    if steps.len() == 0u64 { return .None }
+    if steps_was_int {
+        let si: u64 = 0u64
+        while si < steps.len() {
+            if steps[si] < 1i64 { return .None }
+            si += 1u64
+        }
+    }
+    let spectrum: Vec<Color> = []
+    if stops.len() == 1u64 {
+        let count: i64 = steps[0]
+        if count < 1i64 { return .None }
+        let i: i64 = 0i64
+        while i < count {
+            spectrum.push(stops[0])
+            i += 1i64
+        }
+        return .Some(Gradient { spectrum })
+    }
+    let total_stops: u64 = if do_loop { stops.len() + 1u64 } else { stops.len() }
+    let pair_count: u64 = total_stops - 1u64
+    let pair_index: u64 = 0u64
+    while pair_index < pair_count {
+        let step_idx: u64 = if pair_index < steps.len() { pair_index } else { steps.len() - 1u64 }
+        let step_count: i64 = steps[step_idx]
+        if step_count < 1i64 { return .None }
+        let start: Color = stops[pair_index]
+        let end_idx: u64 = pair_index + 1u64
+        let end: Color = if end_idx < stops.len() { stops[end_idx] } else { stops[0] }
+        let (sr8, sg8, sb8) = start.rgb_ints()
+        let (er8, eg8, eb8) = end.rgb_ints()
+        let sr: i64 = sr8.to_i64()
+        let sg: i64 = sg8.to_i64()
+        let sb: i64 = sb8.to_i64()
+        let er: i64 = er8.to_i64()
+        let eg: i64 = eg8.to_i64()
+        let eb: i64 = eb8.to_i64()
+        let red_delta: i64 = floor_div(er - sr, step_count)
+        let green_delta: i64 = floor_div(eg - sg, step_count)
+        let blue_delta: i64 = floor_div(eb - sb, step_count)
+        let range_start: i64 = if spectrum.len() > 0u64 { 1i64 } else { 0i64 }
+        let i: i64 = range_start
+        while i < step_count {
+            let red: u8 = clamp_channel(sr + red_delta * i)
+            let green: u8 = clamp_channel(sg + green_delta * i)
+            let blue: u8 = clamp_channel(sb + blue_delta * i)
+            spectrum.push(Color.from_rgb(red, green, blue))
+            i += 1i64
+        }
+        spectrum.push(end)
+        pair_index += 1u64
+    }
+    .Some(Gradient { spectrum })
+}
+
+pub fn Gradient.with_steps(stops: [Color], steps: i64, do_loop: bool) -> Option<Gradient> {
+    Gradient.new(stops, [steps], true, do_loop)
+}
+
+/// get_color_at_fraction: first i in 1..=len with fraction <= i/len.
+pub fn Gradient.get_color_at_fraction(g: Gradient, fraction: f64) -> Option<Color> {
+    if !(fraction >= 0.0 && fraction <= 1.0) {
+        return .None
+    }
+    let len: u64 = g.spectrum.len()
+    if len == 0u64 {
+        return .None
+    }
+    let index: u64 = (fraction * len.to_f64()).to_u64()
+    if index >= len {
+        index = len - 1u64
+    }
+    while index > 0u64 && fraction <= index.to_f64() / len.to_f64() {
+        index -= 1u64
+    }
+    while index + 1u64 < len && fraction > (index + 1u64).to_f64() / len.to_f64() {
+        index += 1u64
+    }
+    .Some(g.spectrum[index])
+}
+
+/// build_coordinate_color_mapping with upstream's insertion order per direction.
+pub fn Gradient.build_coordinate_color_mapping(
+    g: Gradient,
+    min_row: i64,
+    max_row: i64,
+    min_column: i64,
+    max_column: i64,
+    direction: GradientDirection,
+) -> Option<CoordColorMap> {
+    if max_row < 1i64 || max_column < 1i64 || min_row < 1i64 || min_column < 1i64 {
+        return .None
+    }
+    if min_row > max_row || min_column > max_column {
+        return .None
+    }
+    let row_offset: i64 = min_row - 1i64
+    let column_offset: i64 = min_column - 1i64
+    let width: u64 = (max_column - min_column + 1i64).to_u64()
+    let height: u64 = (max_row - min_row + 1i64).to_u64()
+    let mapping = CoordColorMap {
+        colors: Vec.with_capacity<Color>(width * height),
+        min_row,
+        min_column,
+        width,
+        height,
+        column_major: direction == GradientDirection.Horizontal,
+    }
+    match direction {
+        GradientDirection.Vertical => {
+            let row: i64 = min_row
+            while row <= max_row {
+                let fraction: f64 = (row - row_offset).to_f64() / (max_row - row_offset).to_f64()
+                let color = match g.get_color_at_fraction(fraction) {
+                    .Some(c) => c,
+                    .None => return .None,
+                }
+                let column: i64 = min_column
+                while column <= max_column {
+                    mapping.colors.push(color)
+                    column += 1i64
+                }
+                row += 1i64
+            }
+        }
+        GradientDirection.Horizontal => {
+            let column: i64 = min_column
+            while column <= max_column {
+                let fraction: f64 = (column - column_offset).to_f64() / (max_column - column_offset).to_f64()
+                let color = match g.get_color_at_fraction(fraction) {
+                    .Some(c) => c,
+                    .None => return .None,
+                }
+                let row: i64 = min_row
+                while row <= max_row {
+                    mapping.colors.push(color)
+                    row += 1i64
+                }
+                column += 1i64
+            }
+        }
+        GradientDirection.Radial => {
+            let row: i64 = min_row
+            while row <= max_row {
+                let column: i64 = min_column
+                while column <= max_column {
+                    let distance = match find_normalized_distance_from_center(
+                        min_row,
+                        max_row,
+                        min_column,
+                        max_column,
+                        Coord.new(column, row),
+                    ) {
+                        .Some(d) => d,
+                        .None => return .None,
+                    }
+                    let color = match g.get_color_at_fraction(distance) {
+                        .Some(c) => c,
+                        .None => return .None,
+                    }
+                    mapping.colors.push(color)
+                    column += 1i64
+                }
+                row += 1i64
+            }
+        }
+        GradientDirection.Diagonal => {
+            let row: i64 = min_row
+            while row <= max_row {
+                let column: i64 = min_column
+                while column <= max_column {
+                    let numerator: i64 = ((row - row_offset) * 2i64) + (column - column_offset)
+                    let denominator: i64 = ((max_row - row_offset) * 2i64) + (max_column - column_offset)
+                    let fraction: f64 = numerator.to_f64() / denominator.to_f64()
+                    let color = match g.get_color_at_fraction(fraction) {
+                        .Some(c) => c,
+                        .None => return .None,
+                    }
+                    mapping.colors.push(color)
+                    column += 1i64
+                }
+                row += 1i64
+            }
+        }
+    }
+    .Some(mapping)
+}
+
+/// graphics.random_color.
+pub fn random_color(mut rng: Rng) -> Color {
+    let value: i64 = rng.randint(0i64, 0xFFFFFFi64)
+    let v: u64 = value.to_u64()
+    Color.from_rgb((v >> 16u64).to_u8(), (v >> 8u64).to_u8(), v.to_u8())
+}
+
+priv fn lerp_f64(start: f64, end: f64, factor: f64) -> f64 {
+    start + (end - start) * factor
+}
+
+/// graphics.shift_color_towards: float lerp with int() TRUNCATION back to hex
+/// (unlike adjust_color_brightness's round()). Negative components format
+/// Python-style ("-3" not two's complement) and then fail hex validation.
+pub fn shift_color_towards(color: Color, target_color: Color, factor: f64) -> Option<Color> {
+    let (cr8, cg8, cb8) = color.rgb_ints()
+    let (tr8, tg8, tb8) = target_color.rgb_ints()
+    let cr: f64 = cr8.to_f64() / 255.0
+    let cg: f64 = cg8.to_f64() / 255.0
+    let cb: f64 = cb8.to_f64() / 255.0
+    let tr: f64 = tr8.to_f64() / 255.0
+    let tg: f64 = tg8.to_f64() / 255.0
+    let tb: f64 = tb8.to_f64() / 255.0
+    let rv: f64 = lerp_f64(cr, tr, factor)
+    let gv: f64 = lerp_f64(cg, tg, factor)
+    let bv: f64 = lerp_f64(cb, tb, factor)
+    let r_ch: i64 = (rv * 255.0).to_i64()
+    let g_ch: i64 = (gv * 255.0).to_i64()
+    let b_ch: i64 = (bv * 255.0).to_i64()
+    if r_ch >= 0i64 && r_ch <= 255i64
+        && g_ch >= 0i64 && g_ch <= 255i64
+        && b_ch >= 0i64 && b_ch <= 255i64
+    {
+        return .Some(Color.from_rgb(r_ch.to_u8(), g_ch.to_u8(), b_ch.to_u8()))
+    }
+    let hex: str = ""
+    let i1: i64 = r_ch
+    if i1 < 0i64 {
+        std.text.push(mut hex, "-")
+        let mag: u64 = if i1 == std.i64.MIN { 0x8000000000000000u64 } else { (-i1).to_u64() }
+        std.text.push(mut hex, std.text.fmt_hex_u64(mag, 1u64))
+    } else {
+        std.text.push(mut hex, std.text.fmt_hex_u64(i1.to_u64(), 2u64))
+    }
+    let i2: i64 = g_ch
+    if i2 < 0i64 {
+        std.text.push(mut hex, "-")
+        let mag: u64 = if i2 == std.i64.MIN { 0x8000000000000000u64 } else { (-i2).to_u64() }
+        std.text.push(mut hex, std.text.fmt_hex_u64(mag, 1u64))
+    } else {
+        std.text.push(mut hex, std.text.fmt_hex_u64(i2.to_u64(), 2u64))
+    }
+    let i3: i64 = b_ch
+    if i3 < 0i64 {
+        std.text.push(mut hex, "-")
+        let mag: u64 = if i3 == std.i64.MIN { 0x8000000000000000u64 } else { (-i3).to_u64() }
+        std.text.push(mut hex, std.text.fmt_hex_u64(mag, 1u64))
+    } else {
+        std.text.push(mut hex, std.text.fmt_hex_u64(i3.to_u64(), 2u64))
+    }
+    Color.from_hex(hex)
+}
+
+priv fn hue_to_rgb(lightness_scaled: f64, color_intensity: f64, hue_value: f64) -> f64 {
+    let hue: f64 = hue_value
+    if hue < 0.0 {
+        hue += 1.0
+    }
+    if hue > 1.0 {
+        hue -= 1.0
+    }
+    if hue < 1.0 / 6.0 {
+        return lightness_scaled + (color_intensity - lightness_scaled) * 6.0 * hue
+    }
+    if hue < 1.0 / 2.0 {
+        return color_intensity
+    }
+    if hue < 2.0 / 3.0 {
+        return lightness_scaled + (color_intensity - lightness_scaled) * (2.0 / 3.0 - hue) * 6.0
+    }
+    lightness_scaled
+}
+
+/// Animation.adjust_color_brightness: hand-rolled RGB->HSL->RGB with
+/// round() (banker's) at the end. Rust's `.min(1.0).max(0.0)` returns the
+/// other operand on NaN, so NaN becomes 1.0.
+pub fn adjust_color_brightness(color: Color, brightness: f64) -> Color {
+    let (r, g, b) = color.rgb_ints()
+    let normalized_red: f64 = r.to_f64() / 255.0
+    let normalized_green: f64 = g.to_f64() / 255.0
+    let normalized_blue: f64 = b.to_f64() / 255.0
+    let max_val: f64 = std.f64.max(std.f64.max(normalized_red, normalized_green), normalized_blue)
+    let min_val: f64 = std.f64.min(std.f64.min(normalized_red, normalized_green), normalized_blue)
+    let initial_lightness: f64 = (max_val + min_val) / 2.0
+    let lightness_threshold: f64 = 0.5
+    let hue_value: f64 = if max_val == min_val {
+        0.0
+    } else {
+        let diff: f64 = max_val - min_val
+        let raw_hue: f64 = if max_val == normalized_red {
+            let adjust: f64 = if normalized_green < normalized_blue { 6.0 } else { 0.0 }
+            (normalized_green - normalized_blue) / diff + adjust
+        } else if max_val == normalized_green {
+            (normalized_blue - normalized_red) / diff + 2.0
+        } else {
+            (normalized_red - normalized_green) / diff + 4.0
+        }
+        raw_hue /= 6.0
+        raw_hue
+    }
+    let saturation: f64 = if max_val == min_val {
+        0.0
+    } else {
+        let diff: f64 = max_val - min_val
+        if initial_lightness > lightness_threshold {
+            diff / (2.0 - max_val - min_val)
+        } else {
+            diff / (max_val + min_val)
+        }
+    }
+    let lightness: f64 = initial_lightness * brightness
+    // Rust: (lightness * brightness).min(1.0).max(0.0)
+    if lightness.is_nan() {
+        lightness = 1.0
+    } else if lightness > 1.0 {
+        lightness = 1.0
+    }
+    if lightness < 0.0 {
+        lightness = 0.0
+    }
+    let red: f64 = if saturation == 0.0 {
+        lightness
+    } else {
+        let color_intensity: f64 = if lightness < lightness_threshold {
+            lightness * (1.0 + saturation)
+        } else {
+            lightness + saturation - lightness * saturation
+        }
+        let lightness_scaled: f64 = 2.0 * lightness - color_intensity
+        hue_to_rgb(lightness_scaled, color_intensity, hue_value + 1.0 / 3.0)
+    }
+    let green: f64 = if saturation == 0.0 {
+        lightness
+    } else {
+        let color_intensity: f64 = if lightness < lightness_threshold {
+            lightness * (1.0 + saturation)
+        } else {
+            lightness + saturation - lightness * saturation
+        }
+        let lightness_scaled: f64 = 2.0 * lightness - color_intensity
+        hue_to_rgb(lightness_scaled, color_intensity, hue_value)
+    }
+    let blue: f64 = if saturation == 0.0 {
+        lightness
+    } else {
+        let color_intensity: f64 = if lightness < lightness_threshold {
+            lightness * (1.0 + saturation)
+        } else {
+            lightness + saturation - lightness * saturation
+        }
+        let lightness_scaled: f64 = 2.0 * lightness - color_intensity
+        hue_to_rgb(lightness_scaled, color_intensity, hue_value - 1.0 / 3.0)
+    }
+    Color.from_rgb(
+        round_half_even(red * 255.0).to_u8(),
+        round_half_even(green * 255.0).to_u8(),
+        round_half_even(blue * 255.0).to_u8(),
+    )
+}
+
+test "color identity, xterm codes, and pair defaults" {
+    let white = Color.from_rgb(255u8, 255u8, 255u8)
+    let hex_white = Color.from_hex("ffffff") ?? Color.from_rgb(0u8, 0u8, 0u8)
+    assert white == hex_white
+    assert Color.rgb_hex(white) == "ffffff"
+    assert Color.rgb_ints(white) == (255u8, 255u8, 255u8)
+    assert Color.from_xterm(15u8) != hex_white
+    assert Color.xterm_code(Color.from_xterm(15u8)) is .Some(15u8)
+    assert Color.xterm_code(hex_white) is .None
+    let upper = Color.from_hex("FFFFFF") ?? Color.from_rgb(0u8, 0u8, 0u8)
+    assert upper != white
+    assert Color.from_hex("gg0000") is .None
+    assert Color.from_hex("1234567") is .Some(c) && Color.rgb_ints(c) == (18u8, 52u8, 86u8)
+    let pair = ColorPair.default()
+    assert pair.fg_color is .None && pair.bg_color is .None
+    let pair2 = ColorPair.new(.Some(white), .None)
+    assert pair2.fg_color == .Some(white)
+    assert GradientDirection.parse("diagonal") is .Some(.Diagonal)
+    assert GradientDirection.parse("nope") is .None
+}
+
+test "gradient spectrum and fraction boundaries" {
+    let black = Color.from_hex("000000") ?? Color.from_rgb(0u8, 0u8, 0u8)
+    let white = Color.from_hex("ffffff") ?? Color.from_rgb(0u8, 0u8, 0u8)
+    let stops = [black, white]
+    let grad = Gradient.new(stops, [4i64], true, false) ?? Gradient { spectrum: [] }
+    assert grad.spectrum.len() == 5u64
+    assert Color.rgb_ints(grad.spectrum[0u64]) == (0u8, 0u8, 0u8)
+    assert Color.rgb_ints(grad.spectrum[1u64]) == (63u8, 63u8, 63u8)
+    assert Color.rgb_ints(grad.spectrum[2u64]) == (126u8, 126u8, 126u8)
+    assert Color.rgb_ints(grad.spectrum[3u64]) == (189u8, 189u8, 189u8)
+    assert Color.rgb_ints(grad.spectrum[4u64]) == (255u8, 255u8, 255u8)
+    assert Gradient.new(stops, [0i64], true, false) is .None
+    assert Gradient.new([], [4i64], true, false) is .None
+    let empty = Gradient { spectrum: [] }
+    assert empty.get_color_at_fraction(0.5) is .None
+    assert grad.get_color_at_fraction(0.2) is .Some(c) && Color.rgb_ints(c) == (0u8, 0u8, 0u8)
+    assert grad.get_color_at_fraction(0.2000001) is .Some(c2) && Color.rgb_ints(c2) == (63u8, 63u8, 63u8)
+    assert grad.get_color_at_fraction(0.5) is .Some(c3) && Color.rgb_ints(c3) == (126u8, 126u8, 126u8)
+    assert grad.get_color_at_fraction(1.0) is .Some(c4) && Color.rgb_ints(c4) == (255u8, 255u8, 255u8)
+    assert grad.get_color_at_fraction(-0.1) is .None
+    assert grad.get_color_at_fraction(1.1) is .None
+    let map = grad.build_coordinate_color_mapping(1i64, 2i64, 1i64, 2i64, .Vertical) ?? CoordColorMap {
+        colors: [], min_row: 0i64, min_column: 0i64, width: 0u64, height: 0u64, column_major: false,
+    }
+    let row1_left = map.get(Coord.new(1i64, 1i64))
+    assert row1_left is .Some(c5) && Color.rgb_ints(c5) == (126u8, 126u8, 126u8)
+    let row1_right = map.get(Coord.new(2i64, 1i64))
+    assert row1_right == row1_left
+    let row2_left = map.get(Coord.new(1i64, 2i64))
+    assert row2_left == .Some(white)
+    assert map.get(Coord.new(0i64, 0i64)) is .None
+}
+
+test "brightness, shift, and random color" {
+    let red = Color.from_hex("ff0000") ?? Color.from_rgb(0u8, 0u8, 0u8)
+    let bright = adjust_color_brightness(red, 1.75)
+    assert Color.rgb_ints(bright) == (255u8, 191u8, 191u8)
+    let dim = adjust_color_brightness(red, 0.0)
+    assert Color.rgb_ints(dim) == (0u8, 0u8, 0u8)
+    let nan_bright = adjust_color_brightness(red, std.f64.NAN)
+    assert Color.rgb_ints(nan_bright) == (255u8, 255u8, 255u8)
+
+    let black = Color.from_hex("000000") ?? Color.from_rgb(0u8, 0u8, 0u8)
+    let shifted = shift_color_towards(black, red, 2.0)
+    assert shifted == Color.from_hex("1fe0000")
+    let half = shift_color_towards(black, red, 0.5)
+    assert half is .Some(h) && Color.rgb_ints(h) == (127u8, 0u8, 0u8)
+    assert shift_color_towards(red, black, 2.0) is .None
+
+    let rng = Rng.seeded(7u64)
+    let c = random_color(mut rng)
+    let rng2 = Rng.seeded(7u64)
+    let v: u64 = rng2.randint(0i64, 0xFFFFFFi64).to_u64()
+    let want = Color.from_rgb((v >> 16u64).to_u8(), (v >> 8u64).to_u8(), v.to_u8())
+    assert c == want
+}

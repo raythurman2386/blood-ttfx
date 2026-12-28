@@ -1,0 +1,258 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// bouncyballs, ported from ttfx legacy `src/effects/bouncyballs.rs` (MIT), itself ported
+/// from TerminalTextEffects (MIT).
+namespace ttfx
+
+fn bouncyballs_group_push(mut groups: Vec<(i64, Vec<u32>)>, row: i64, id: u32) {
+    let i: u64 = 0u64
+    while i < groups.len() {
+        if groups[i].0 == row {
+            groups[i].1.push(id)
+            return
+        }
+        if groups[i].0 > row {
+            let _ = groups.insert(i, (row, [id].to_vec())) ?? ()
+            return
+        }
+        i += 1u64
+    }
+    groups.push((row, [id].to_vec()))
+}
+
+fn bouncyballs_group_take_min(mut groups: Vec<(i64, Vec<u32>)>) -> Vec<u32> {
+    if groups.len() == 0u64 { return [] }
+    let removed: (i64, Vec<u32>) = groups.remove(0u64) ?? (0i64, [])
+    removed.1
+}
+
+pub struct BouncyBallsConfig {
+    pub ball_colors: Vec<Color>
+    pub ball_symbols: Vec<str>
+    pub ball_delay: i64
+    pub movement_speed: f64
+    pub movement_easing: Easing
+    pub final_gradient_stops: Vec<Color>
+    pub final_gradient_steps: Vec<i64>
+    pub final_gradient_direction: GradientDirection
+}
+
+pub fn BouncyBallsConfig.default() -> BouncyBallsConfig {
+    let colors: Vec<Color> = []
+    colors.push(hex_or("d1f4a5"))
+    colors.push(hex_or("96e2a4"))
+    colors.push(hex_or("5acda9"))
+    let symbols: Vec<str> = ["*", "o", "O", "0", "."].to_vec()
+    let stops: Vec<Color> = []
+    stops.push(hex_or("f8ffae"))
+    stops.push(hex_or("43c6ac"))
+    BouncyBallsConfig {
+        ball_colors: colors,
+        ball_symbols: symbols,
+        ball_delay: 4i64,
+        movement_speed: 0.45,
+        movement_easing: Easing.OutBounce,
+        final_gradient_stops: stops,
+        final_gradient_steps: [12i64].to_vec(),
+        final_gradient_direction: GradientDirection.Diagonal,
+    }
+}
+
+pub struct BouncyBalls {
+    pub config: BouncyBallsConfig
+    pending_chars: Vec<u32>
+    group_by_row: Vec<(i64, Vec<u32>)>
+    character_final_color_map: Vec<Option<Color>>
+    ball_delay: i64
+}
+
+pub fn BouncyBalls.new(config: BouncyBallsConfig) -> BouncyBalls {
+    BouncyBalls {
+        config: config.clone(),
+        pending_chars: [],
+        group_by_row: [],
+        character_final_color_map: [],
+        ball_delay: 0i64,
+    }
+}
+
+impl Effect for BouncyBalls {
+    fn build(mut e: BouncyBalls, mut ctx: EngineCtx) -> Option<EngineError> {
+        let cfg: BouncyBallsConfig = e.config.clone()
+        let final_gradient: Gradient = match Gradient.new(
+            cfg.final_gradient_stops, cfg.final_gradient_steps, false, false,
+        ) {
+            .Some(g) => g,
+            .None => return error_other("invalid final gradient"),
+        }
+        let mapping: CoordColorMap = match final_gradient.build_coordinate_color_mapping(
+            ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left, ctx.canvas.text_right,
+            cfg.final_gradient_direction,
+        ) {
+            .Some(m) => m,
+            .None => return error_other("invalid gradient mapping"),
+        }
+        let canvas_top: i64 = ctx.canvas.top
+        let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        let characters: Vec<u32> = ctx.get_characters(
+            CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+        )
+        e.character_final_color_map = Vec.filled<Option<Color>>(ctx.arena.len(), .None)
+        let i: u64 = 0u64
+        while i < characters.len() {
+            let id: u32 = characters[i]
+            let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+            let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
+            let input_fg: Option<Color> = ctx.arena[id.to_u64()].animation.input_fg_color
+            let input_bg: Option<Color> = ctx.arena[id.to_u64()].animation.input_bg_color
+            let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+            let final_color: Color = match mapping.get(input_coord) {
+                .Some(c) => c,
+                .None => return error_other("missing gradient coordinate"),
+            }
+            e.character_final_color_map[id.to_u64()] = .Some(final_color)
+            let rng_color: Rng = ctx.rng
+            let color_index: u64 = rng_color.choice_index(cfg.ball_colors.len())
+            ctx.rng = rng_color
+            let color: Color = cfg.ball_colors[color_index]
+            let rng_symbol: Rng = ctx.rng
+            let symbol_index: u64 = rng_symbol.choice_index(cfg.ball_symbols.len())
+            ctx.rng = rng_symbol
+            let symbol: str = cfg.ball_symbols[symbol_index].clone()
+            let ball_scene: str = ctx.new_scene(id, false, .None, .None, "", uses_pre)
+            let ball_params: VisualParams = color_pair_params(ColorPair.new(.Some(color), .None))
+            let _ = ctx.add_frame(id, ball_scene.clone(), symbol.clone(), 1i64, ball_params)
+            let final_scene: str = ctx.new_scene(id, false, .None, .None, "", uses_pre)
+            if dynamic {
+                let fg_colors: Vec<Color> = match input_fg {
+                    .Some(fg) => match Gradient.with_steps([color, fg], 10i64, false) {
+                        .Some(g) => g.spectrum,
+                        .None => return error_other("invalid fg gradient"),
+                    },
+                    .None => [],
+                }
+                let bg_colors: Vec<Color> = match input_bg {
+                    .Some(bg) => match Gradient.with_steps([color, bg], 10i64, false) {
+                        .Some(g) => g.spectrum,
+                        .None => return error_other("invalid bg gradient"),
+                    },
+                    .None => [],
+                }
+                if fg_colors.len() > 0u64 || bg_colors.len() > 0u64 {
+                    let one: Vec<str> = [input_symbol.clone()].to_vec()
+                    let ok: bool = ctx.apply_gradient(id, final_scene.clone(), one, 6i64, fg_colors, bg_colors)
+                    if !ok { return error_other("apply_gradient failed") }
+                } else {
+                    let final_params: VisualParams = color_pair_params(ColorPair.default())
+                    let _ = ctx.add_frame(id, final_scene.clone(), input_symbol.clone(), 6i64, final_params)
+                }
+            } else {
+                let char_final_color: Color = match e.character_final_color_map[id.to_u64()] {
+                    .Some(c) => c,
+                    .None => return error_other("missing final color"),
+                }
+                let char_final_gradient: Gradient = match Gradient.with_steps([color, char_final_color], 10i64, false) {
+                    .Some(g) => g,
+                    .None => return error_other("invalid final gradient"),
+                }
+                let one: Vec<str> = [input_symbol.clone()].to_vec()
+                let ok: bool = ctx.apply_gradient(id, final_scene.clone(), one, 6i64, char_final_gradient.spectrum, [])
+                if !ok { return error_other("apply_gradient failed") }
+            }
+            let rng_drop: Rng = ctx.rng
+            let drop_uniform: f64 = rng_drop.uniform(1.0, 1.5)
+            ctx.rng = rng_drop
+            let drop_row: i64 = (canvas_top.to_f64() * drop_uniform).to_i64()
+            ctx.arena[id.to_u64()].motion.set_coordinate(Coord.new(input_coord.column, drop_row))
+            let path_opt: Option<str> = ctx.arena[id.to_u64()].motion.new_path(
+                cfg.movement_speed, .Some(cfg.movement_easing), .None, 0i64, false, "",
+            )
+            let path_id: str = match path_opt {
+                .Some(p) => p,
+                .None => return error_other("could not create motion path"),
+            }
+            {
+                let pidx: u64 = match ctx.arena[id.to_u64()].motion.path_index(path_id.clone()) {
+                    .Some(v) => v,
+                    .None => return error_other("path disappeared"),
+                }
+                let wp_opt: Option<Waypoint> = ctx.arena[id.to_u64()].motion.paths[pidx].new_waypoint(input_coord, [], "")
+                if wp_opt is .None { return error_other("could not create waypoint") }
+            }
+            EngineCtx.activate_path<BouncyBalls>(mut ctx, mut e, id, path_id.clone())
+            EngineCtx.activate_scene<BouncyBalls>(mut ctx, mut e, id, ball_scene)
+            if !ctx.register_event(
+                id, Event.PathComplete, CallerKey.Path(path_id),
+                EventAction.ActivateScene(final_scene.clone()),
+            ) {
+                return error_other("register_event failed")
+            }
+            e.pending_chars.push(id)
+            i += 1u64
+        }
+        let gi: u64 = 0u64
+        while gi < e.pending_chars.len() {
+            let id: u32 = e.pending_chars[gi]
+            let row: i64 = ctx.arena[id.to_u64()].input_coord.row
+            bouncyballs_group_push(mut e.group_by_row, row, id)
+            gi += 1u64
+        }
+        e.pending_chars.clear()
+        e.ball_delay = 0i64
+        .None
+    }
+
+    fn next_frame(mut e: BouncyBalls, mut ctx: EngineCtx) -> Option<str> {
+        if e.group_by_row.len() > 0u64 || ctx.active_characters.len() > 0u64 || e.pending_chars.len() > 0u64 {
+            if e.pending_chars.len() == 0u64 && e.group_by_row.len() > 0u64 {
+                e.pending_chars = bouncyballs_group_take_min(mut e.group_by_row)
+            }
+            if e.pending_chars.len() > 0u64 {
+                if e.ball_delay == 0i64 {
+                    let rng_count: Rng = ctx.rng
+                    let count: i64 = rng_count.randint(2i64, 6i64)
+                    ctx.rng = rng_count
+                    let n: i64 = 0i64
+                    while n < count {
+                        if e.pending_chars.len() == 0u64 { break }
+                        let rng_pick: Rng = ctx.rng
+                        let index: i64 = rng_pick.randint(0i64, e.pending_chars.len().to_i64() - 1i64)
+                        ctx.rng = rng_pick
+                        let next_character: u32 = e.pending_chars.remove(index.to_u64()) ?? 0u32
+                        ctx.set_character_visibility(next_character, true)
+                        ctx.active_insert(next_character)
+                        n += 1i64
+                    }
+                    e.ball_delay = e.config.ball_delay
+                } else {
+                    e.ball_delay -= 1i64
+                }
+            }
+            EngineCtx.update<BouncyBalls>(mut ctx, mut e)
+            return .Some(ctx.frame())
+        }
+        .None
+    }
+}
+
+test "bouncyballs defaults and first frame render" {
+    let cfg = BouncyBallsConfig.default()
+    assert cfg.ball_colors.len() == 3u64
+    assert cfg.ball_symbols.len() == 5u64
+    assert cfg.ball_delay == 4i64
+    assert cfg.movement_speed == 0.45
+    assert cfg.movement_easing is Easing.OutBounce
+    assert cfg.final_gradient_stops.len() == 2u64
+    assert cfg.final_gradient_steps.len() == 1u64 && cfg.final_gradient_steps[0] == 12i64
+    assert cfg.final_gradient_direction is GradientDirection.Diagonal
+    let tcfg = TerminalConfig.default()
+    tcfg.ignore_terminal_dimensions = true
+    let ctx_opt = EngineCtx.parse("hi", tcfg, 80i64, 24i64, Rng.seeded(42u64))
+    let ctx = match ctx_opt { .Some(c) => c, .None => return }
+    let eff = BouncyBalls.new(cfg)
+    match eff.build(mut ctx) { .Some(_) => assert false, .None => {} }
+    match eff.next_frame(mut ctx) {
+        .Some(frame) => assert frame.contains("38;2;"),
+        .None => assert false,
+    }
+}

@@ -1,0 +1,2 @@
+[93mbright[39mdefault
+[34mblue[1mboldblue[22munbold[0m

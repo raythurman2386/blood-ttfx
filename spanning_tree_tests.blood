@@ -1,0 +1,333 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Deterministic tests for spanning-tree generators and character links.
+namespace ttfx
+
+priv fn st_test_ctx(text: str, seed: u64) -> Option<EngineCtx> {
+    let cfg: TerminalConfig = TerminalConfig.default()
+    cfg.ignore_terminal_dimensions = true
+    EngineCtx.parse(text, cfg, 80i64, 24i64, Rng.seeded(seed))
+}
+
+priv fn st_test_ctx_dims(text: str, width: i64, height: i64, seed: u64) -> Option<EngineCtx> {
+    let cfg: TerminalConfig = TerminalConfig.default()
+    cfg.ignore_terminal_dimensions = true
+    cfg.canvas_width = width
+    cfg.canvas_height = height
+    EngineCtx.parse(text, cfg, 80i64, 24i64, Rng.seeded(seed))
+}
+
+test "link_characters inserts bidirectional links sorted ascending without duplicates" {
+    let ctx: EngineCtx = match st_test_ctx("abcd", 1u64) {
+        .Some(c) => c,
+        .None => return,
+    }
+    link_characters(mut ctx, 0u32, 3u32)
+    link_characters(mut ctx, 0u32, 1u32)
+    link_characters(mut ctx, 0u32, 2u32)
+    link_characters(mut ctx, 0u32, 1u32)
+    let expected0: Vec<u32> = [1u32, 2u32, 3u32].to_vec()
+    assert ctx.arena[0u64].links == expected0
+    assert ctx.arena[3u64].links == [0u32].to_vec()
+    assert ctx.arena[1u64].links == [0u32].to_vec()
+    assert ctx.arena[2u64].links == [0u32].to_vec()
+}
+
+test "get_neighbors uses north east south west order with unlinked and text filters" {
+    let ctx: EngineCtx = match st_test_ctx("abc\ndef\nghi", 1u64) {
+        .Some(c) => c,
+        .None => return,
+    }
+    // Center character id 4 has N=1, E=5, S=7, W=3.
+    assert get_neighbors(ctx, 4u32, false, true) == [1u32, 5u32, 7u32, 3u32].to_vec()
+    link_characters(mut ctx, 4u32, 1u32)
+    assert get_neighbors(ctx, 4u32, true, true) == [5u32, 7u32, 3u32].to_vec()
+    assert get_neighbors(ctx, 4u32, false, true) == [1u32, 5u32, 7u32, 3u32].to_vec()
+
+    // 2x2 text inside a 5x3 canvas: outer fill characters exist and are
+    // filtered when limit_to_text_boundary is true.
+    let padded: EngineCtx = match st_test_ctx_dims("ab\ncd", 5i64, 3i64, 1u64) {
+        .Some(c) => c,
+        .None => return,
+    }
+    // id 1 is 'b' at (2,2): N=11 (fill), E=7 (fill), S=3, W=0.
+    assert get_neighbors(padded, 1u32, false, true) == [3u32, 0u32].to_vec()
+    assert get_neighbors(padded, 1u32, false, false) == [11u32, 7u32, 3u32, 0u32].to_vec()
+}
+
+test "PrimsSimple single character needs a second step to complete" {
+    let ctx: EngineCtx = match st_test_ctx("a", 1u64) {
+        .Some(c) => c,
+        .None => return,
+    }
+    let algo: Option<PrimsSimple> = PrimsSimple.new(mut ctx, .Some(0u32), true)
+    match algo {
+        .Some(a) => {
+            let g: PrimsSimple = a
+            assert !g.complete
+            g.step(mut ctx)
+            assert g.edge_chars.len() == 0u64
+            assert !g.complete
+            assert g.char_link_order == [0u32].to_vec()
+            g.step(mut ctx)
+            assert g.complete
+        }
+        .None => assert false,
+    }
+}
+
+test "PrimsSimple 3x3 step stream matches seed 1 fixture" {
+    let ctx: EngineCtx = match st_test_ctx("abc\ndef\nghi", 1u64) {
+        .Some(c) => c,
+        .None => return,
+    }
+    let algo: Option<PrimsSimple> = PrimsSimple.new(mut ctx, .Some(4u32), true)
+    match algo {
+        .Some(a) => {
+            let g: PrimsSimple = a
+            assert g.char_link_order == [4u32].to_vec()
+            assert g.edge_chars == [4u32].to_vec()
+            let steps: i64 = 0i64
+            while !g.complete {
+                g.step(mut ctx)
+                steps += 1i64
+                if steps == 12i64 {
+                    // Edge exhausted on step 12, but complete flips only on
+                    // call entry when edge_chars was already empty.
+                    assert g.edge_chars.len() == 0u64
+                    assert !g.complete
+                }
+            }
+            assert steps == 13i64
+            let expected: Vec<u32> = [4u32, 7u32, 3u32, 0u32, 6u32, 1u32, 8u32, 5u32, 2u32].to_vec()
+            assert g.char_link_order == expected
+            assert g.complete
+            assert g.char_last_linked == .Some(2u32)
+            assert g.edge_last_popped == .Some(5u32)
+        }
+        .None => assert false,
+    }
+    // Tree edges are bidirectional and link lists stay sorted ascending.
+    assert ctx.arena[4u64].links == [1u32, 3u32, 7u32].to_vec()
+    assert ctx.arena[0u64].links == [3u32].to_vec()
+    assert ctx.arena[2u64].links == [1u32].to_vec()
+    assert ctx.arena[7u64].links == [4u32, 6u32, 8u32].to_vec()
+}
+
+test "PrimsSimple default starting char consumes text-boundary random coord draws" {
+    let ctx: EngineCtx = match st_test_ctx("abc\ndef\nghi", 42u64) {
+        .Some(c) => c,
+        .None => return,
+    }
+    let seed_rng: Rng = Rng.seeded(42u64)
+    let _col: i64 = seed_rng.randint(1i64, 3i64)
+    let _row: i64 = seed_rng.randint(1i64, 3i64)
+    let algo: Option<PrimsSimple> = PrimsSimple.new(mut ctx, .None, true)
+    match algo {
+        .Some(a) => {
+            // Seed 42 draws col=2, row=3 => id 1.
+            assert a.char_link_order == [1u32].to_vec()
+            assert ctx.rng.next_u64() == seed_rng.next_u64()
+        }
+        .None => assert false,
+    }
+}
+
+test "PrimsSimple seed 7 matches full traversal fixture" {
+    let ctx: EngineCtx = match st_test_ctx("abc\ndef\nghi", 7u64) {
+        .Some(c) => c,
+        .None => return,
+    }
+    let algo: Option<PrimsSimple> = PrimsSimple.new(mut ctx, .Some(4u32), true)
+    match algo {
+        .Some(a) => {
+            let g: PrimsSimple = a
+            while !g.complete { g.step(mut ctx) }
+            let expected: Vec<u32> = [4u32, 1u32, 2u32, 0u32, 5u32, 8u32, 7u32, 3u32, 6u32].to_vec()
+            assert g.char_link_order == expected
+        }
+        .None => assert false,
+    }
+}
+
+test "PrimsWeighted seed 7 matches weight-ordered link fixture" {
+    let ctx: EngineCtx = match st_test_ctx("abc\ndef\nghi", 7u64) {
+        .Some(c) => c,
+        .None => return,
+    }
+    let algo: Option<PrimsWeighted> = PrimsWeighted.new(mut ctx, .Some(4u32), true)
+    match algo {
+        .Some(a) => {
+            let g: PrimsWeighted = a
+            assert g.neighbors_last_added == [1u32, 5u32, 7u32, 3u32].to_vec()
+            let steps: i64 = 0i64
+            while !g.complete {
+                g.step(mut ctx)
+                steps += 1i64
+                if steps == 1i64 {
+                    assert g.char_link_order == [4u32, 7u32].to_vec()
+                    assert g.char_last_linked == .Some(7u32)
+                }
+                if steps == 3i64 {
+                    assert g.char_link_order == [4u32, 7u32, 8u32, 1u32].to_vec()
+                }
+            }
+            assert steps == 9i64
+            let expected: Vec<u32> = [4u32, 7u32, 8u32, 1u32, 0u32, 6u32, 3u32, 2u32, 5u32].to_vec()
+            assert g.char_link_order == expected
+            assert g.complete
+        }
+        .None => assert false,
+    }
+    assert ctx.arena[4u64].links == [1u32, 3u32, 5u32, 7u32].to_vec()
+}
+
+test "PrimsWeighted sparse fill weights follow coordinate order" {
+    // "a b\nc d" creates fill chars at ids 6 and 7 (the spaces). Coordinate
+    // sort (-row, column) is [0, 7, 2, 3, 6, 5], not collection order.
+    let ctx: EngineCtx = match st_test_ctx("a b\nc d", 1u64) {
+        .Some(c) => c,
+        .None => return,
+    }
+    let algo: Option<PrimsWeighted> = PrimsWeighted.new(mut ctx, .Some(3u32), true)
+    match algo {
+        .Some(a) => {
+            let g: PrimsWeighted = a
+            assert g.neighbors_last_added == [0u32, 6u32].to_vec()
+            while !g.complete { g.step(mut ctx) }
+            let expected: Vec<u32> = [3u32, 6u32, 7u32, 5u32, 0u32, 2u32].to_vec()
+            assert g.char_link_order == expected
+        }
+        .None => assert false,
+    }
+}
+
+test "PrimsWeighted single character takes the empty-pending branch" {
+    let ctx: EngineCtx = match st_test_ctx("a", 1u64) {
+        .Some(c) => c,
+        .None => return,
+    }
+    let algo: Option<PrimsWeighted> = PrimsWeighted.new(mut ctx, .Some(0u32), true)
+    match algo {
+        .Some(a) => {
+            let g: PrimsWeighted = a
+            assert g.char_last_linked == .Some(0u32)
+            assert g.neighbors_last_added.len() == 0u64
+            g.step(mut ctx)
+            assert g.complete
+            assert g.char_last_linked == .None
+            assert g.char_link_order == [0u32].to_vec()
+        }
+        .None => assert false,
+    }
+}
+
+test "RecursiveBacktracker seed 1 explores depth first and backtracks" {
+    let ctx: EngineCtx = match st_test_ctx("abc\ndef\nghi", 1u64) {
+        .Some(c) => c,
+        .None => return,
+    }
+    let algo: Option<RecursiveBacktracker> = RecursiveBacktracker.new(mut ctx, .Some(4u32), true)
+    match algo {
+        .Some(a) => {
+            let g: RecursiveBacktracker = a
+            let steps: i64 = 0i64
+            while !g.complete {
+                g.step(mut ctx)
+                steps += 1i64
+                if steps == 8i64 {
+                    assert g.char_link_order.len() == 9u64
+                    assert g.stack.len() == 9u64
+                    assert g.char_last_linked == .Some(0u32)
+                    assert g.stack_last_popped == .None
+                }
+                if steps == 9i64 {
+                    assert g.stack_last_popped == .Some(0u32)
+                    assert g.char_last_linked == .None
+                    assert g.stack.len() == 8u64
+                }
+            }
+            assert steps == 18i64
+            let expected: Vec<u32> = [4u32, 3u32, 6u32, 7u32, 8u32, 5u32, 2u32, 1u32, 0u32].to_vec()
+            assert g.char_link_order == expected
+            assert g.stack.len() == 0u64
+            assert g.complete
+        }
+        .None => assert false,
+    }
+    assert ctx.arena[4u64].links == [3u32].to_vec()
+    assert ctx.arena[3u64].links == [4u32, 6u32].to_vec()
+    assert ctx.arena[8u64].links == [5u32, 7u32].to_vec()
+}
+
+test "BreadthFirst traverses links ascending by id layer by layer" {
+    let ctx: EngineCtx = match st_test_ctx("abc\ndef\nghi", 1u64) {
+        .Some(c) => c,
+        .None => return,
+    }
+    // Link order intentionally scrambled: link_characters must sort them.
+    link_characters(mut ctx, 4u32, 7u32)
+    link_characters(mut ctx, 0u32, 3u32)
+    link_characters(mut ctx, 1u32, 4u32)
+    link_characters(mut ctx, 4u32, 5u32)
+    link_characters(mut ctx, 0u32, 1u32)
+    link_characters(mut ctx, 2u32, 5u32)
+    link_characters(mut ctx, 1u32, 2u32)
+    link_characters(mut ctx, 3u32, 4u32)
+    link_characters(mut ctx, 3u32, 6u32)
+    link_characters(mut ctx, 5u32, 8u32)
+    link_characters(mut ctx, 6u32, 7u32)
+    link_characters(mut ctx, 7u32, 8u32)
+    assert ctx.arena[4u64].links == [1u32, 3u32, 5u32, 7u32].to_vec()
+
+    let algo: Option<BreadthFirst> = BreadthFirst.new(mut ctx, .Some(0u32), true)
+    match algo {
+        .Some(a) => {
+            let b: BreadthFirst = a
+            assert b.starting_char == 0u32
+            b.step(ctx)
+            assert b.explored_last_step == [1u32, 3u32].to_vec()
+            assert b.char_explore_order == [1u32, 3u32].to_vec()
+            assert !b.complete
+
+            b.step(ctx)
+            assert b.explored_last_step == [2u32, 4u32, 6u32].to_vec()
+            assert b.char_explore_order == [1u32, 3u32, 2u32, 4u32, 6u32].to_vec()
+
+            b.step(ctx)
+            assert b.explored_last_step == [5u32, 7u32].to_vec()
+            assert b.char_explore_order == [1u32, 3u32, 2u32, 4u32, 6u32, 5u32, 7u32].to_vec()
+
+            b.step(ctx)
+            assert b.explored_last_step == [8u32].to_vec()
+            assert b.char_explore_order == [1u32, 3u32, 2u32, 4u32, 6u32, 5u32, 7u32, 8u32].to_vec()
+
+            b.step(ctx)
+            assert b.explored_last_step.len() == 0u64
+            assert !b.complete
+            b.step(ctx)
+            assert b.explored_last_step.len() == 0u64
+            assert b.complete
+        }
+        .None => assert false,
+    }
+}
+
+test "BreadthFirst default starting char uses random text coord" {
+    let ctx: EngineCtx = match st_test_ctx("abc\ndef\nghi", 42u64) {
+        .Some(c) => c,
+        .None => return,
+    }
+    let algo: Option<BreadthFirst> = BreadthFirst.new(mut ctx, .None, true)
+    match algo {
+        .Some(b) => {
+            // Seed 42 draws col=2, row=3 => id 1.
+            assert b.starting_char == 1u32
+            let seed_rng: Rng = Rng.seeded(42u64)
+            let _col: i64 = seed_rng.randint(1i64, 3i64)
+            let _row: i64 = seed_rng.randint(1i64, 3i64)
+            assert ctx.rng.next_u64() == seed_rng.next_u64()
+        }
+        .None => assert false,
+    }
+}

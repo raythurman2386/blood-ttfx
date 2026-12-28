@@ -1,0 +1,57 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Python-compatibility numeric helpers used by the ported engine: banker's rounding,
+/// floor division, Python modulo, and truncating int conversion.
+namespace ttfx
+
+/// Python's `round()` on f64: half-to-even, returning i64.
+@inline
+pub fn round_half_even(x: f64) -> i64 {
+    if x.is_finite() {
+        x.round_ties_even().to_i64()
+    } else if x.is_nan() {
+        0i64
+    } else if x > 0.0 {
+        std.i64.MAX
+    } else {
+        std.i64.MIN
+    }
+}
+
+/// Python's `//` on i64: floor division.
+@inline
+pub fn floor_div(a: i64, b: i64) -> i64 {
+    let q: i64 = a / b
+    let r: i64 = a % b
+    if r != 0i64 && ((a < 0i64) != (b < 0i64)) { q - 1i64 } else { q }
+}
+
+/// Python's `%` on i64: result takes the divisor's sign.
+@inline
+pub fn py_mod(a: i64, b: i64) -> i64 {
+    let r: i64 = a % b
+    if r != 0i64 && ((r < 0i64) != (b < 0i64)) { r + b } else { r }
+}
+
+test "round half even matches python examples" {
+    assert round_half_even(0.5) == 0i64
+    assert round_half_even(1.5) == 2i64
+    assert round_half_even(2.5) == 2i64
+    assert round_half_even(3.5) == 4i64
+    assert round_half_even(-0.5) == 0i64
+    assert round_half_even(-1.5) == -2i64
+    assert round_half_even(-2.5) == -2i64
+    assert round_half_even(0.4999) == 0i64
+    assert round_half_even(1.4999) == 1i64
+    assert round_half_even(2.6) == 3i64
+    assert round_half_even(-2.6) == -3i64
+}
+
+test "floor div and mod match python signs" {
+    assert floor_div(7i64, 2i64) == 3i64
+    assert floor_div(-7i64, 2i64) == -4i64
+    assert floor_div(7i64, -2i64) == -4i64
+    assert floor_div(-7i64, -2i64) == 3i64
+    assert py_mod(-7i64, 2i64) == 1i64
+    assert py_mod(7i64, -2i64) == -1i64
+}

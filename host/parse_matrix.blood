@@ -1,0 +1,325 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Host option parser for the matrix effect (self-contained ttfx_cli helpers).
+namespace ttfx_cli
+
+priv fn matrix_take_list(args: Vec<str>, start: u64) -> (Vec<str>, u64) {
+    let out: Vec<str> = []
+    let i: u64 = start
+    while i < args.len() {
+        let tok: str = args[i].clone()
+        if tok.len() > 1u64 && tok.byte(0u64) == 45u8 { break }
+        out.push(tok)
+        i += 1u64
+    }
+    (out, i)
+}
+
+priv fn matrix_need_value(args: Vec<str>, i: u64) -> Option<(str, u64)> {
+    if i >= args.len() { return .None }
+    .Some((args[i].clone(), i + 1u64))
+}
+
+priv fn matrix_parse_colors(vals: Vec<str>) -> Option<Vec<ttfx.Color>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<ttfx.Color> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_color_arg(vals[i].clone()) {
+            .Some(c) => out.push(c),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+priv fn matrix_parse_symbols(vals: Vec<str>) -> Option<Vec<str>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<str> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_symbol(vals[i].clone()) {
+            .Some(sym) => out.push(sym),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+priv fn matrix_parse_steps(vals: Vec<str>) -> Option<Vec<i64>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<i64> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_positive_int(vals[i].clone()) {
+            .Some(v) => out.push(v),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+/// Matrix config parser: exact clap options, defaults and value parsers from
+/// `effects/matrix.rs` (13 options; scalar options reject duplicates, list
+/// options append in occurrence order).
+pub fn parse_matrix_args(args: Vec<str>) -> Option<ttfx.MatrixConfig> {
+    let cfg: ttfx.MatrixConfig = ttfx.MatrixConfig.default()
+    let seen_highlight_color: bool = false
+    let seen_rain_color_gradient: bool = false
+    let seen_rain_symbols: bool = false
+    let seen_rain_fall_delay_range: bool = false
+    let seen_rain_column_delay_range: bool = false
+    let seen_rain_time: bool = false
+    let seen_symbol_swap_chance: bool = false
+    let seen_color_swap_chance: bool = false
+    let seen_resolve_delay: bool = false
+    let seen_final_gradient_stops: bool = false
+    let seen_final_gradient_steps: bool = false
+    let seen_final_gradient_frames: bool = false
+    let seen_final_gradient_direction: bool = false
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a == "--highlight-color" {
+            if seen_highlight_color { return .None }
+            match matrix_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_color_arg(v) {
+                        .Some(c) => cfg.highlight_color = c,
+                        .None => return .None,
+                    }
+                    seen_highlight_color = true
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--rain-color-gradient" {
+            let (vals, ni) = matrix_take_list(args, i + 1u64)
+            match matrix_parse_colors(vals) {
+                .Some(cs) => {
+                    if seen_rain_color_gradient {
+                        let k: u64 = 0u64
+                        while k < cs.len() {
+                            cfg.rain_color_gradient.push(cs[k])
+                            k += 1u64
+                        }
+                    } else {
+                        cfg.rain_color_gradient = cs
+                        seen_rain_color_gradient = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--rain-symbols" {
+            let (vals, ni) = matrix_take_list(args, i + 1u64)
+            match matrix_parse_symbols(vals) {
+                .Some(vs) => {
+                    if seen_rain_symbols {
+                        let k: u64 = 0u64
+                        while k < vs.len() {
+                            cfg.rain_symbols.push(vs[k].clone())
+                            k += 1u64
+                        }
+                    } else {
+                        cfg.rain_symbols = vs
+                        seen_rain_symbols = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--rain-fall-delay-range" {
+            if seen_rain_fall_delay_range { return .None }
+            match matrix_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_positive_int_range(v) {
+                        .Some(r) => cfg.rain_fall_delay_range = r,
+                        .None => return .None,
+                    }
+                    seen_rain_fall_delay_range = true
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--rain-column-delay-range" {
+            if seen_rain_column_delay_range { return .None }
+            match matrix_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_positive_int_range(v) {
+                        .Some(r) => cfg.rain_column_delay_range = r,
+                        .None => return .None,
+                    }
+                    seen_rain_column_delay_range = true
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--rain-time" {
+            if seen_rain_time { return .None }
+            match matrix_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_positive_int(v) {
+                        .Some(n) => cfg.rain_time = n,
+                        .None => return .None,
+                    }
+                    seen_rain_time = true
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--symbol-swap-chance" {
+            if seen_symbol_swap_chance { return .None }
+            match matrix_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_positive_float(v) {
+                        .Some(f) => cfg.symbol_swap_chance = f,
+                        .None => return .None,
+                    }
+                    seen_symbol_swap_chance = true
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--color-swap-chance" {
+            if seen_color_swap_chance { return .None }
+            match matrix_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_positive_float(v) {
+                        .Some(f) => cfg.color_swap_chance = f,
+                        .None => return .None,
+                    }
+                    seen_color_swap_chance = true
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--resolve-delay" {
+            if seen_resolve_delay { return .None }
+            match matrix_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_positive_int(v) {
+                        .Some(n) => cfg.resolve_delay = n,
+                        .None => return .None,
+                    }
+                    seen_resolve_delay = true
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--final-gradient-stops" {
+            let (vals, ni) = matrix_take_list(args, i + 1u64)
+            match matrix_parse_colors(vals) {
+                .Some(cs) => {
+                    if seen_final_gradient_stops {
+                        let k: u64 = 0u64
+                        while k < cs.len() {
+                            cfg.final_gradient_stops.push(cs[k])
+                            k += 1u64
+                        }
+                    } else {
+                        cfg.final_gradient_stops = cs
+                        seen_final_gradient_stops = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = matrix_take_list(args, i + 1u64)
+            match matrix_parse_steps(vals) {
+                .Some(ss) => {
+                    if seen_final_gradient_steps {
+                        let k: u64 = 0u64
+                        while k < ss.len() {
+                            cfg.final_gradient_steps.push(ss[k])
+                            k += 1u64
+                        }
+                    } else {
+                        cfg.final_gradient_steps = ss
+                        seen_final_gradient_steps = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--final-gradient-frames" {
+            if seen_final_gradient_frames { return .None }
+            match matrix_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_positive_int(v) {
+                        .Some(n) => cfg.final_gradient_frames = n,
+                        .None => return .None,
+                    }
+                    seen_final_gradient_frames = true
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--final-gradient-direction" {
+            if seen_final_gradient_direction { return .None }
+            match matrix_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.GradientDirection.parse(v) {
+                        .Some(g) => cfg.final_gradient_direction = g,
+                        .None => return .None,
+                    }
+                    seen_final_gradient_direction = true
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else {
+            return .None
+        }
+    }
+    .Some(cfg)
+}
+
+test "matrix parser options and defaults" {
+    let cfg_opt: Option<ttfx.MatrixConfig> = parse_matrix_args([
+        "--rain-time", "2", "--highlight-color", "ffffff",
+        "--rain-color-gradient", "ff0000", "00ff00",
+        "--rain-symbols", "a", "b", "ｦ", "😀",
+        "--rain-fall-delay-range", "1-5", "--rain-column-delay-range", "2-4",
+        "--symbol-swap-chance", "0.05", "--color-swap-chance", "0.02",
+        "--resolve-delay", "1", "--final-gradient-stops", "ff0000", "0000ff",
+        "--final-gradient-steps", "8", "--final-gradient-frames", "2",
+        "--final-gradient-direction", "vertical",
+    ].to_vec())
+    let cfg: ttfx.MatrixConfig = match cfg_opt { .Some(c) => c, .None => return }
+    assert cfg.rain_time == 2i64
+    assert cfg.highlight_color == (ttfx.Color.from_hex("ffffff") ?? ttfx.Color.from_rgb(0u8, 0u8, 0u8))
+    assert cfg.rain_color_gradient.len() == 2u64
+    assert cfg.rain_symbols.len() == 4u64
+    assert cfg.rain_symbols[2u64] == "ｦ"
+    assert cfg.rain_fall_delay_range == (1i64, 5i64)
+    assert cfg.rain_column_delay_range == (2i64, 4i64)
+    assert cfg.resolve_delay == 1i64
+    assert cfg.final_gradient_steps[0] == 8i64
+    assert cfg.final_gradient_frames == 2i64
+    assert cfg.final_gradient_direction is ttfx.GradientDirection.Vertical
+
+    let defaults: ttfx.MatrixConfig = parse_matrix_args([]) ?? ttfx.MatrixConfig.default()
+    assert defaults.rain_time == 15i64
+    assert defaults.rain_symbols.len() == 50u64
+    assert defaults.symbol_swap_chance == 0.005
+    assert defaults.color_swap_chance == 0.001
+    assert defaults.resolve_delay == 3i64
+    assert defaults.final_gradient_frames == 3i64
+    assert defaults.final_gradient_direction is ttfx.GradientDirection.Radial
+
+    // Scalars reject duplicates, lists append across occurrences.
+    assert parse_matrix_args(["--rain-time", "1", "--rain-time", "2"].to_vec()) is .None
+    assert parse_matrix_args(["--resolve-delay", "0"].to_vec()) is .None
+    match parse_matrix_args(["--rain-symbols", "a", "--rain-symbols", "b", "c"].to_vec()) {
+        .Some(c) => assert c.rain_symbols.len() == 3u64,
+        .None => assert false,
+    }
+    assert parse_matrix_args(["--rain-fall-delay-range", "5-1"].to_vec()) is .None
+    assert parse_matrix_args(["--final-gradient-direction", "nope"].to_vec()) is .None
+    assert parse_matrix_args(["--unknown"].to_vec()) is .None
+}

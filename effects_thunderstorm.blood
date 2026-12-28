@@ -1,0 +1,941 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// thunderstorm, ported from ttfx legacy `src/effects/thunderstorm.rs` (MIT),
+/// itself ported from TerminalTextEffects (MIT).
+namespace ttfx
+
+priv const THUNDERSTORM_CB_FADE_COMPLETE: u32 = 0u32
+priv const THUNDERSTORM_CB_HIDE_CHARACTER: u32 = 1u32
+priv const THUNDERSTORM_CB_MAKE_CHAR_GLOW: u32 = 2u32
+priv const THUNDERSTORM_CB_RETURN_STRIKE_TO_POOL: u32 = 3u32
+priv const THUNDERSTORM_CB_SET_STRIKE_IN_PROGRESS_FALSE: u32 = 4u32
+priv const THUNDERSTORM_CB_RECLAIM_RAIN: u32 = 5u32
+priv const THUNDERSTORM_CB_RECLAIM_SPARK: u32 = 6u32
+
+priv fn thunderstorm_error_other(msg: str) -> Option<EngineError> {
+    .Some(EngineError.Other(msg.clone()))
+}
+
+priv fn thunderstorm_hex_or(hex: str) -> Color {
+    Color.from_hex(hex) ?? Color.from_rgb(0u8, 0u8, 0u8)
+}
+
+priv fn thunderstorm_visual_params(colors: ColorPair) -> VisualParams {
+    let p: VisualParams = VisualParams.default()
+    p.colors = .Some(colors)
+    p
+}
+
+/// ParticleReset { clear_events: true, ..Default::default() }.
+priv fn thunderstorm_particle_reset() -> ParticleReset {
+    ParticleReset {
+        clear_paths: true,
+        clear_scenes: false,
+        clear_events: true,
+        deactivate_path: true,
+        deactivate_scene: true,
+        reset_appearance: false,
+    }
+}
+
+pub struct ThunderstormConfig {
+    pub lightning_color: Color
+    pub glowing_text_color: Color
+    pub text_glow_time: i64
+    pub raindrop_symbols: Vec<str>
+    pub spark_symbols: Vec<str>
+    pub spark_glow_color: Color
+    pub spark_glow_time: i64
+    pub storm_time: i64
+    pub final_gradient_stops: Vec<Color>
+    pub final_gradient_steps: Vec<i64>
+    pub final_gradient_frames: i64
+    pub final_gradient_direction: GradientDirection
+}
+
+pub fn ThunderstormConfig.default() -> ThunderstormConfig {
+    let raindrop_symbols: Vec<str> = ["\\", ".", ","].to_vec()
+    let spark_symbols: Vec<str> = ["*", ".", "'"].to_vec()
+    let final_stops: Vec<Color> = []
+    final_stops.push(thunderstorm_hex_or("8A008A"))
+    final_stops.push(thunderstorm_hex_or("00D1FF"))
+    final_stops.push(thunderstorm_hex_or("FFFFFF"))
+    ThunderstormConfig {
+        lightning_color: thunderstorm_hex_or("68A3E8"),
+        glowing_text_color: thunderstorm_hex_or("EF5411"),
+        text_glow_time: 6i64,
+        raindrop_symbols,
+        spark_symbols,
+        spark_glow_color: thunderstorm_hex_or("ff4d00"),
+        spark_glow_time: 18i64,
+        storm_time: 12i64,
+        final_gradient_stops: final_stops,
+        final_gradient_steps: [12i64].to_vec(),
+        final_gradient_frames: 3i64,
+        final_gradient_direction: GradientDirection.Vertical,
+    }
+}
+
+@derive(Copy, std.Eq, std.Show)
+enum ThunderstormPhase {
+    PreStorm
+    Waiting
+    Storm
+    Complete
+}
+
+pub struct Thunderstorm {
+    pub config: ThunderstormConfig
+    delay: i64
+    strike_progression_delay: i64
+    rain_pool: ParticlePool
+    pending_strike_chars: Vec<u32>
+    available_strike_chars: Vec<u32>
+    active_strike_chars: Vec<u32>
+    spark_pool: ParticlePool
+    spark_gradient: Gradient
+    pending_glow_chars: Vec<u32>
+    strike_in_progress: bool
+    strike_branch_chance: f64
+    phase: ThunderstormPhase
+    storm_start_time: f64
+}
+
+fn thunderstorm_empty_pool(max_size: Option<u64>) -> ParticlePool {
+    ParticlePool {
+        symbols: [],
+        max_size,
+        coord: Coord.new(0i64, 0i64),
+        available: [],
+        particles: [],
+    }
+}
+
+pub fn Thunderstorm.new(config: ThunderstormConfig) -> Thunderstorm {
+    let rain_symbols: Vec<str> = config.raindrop_symbols.clone()
+    let rain_pool: ParticlePool = match ParticlePool.new(rain_symbols, .None, .None) {
+        .Some(p) => p,
+        .None => thunderstorm_empty_pool(.None),
+    }
+    let spark_symbols: Vec<str> = config.spark_symbols.clone()
+    let spark_pool: ParticlePool = match ParticlePool.new(spark_symbols, .Some(2000u64), .None) {
+        .Some(p) => p,
+        .None => thunderstorm_empty_pool(.Some(2000u64)),
+    }
+    Thunderstorm {
+        config: config.clone(),
+        delay: 0i64,
+        strike_progression_delay: 0i64,
+        rain_pool,
+        pending_strike_chars: [],
+        available_strike_chars: [],
+        active_strike_chars: [],
+        spark_pool,
+        spark_gradient: Gradient { spectrum: [] },
+        pending_glow_chars: [],
+        strike_in_progress: false,
+        strike_branch_chance: 0.05,
+        phase: ThunderstormPhase.PreStorm,
+        storm_start_time: 0.0,
+    }
+}
+
+priv fn thunderstorm_adjust_color_pair_brightness(colors: ColorPair, brightness: f64) -> ColorPair {
+    let fg: Option<Color> = match colors.fg_color {
+        .Some(c) => .Some(adjust_color_brightness(c, brightness)),
+        .None => .None,
+    }
+    let bg: Option<Color> = match colors.bg_color {
+        .Some(c) => .Some(adjust_color_brightness(c, brightness)),
+        .None => .None,
+    }
+    ColorPair.new(fg, bg)
+}
+
+/// _add_color_pair_gradient_frames. When both endpoint colors exist the
+/// gradient has steps+1 entries but only `steps` are emitted as frames.
+priv fn thunderstorm_add_color_pair_gradient_frames(
+    mut ctx: EngineCtx, id: u32, scene_id: str, symbol: str,
+    start_colors: ColorPair, end_colors: ColorPair, steps: i64, duration: i64,
+) -> bool {
+    let fg_steps: Vec<Option<Color>> = []
+    match (start_colors.fg_color, end_colors.fg_color) {
+        (.Some(start_c), .Some(end_c)) => {
+            let g: Gradient = match Gradient.with_steps([start_c, end_c], steps, false) {
+                .Some(v) => v,
+                .None => return false,
+            }
+            let gi: u64 = 0u64
+            while gi < g.spectrum.len() {
+                fg_steps.push(.Some(g.spectrum[gi]))
+                gi += 1u64
+            }
+        }
+        _ => {
+            let filler: Option<Color> = match end_colors.fg_color {
+                .Some(c) => .Some(c),
+                .None => start_colors.fg_color,
+            }
+            let fi: i64 = 0i64
+            while fi < steps {
+                fg_steps.push(filler)
+                fi += 1i64
+            }
+        }
+    }
+    let bg_steps: Vec<Option<Color>> = []
+    match (start_colors.bg_color, end_colors.bg_color) {
+        (.Some(start_c), .Some(end_c)) => {
+            let g: Gradient = match Gradient.with_steps([start_c, end_c], steps, false) {
+                .Some(v) => v,
+                .None => return false,
+            }
+            let gi: u64 = 0u64
+            while gi < g.spectrum.len() {
+                bg_steps.push(.Some(g.spectrum[gi]))
+                gi += 1u64
+            }
+        }
+        _ => {
+            let filler: Option<Color> = match end_colors.bg_color {
+                .Some(c) => .Some(c),
+                .None => start_colors.bg_color,
+            }
+            let fi: i64 = 0i64
+            while fi < steps {
+                bg_steps.push(filler)
+                fi += 1i64
+            }
+        }
+    }
+    let index: i64 = 0i64
+    while index < steps {
+        let idx: u64 = index.to_u64()
+        if idx >= fg_steps.len() || idx >= bg_steps.len() { return false }
+        let colors: ColorPair = ColorPair.new(fg_steps[idx], bg_steps[idx])
+        if !ctx.add_frame(id, scene_id.clone(), symbol.clone(), duration, thunderstorm_visual_params(colors)) {
+            return false
+        }
+        index += 1i64
+    }
+    true
+}
+
+priv fn thunderstorm_initialize_raindrop(mut ctx: EngineCtx, id: u32) {
+    let idx: u64 = id.to_u64()
+    ctx.arena[idx].layer = 1i64
+    let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+    let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+    let color: Color = thunderstorm_hex_or("aaaaff")
+    ctx.set_appearance(
+        id,
+        input_symbol.clone(),
+        uses_pre,
+        .Some(input_symbol),
+        .Some(ColorPair.new(.Some(color), .None)),
+    )
+}
+
+priv fn thunderstorm_initialize_spark(
+    mut ctx: EngineCtx, id: u32, spark_gradient: Gradient, spark_glow_time: i64,
+) {
+    let idx: u64 = id.to_u64()
+    ctx.arena[idx].layer = 2i64
+    let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+    let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+    let _ = ctx.new_scene(id, false, .None, .Some(Easing.InCirc), "glow", uses_pre)
+    let ci: u64 = 0u64
+    while ci < spark_gradient.spectrum.len() {
+        let color: Color = spark_gradient.spectrum[ci]
+        let params: VisualParams = thunderstorm_visual_params(ColorPair.new(.Some(color), .None))
+        let _ = ctx.add_frame(id, "glow", input_symbol.clone(), spark_glow_time, params)
+        ci += 1u64
+    }
+}
+
+priv fn thunderstorm_setup_raindrop(mut ctx: EngineCtx, id: u32) {
+    let origin: Coord = ctx.arena[id.to_u64()].motion.current_coord
+    let rng: Rng = ctx.rng
+    let speed: f64 = rng.uniform(0.5, 1.5)
+    ctx.rng = rng
+    let canvas_top: i64 = ctx.canvas.top
+    let canvas_bottom: i64 = ctx.canvas.bottom
+    let idx: u64 = id.to_u64()
+    let path_opt: Option<str> = ctx.arena[idx].motion.new_path(speed, .None, .None, 0i64, false, "")
+    let path_id: str = match path_opt {
+        .Some(p) => p,
+        .None => return,
+    }
+    let pidx: u64 = match ctx.arena[idx].motion.path_index(path_id.clone()) {
+        .Some(v) => v,
+        .None => return,
+    }
+    let target: Coord = Coord.new(origin.column + canvas_top + 1i64, canvas_bottom - 1i64)
+    let _ = ctx.arena[idx].motion.paths[pidx].new_waypoint(target, [], "")
+    let _ = ctx.register_event(
+        id, Event.PathComplete, CallerKey.Path(path_id.clone()),
+        EventAction.Callback(EffectCallback { id: THUNDERSTORM_CB_RECLAIM_RAIN, args: [] }),
+    )
+    let noop: NoopEffect = NoopEffect.new()
+    EngineCtx.activate_path<NoopEffect>(mut ctx, mut noop, id, path_id)
+}
+
+priv fn thunderstorm_setup_sparks_for_impact(mut ctx: EngineCtx, id: u32) {
+    let impact_coord: Coord = ctx.arena[id.to_u64()].motion.current_coord
+    let rng: Rng = ctx.rng
+    let speed: f64 = rng.uniform(0.1, 0.25)
+    let idx: u64 = id.to_u64()
+    let path_opt: Option<str> = ctx.arena[idx].motion.new_path(
+        speed, .Some(Easing.OutQuint), .None, 30i64, false, "",
+    )
+    let spark_path: str = match path_opt {
+        .Some(p) => p,
+        .None => return,
+    }
+    let offset_mag: i64 = rng.randint(4i64, 20i64)
+    let sign_pick: u64 = rng.choice_index(2u64)
+    let sign: i64 = if sign_pick == 0u64 { 1i64 } else { -1i64 }
+    let offset: i64 = offset_mag * sign
+    let spark_target: Coord = Coord.new(impact_coord.column + offset, ctx.canvas.bottom)
+    let bezier_column: i64 = impact_coord.column - floor_div(impact_coord.column - spark_target.column, 2i64)
+    let bezier_row: i64 = rng.randint(1i64, ctx.canvas.top)
+    ctx.rng = rng
+    let pidx: u64 = match ctx.arena[idx].motion.path_index(spark_path.clone()) {
+        .Some(v) => v,
+        .None => return,
+    }
+    let controls: Vec<Coord> = [Coord.new(bezier_column, bezier_row)].to_vec()
+    let _ = ctx.arena[idx].motion.paths[pidx].new_waypoint(spark_target, controls, "")
+    let _ = ctx.register_event(
+        id, Event.SceneComplete, CallerKey.Scene("glow"),
+        EventAction.Callback(EffectCallback { id: THUNDERSTORM_CB_RECLAIM_SPARK, args: [] }),
+    )
+    let noop: NoopEffect = NoopEffect.new()
+    EngineCtx.activate_scene<NoopEffect>(mut ctx, mut noop, id, "glow")
+    let noop2: NoopEffect = NoopEffect.new()
+    EngineCtx.activate_path<NoopEffect>(mut ctx, mut noop2, id, spark_path)
+}
+
+priv fn thunderstorm_build_strike_characters(mut e: Thunderstorm, mut ctx: EngineCtx, count: u64) {
+    let i: u64 = 0u64
+    while i < count {
+        let strike_char: u32 = ctx.add_character("|", Coord.new(1i64, 1i64))
+        e.available_strike_chars.push(strike_char)
+        i += 1u64
+    }
+}
+
+priv fn thunderstorm_get_next_strike_char(mut e: Thunderstorm, mut ctx: EngineCtx) -> u32 {
+    if e.available_strike_chars.len() == 0u64 {
+        thunderstorm_build_strike_characters(mut e, mut ctx, 20u64)
+    }
+    let strike_char: u32 = e.available_strike_chars.pop() ?? 0u32
+    let idx: u64 = strike_char.to_u64()
+    ctx.arena[idx].animation.scenes.clear()
+    ctx.arena[idx].event_handler.clear()
+    strike_char
+}
+
+priv fn thunderstorm_setup_lightning_strike(
+    mut e: Thunderstorm, mut ctx: EngineCtx, branch_neighbor_in: Option<u32>,
+) {
+    let branch_neighbor: Option<u32> = branch_neighbor_in
+    let column: i64 = 0i64
+    let row: i64 = 0i64
+    match branch_neighbor {
+        .Some(neighbor) => {
+            let coord: Coord = ctx.arena[neighbor.to_u64()].motion.current_coord
+            column = coord.column
+            row = coord.row
+        }
+        .None => {
+            let rng: Rng = ctx.rng
+            column = rng.randint(1i64, ctx.canvas.right)
+            ctx.rng = rng
+            row = ctx.canvas.top
+        }
+    }
+    while row >= ctx.canvas.bottom {
+        if e.available_strike_chars.len() == 0u64 {
+            thunderstorm_build_strike_characters(mut e, mut ctx, 20u64)
+        }
+        let symbol: str = "|"
+        match branch_neighbor {
+            .Some(neighbor) => {
+                let neighbor_symbol: str = ctx.arena[neighbor.to_u64()].input_symbol.clone()
+                if neighbor_symbol == "/" {
+                    column += 1i64
+                    let rng: Rng = ctx.rng
+                    let pick: u64 = rng.choice_index(2u64)
+                    ctx.rng = rng
+                    symbol = if pick == 0u64 { "|" } else { "\\" }
+                } else if neighbor_symbol == "\\" {
+                    column -= 1i64
+                    let rng: Rng = ctx.rng
+                    let pick: u64 = rng.choice_index(2u64)
+                    ctx.rng = rng
+                    symbol = if pick == 0u64 { "|" } else { "/" }
+                } else {
+                    let rng: Rng = ctx.rng
+                    let pick: u64 = rng.choice_index(2u64)
+                    ctx.rng = rng
+                    let delta: i64 = if pick == 1u64 { 1i64 } else { -1i64 }
+                    column += delta
+                    symbol = if delta == 1i64 { "\\" } else { "/" }
+                }
+            }
+            .None => {
+                let rng: Rng = ctx.rng
+                let pick: u64 = rng.choice_index(3u64)
+                ctx.rng = rng
+                symbol = if pick == 0u64 { "\\" } else if pick == 1u64 { "/" } else { "|" }
+            }
+        }
+
+        let strike_char: u32 = thunderstorm_get_next_strike_char(mut e, mut ctx)
+        let idx: u64 = strike_char.to_u64()
+        ctx.arena[idx].motion.set_coordinate(Coord.new(column, row))
+        let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+        let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+        let lightning_color: Color = e.config.lightning_color
+        ctx.set_appearance(
+            strike_char,
+            input_symbol,
+            uses_pre,
+            .Some(symbol.clone()),
+            .Some(ColorPair.new(.Some(lightning_color), .None)),
+        )
+        row -= 1i64
+        if symbol == "\\" {
+            column += 1i64
+        } else if symbol == "/" {
+            column -= 1i64
+        }
+
+        e.pending_strike_chars.push(strike_char)
+        let rng_branch: Rng = ctx.rng
+        let branch_roll: f64 = rng_branch.random()
+        ctx.rng = rng_branch
+        if branch_roll < e.strike_branch_chance && branch_neighbor is .None {
+            e.strike_branch_chance -= 0.01
+            thunderstorm_setup_lightning_strike(mut e, mut ctx, .Some(strike_char))
+        }
+        branch_neighbor = .None
+    }
+    e.strike_branch_chance = 0.05
+}
+
+priv fn thunderstorm_lightning_strike(mut e: Thunderstorm, mut ctx: EngineCtx) {
+    thunderstorm_setup_lightning_strike(mut e, mut ctx, .None)
+    let strike_base_color: Color = e.config.lightning_color
+    let strike_flash_color: Color = adjust_color_brightness(strike_base_color, 1.7)
+    let strike_gradient: Gradient = match Gradient.with_steps(
+        [strike_base_color, strike_flash_color], 7i64, true,
+    ) {
+        .Some(g) => g,
+        .None => return,
+    }
+    let background: Color = ctx.config.terminal_background_color
+    let fade_gradient: Gradient = match Gradient.with_steps(
+        [strike_base_color, background], 6i64, false,
+    ) {
+        .Some(g) => g,
+        .None => return,
+    }
+    let rng: Rng = ctx.rng
+    let curve_y: f64 = rng.uniform(-0.6, 0.4)
+    ctx.rng = rng
+    let flash_ease: Easing = Easing.CubicBezier(0.0, 1.6, 1.0, curve_y)
+    let pending: Vec<u32> = e.pending_strike_chars.clone()
+    let pi: u64 = 0u64
+    while pi < pending.len() {
+        let strike_char: u32 = pending[pi]
+        let idx: u64 = strike_char.to_u64()
+        let vis_id: u32 = ctx.arena[idx].animation.current_character_visual
+        let symbol: str = ctx.visuals.visuals[vis_id.to_u64()].symbol.clone()
+        let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+        let _ = ctx.new_scene(strike_char, false, .None, .Some(flash_ease), "flash", uses_pre)
+        let fi: u64 = 0u64
+        while fi < strike_gradient.spectrum.len() {
+            let color: Color = strike_gradient.spectrum[fi]
+            let params: VisualParams = thunderstorm_visual_params(ColorPair.new(.Some(color), .None))
+            let _ = ctx.add_frame(strike_char, "flash", symbol.clone(), 6i64, params)
+            fi += 1u64
+        }
+        let _ = ctx.new_scene(strike_char, false, .None, .None, "fade", uses_pre)
+        let fdi: u64 = 0u64
+        while fdi < fade_gradient.spectrum.len() {
+            let color: Color = fade_gradient.spectrum[fdi]
+            let params: VisualParams = thunderstorm_visual_params(ColorPair.new(.Some(color), .None))
+            let _ = ctx.add_frame(strike_char, "fade", symbol.clone(), 2i64, params)
+            fdi += 1u64
+        }
+        ctx.arena[idx].layer = 1i64
+        let _ = ctx.register_event(
+            strike_char, Event.SceneComplete, CallerKey.Scene("flash"),
+            EventAction.ActivateScene("fade"),
+        )
+        let _ = ctx.register_event(
+            strike_char, Event.SceneComplete, CallerKey.Scene("fade"),
+            EventAction.Callback(EffectCallback { id: THUNDERSTORM_CB_HIDE_CHARACTER, args: [] }),
+        )
+        let _ = ctx.register_event(
+            strike_char, Event.SceneComplete, CallerKey.Scene("fade"),
+            EventAction.Callback(EffectCallback { id: THUNDERSTORM_CB_MAKE_CHAR_GLOW, args: [] }),
+        )
+        let _ = ctx.register_event(
+            strike_char, Event.SceneComplete, CallerKey.Scene("fade"),
+            EventAction.Callback(EffectCallback { id: THUNDERSTORM_CB_RETURN_STRIKE_TO_POOL, args: [] }),
+        )
+        pi += 1u64
+    }
+
+    let text_chars: Vec<u32> = ctx.get_characters(
+        CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+    )
+    let ti: u64 = 0u64
+    while ti < text_chars.len() {
+        let id: u32 = text_chars[ti]
+        let idx: u64 = id.to_u64()
+        match ctx.arena[idx].animation.scene_index("flash") {
+            .Some(sidx) => {
+                ctx.arena[idx].animation.scenes[sidx].ease = .Some(flash_ease)
+            }
+            .None => {}
+        }
+        ti += 1u64
+    }
+}
+
+priv fn thunderstorm_step_lightning_strike(mut e: Thunderstorm, mut ctx: EngineCtx) {
+    if e.strike_progression_delay != 0i64 {
+        e.strike_progression_delay -= 1i64
+        return
+    }
+    if e.pending_strike_chars.len() > 0u64 {
+        let rng: Rng = ctx.rng
+        let batch: i64 = rng.randint(1i64, 3i64)
+        ctx.rng = rng
+        let bi: i64 = 0i64
+        while bi < batch {
+            if e.pending_strike_chars.len() == 0u64 { break }
+            let next_strike_char: u32 = e.pending_strike_chars.remove(0u64) ?? 0u32
+            e.active_strike_chars.push(next_strike_char)
+            ctx.set_character_visibility(next_strike_char, true)
+            e.strike_progression_delay = 1i64
+
+            if e.pending_strike_chars.len() == 0u64 {
+                let spark_gradient: Gradient = e.spark_gradient.clone()
+                let spark_glow_time: i64 = e.config.spark_glow_time
+                let rng_sparks: Rng = ctx.rng
+                let spark_count: i64 = rng_sparks.randint(12i64, 18i64)
+                ctx.rng = rng_sparks
+                let si: i64 = 0i64
+                while si < spark_count {
+                    let last_idx: u64 = e.active_strike_chars.len() - 1u64
+                    let last_char: u32 = e.active_strike_chars[last_idx]
+                    let origin: Coord = ctx.arena[last_char.to_u64()].motion.current_coord
+                    let reset: ParticleReset = thunderstorm_particle_reset()
+                    let _ = e.spark_pool.emit(
+                        mut ctx, origin, .None, true, reset,
+                        |mut ictx: EngineCtx, pid: u32| -> () {
+                            thunderstorm_initialize_spark(mut ictx, pid, spark_gradient.clone(), spark_glow_time)
+                        },
+                        |mut octx: EngineCtx, pid: u32| -> () {
+                            thunderstorm_setup_sparks_for_impact(mut octx, pid)
+                        },
+                    )
+                    si += 1i64
+                }
+                let _ = ctx.register_event(
+                    next_strike_char, Event.SceneComplete, CallerKey.Scene("fade"),
+                    EventAction.Callback(EffectCallback {
+                        id: THUNDERSTORM_CB_SET_STRIKE_IN_PROGRESS_FALSE,
+                        args: [],
+                    }),
+                )
+                let strikes: Vec<u32> = e.active_strike_chars.clone()
+                e.active_strike_chars.clear()
+                let sti: u64 = 0u64
+                while sti < strikes.len() {
+                    let strike_char: u32 = strikes[sti]
+                    EngineCtx.activate_scene<Thunderstorm>(mut ctx, mut e, strike_char, "flash")
+                    ctx.active_insert(strike_char)
+                    sti += 1u64
+                }
+                let text_chars: Vec<u32> = ctx.get_characters(
+                    CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+                )
+                let ti: u64 = 0u64
+                while ti < text_chars.len() {
+                    let id: u32 = text_chars[ti]
+                    EngineCtx.activate_scene<Thunderstorm>(mut ctx, mut e, id, "flash")
+                    ctx.active_insert(id)
+                    ti += 1u64
+                }
+            }
+            bi += 1i64
+        }
+    }
+}
+
+priv fn thunderstorm_rain(mut e: Thunderstorm, mut ctx: EngineCtx) {
+    if e.delay != 0i64 {
+        e.delay -= 1i64
+        return
+    }
+    let rng_count: Rng = ctx.rng
+    let count: i64 = rng_count.randint(1i64, 6i64)
+    ctx.rng = rng_count
+    let ci: i64 = 0i64
+    while ci < count {
+        let rng_col: Rng = ctx.rng
+        let spawn_column: i64 = rng_col.randint(1i64 - ctx.canvas.top, ctx.canvas.right)
+        ctx.rng = rng_col
+        let origin: Coord = Coord.new(spawn_column - 1i64, ctx.canvas.top + 1i64)
+        let reset: ParticleReset = thunderstorm_particle_reset()
+        let _ = e.rain_pool.emit(
+            mut ctx, origin, .None, true, reset,
+            |mut ictx: EngineCtx, pid: u32| -> () {
+                thunderstorm_initialize_raindrop(mut ictx, pid)
+            },
+            |mut octx: EngineCtx, pid: u32| -> () {
+                thunderstorm_setup_raindrop(mut octx, pid)
+            },
+        )
+        ci += 1i64
+    }
+    let rng_delay: Rng = ctx.rng
+    let next_delay: i64 = rng_delay.randint(1i64, 7i64)
+    ctx.rng = rng_delay
+    e.delay = next_delay
+}
+
+priv fn thunderstorm_pre_storm_text_fade(mut e: Thunderstorm, mut ctx: EngineCtx) {
+    let characters: Vec<u32> = ctx.get_characters(
+        CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+    )
+    let i: u64 = 0u64
+    while i < characters.len() {
+        let id: u32 = characters[i]
+        EngineCtx.activate_scene<Thunderstorm>(mut ctx, mut e, id, "fade")
+        ctx.active_insert(id)
+        i += 1u64
+    }
+}
+
+priv fn thunderstorm_post_storm_text_fade_in(mut e: Thunderstorm, mut ctx: EngineCtx) {
+    let characters: Vec<u32> = ctx.get_characters(
+        CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+    )
+    let i: u64 = 0u64
+    while i < characters.len() {
+        let id: u32 = characters[i]
+        EngineCtx.activate_scene<Thunderstorm>(mut ctx, mut e, id, "unfade")
+        ctx.active_insert(id)
+        i += 1u64
+    }
+}
+
+impl Effect for Thunderstorm {
+    fn dispatch_callback(mut e: Thunderstorm, mut ctx: EngineCtx, character: u32, cb: EffectCallback) {
+        match cb.id {
+            THUNDERSTORM_CB_FADE_COMPLETE => {
+                e.phase = ThunderstormPhase.Storm
+                e.storm_start_time = ctx.now_monotonic()
+            }
+            THUNDERSTORM_CB_HIDE_CHARACTER => {
+                ctx.set_character_visibility(character, false)
+            }
+            THUNDERSTORM_CB_MAKE_CHAR_GLOW => {
+                let coord: Coord = ctx.arena[character.to_u64()].motion.current_coord
+                match ctx.get_character_by_input_coord(coord) {
+                    .Some(input_char) => {
+                        if ctx.arena[input_char.to_u64()].is_visible {
+                            EngineCtx.activate_scene<Thunderstorm>(mut ctx, mut e, input_char, "glow")
+                            e.pending_glow_chars.push(input_char)
+                        }
+                    }
+                    .None => {}
+                }
+            }
+            THUNDERSTORM_CB_RETURN_STRIKE_TO_POOL => {
+                e.available_strike_chars.push(character)
+            }
+            THUNDERSTORM_CB_SET_STRIKE_IN_PROGRESS_FALSE => {
+                e.strike_in_progress = false
+            }
+            THUNDERSTORM_CB_RECLAIM_RAIN => {
+                e.rain_pool.reclaim(mut ctx, character, true, true)
+            }
+            THUNDERSTORM_CB_RECLAIM_SPARK => {
+                e.spark_pool.reclaim(mut ctx, character, true, true)
+            }
+            _ => {}
+        }
+    }
+
+    fn build(mut e: Thunderstorm, mut ctx: EngineCtx) -> Option<EngineError> {
+        // __init__ preamble: preallocate pools, then read the storm clock.
+        let rain_ok: bool = e.rain_pool.preallocate(
+            mut ctx, 50u64,
+            |mut ictx: EngineCtx, pid: u32| -> () {
+                thunderstorm_initialize_raindrop(mut ictx, pid)
+            },
+        )
+        if !rain_ok { return thunderstorm_error_other("rain pool preallocate failed") }
+        let spark_glow_color: Color = e.config.spark_glow_color
+        let background: Color = ctx.config.terminal_background_color
+        let spark_gradient: Gradient = match Gradient.with_steps(
+            [spark_glow_color, background], 7i64, false,
+        ) {
+            .Some(g) => g,
+            .None => return thunderstorm_error_other("invalid spark gradient"),
+        }
+        e.spark_gradient = spark_gradient.clone()
+        let spark_glow_time: i64 = e.config.spark_glow_time
+        let sg_for_init: Gradient = spark_gradient.clone()
+        let spark_ok: bool = e.spark_pool.preallocate(
+            mut ctx, 200u64,
+            |mut ictx: EngineCtx, pid: u32| -> () {
+                thunderstorm_initialize_spark(mut ictx, pid, sg_for_init.clone(), spark_glow_time)
+            },
+        )
+        if !spark_ok { return thunderstorm_error_other("spark pool preallocate failed") }
+        e.storm_start_time = ctx.now_monotonic()
+
+        let final_gradient: Gradient = match Gradient.new(
+            e.config.final_gradient_stops.clone(), e.config.final_gradient_steps.clone(), false, false,
+        ) {
+            .Some(g) => g,
+            .None => return thunderstorm_error_other("invalid final gradient"),
+        }
+        let mapping: CoordColorMap = match final_gradient.build_coordinate_color_mapping(
+            ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left,
+            ctx.canvas.text_right, e.config.final_gradient_direction,
+        ) {
+            .Some(m) => m,
+            .None => return thunderstorm_error_other("invalid gradient mapping"),
+        }
+        thunderstorm_build_strike_characters(mut e, mut ctx, 200u64)
+
+        let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        let dynamic_neutral_gray: Color = thunderstorm_hex_or("808080")
+        let all_chars: Vec<u32> = ctx.get_characters(
+            CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+        )
+        let ci: u64 = 0u64
+        while ci < all_chars.len() {
+            let id: u32 = all_chars[ci]
+            let idx: u64 = id.to_u64()
+            let input_symbol: str = ctx.arena[idx].input_symbol.clone()
+            let input_coord: Coord = ctx.arena[idx].input_coord
+            let uses_pre: bool = ctx.arena[idx].uses_input_preexisting_colors
+            let input_fg: Option<Color> = ctx.arena[idx].animation.input_fg_color
+            let input_bg: Option<Color> = ctx.arena[idx].animation.input_bg_color
+            let visible_colors: ColorPair = ColorPair.default()
+            let restore_colors: ColorPair = ColorPair.default()
+            if dynamic {
+                let visible_fg: Option<Color> = match input_fg {
+                    .Some(c) => .Some(c),
+                    .None => .Some(dynamic_neutral_gray),
+                }
+                visible_colors = ColorPair.new(visible_fg, input_bg)
+                restore_colors = ColorPair.new(input_fg, input_bg)
+            } else {
+                let mapped: Color = match mapping.get(input_coord) {
+                    .Some(c) => c,
+                    .None => return thunderstorm_error_other("missing gradient coordinate"),
+                }
+                visible_colors = ColorPair.new(.Some(mapped), .None)
+                restore_colors = visible_colors
+            }
+            let storm_colors: ColorPair = thunderstorm_adjust_color_pair_brightness(visible_colors, 0.5)
+            let visible_fg_color: Color = match visible_colors.fg_color {
+                .Some(c) => c,
+                .None => return thunderstorm_error_other("visible fg missing"),
+            }
+            let storm_fg_color: Color = match storm_colors.fg_color {
+                .Some(c) => c,
+                .None => return thunderstorm_error_other("storm fg missing"),
+            }
+
+            // post-strike glow and cool scene
+            let glow_fg_gradient: Gradient = match Gradient.with_steps(
+                [e.config.glowing_text_color, storm_fg_color], 7i64, false,
+            ) {
+                .Some(g) => g,
+                .None => return thunderstorm_error_other("invalid glow gradient"),
+            }
+            let _ = ctx.new_scene(id, false, .None, .None, "glow", uses_pre)
+            let ggi: u64 = 0u64
+            while ggi < glow_fg_gradient.spectrum.len() {
+                let color: Color = glow_fg_gradient.spectrum[ggi]
+                let params: VisualParams = thunderstorm_visual_params(
+                    ColorPair.new(.Some(color), storm_colors.bg_color),
+                )
+                if !ctx.add_frame(id, "glow", input_symbol.clone(), e.config.text_glow_time, params) {
+                    return thunderstorm_error_other("glow frame failed")
+                }
+                ggi += 1u64
+            }
+            if dynamic {
+                let params: VisualParams = thunderstorm_visual_params(storm_colors)
+                if !ctx.add_frame(id, "glow", input_symbol.clone(), e.config.text_glow_time, params) {
+                    return thunderstorm_error_other("glow dynamic frame failed")
+                }
+            }
+
+            // fade before storm scene
+            let _ = ctx.new_scene(id, false, .None, .None, "fade", uses_pre)
+            if dynamic {
+                if !thunderstorm_add_color_pair_gradient_frames(
+                    mut ctx, id, "fade", input_symbol.clone(), visible_colors, storm_colors,
+                    7i64, 12i64,
+                ) {
+                    return thunderstorm_error_other("dynamic fade gradient failed")
+                }
+                let params: VisualParams = thunderstorm_visual_params(storm_colors)
+                if !ctx.add_frame(id, "fade", input_symbol.clone(), 12i64, params) {
+                    return thunderstorm_error_other("dynamic fade frame failed")
+                }
+            } else {
+                let fade_gradient: Gradient = match Gradient.with_steps(
+                    [visible_fg_color, storm_fg_color], 7i64, false,
+                ) {
+                    .Some(g) => g,
+                    .None => return thunderstorm_error_other("invalid fade gradient"),
+                }
+                let fi: u64 = 0u64
+                while fi < fade_gradient.spectrum.len() {
+                    let color: Color = fade_gradient.spectrum[fi]
+                    let params: VisualParams = thunderstorm_visual_params(
+                        ColorPair.new(.Some(color), .None),
+                    )
+                    if !ctx.add_frame(id, "fade", input_symbol.clone(), 12i64, params) {
+                        return thunderstorm_error_other("fade frame failed")
+                    }
+                    fi += 1u64
+                }
+            }
+
+            // unfade scene
+            let _ = ctx.new_scene(id, false, .None, .None, "unfade", uses_pre)
+            if dynamic {
+                if !thunderstorm_add_color_pair_gradient_frames(
+                    mut ctx, id, "unfade", input_symbol.clone(), storm_colors, visible_colors,
+                    7i64, 12i64,
+                ) {
+                    return thunderstorm_error_other("dynamic unfade gradient failed")
+                }
+                let params: VisualParams = thunderstorm_visual_params(visible_colors)
+                if !ctx.add_frame(id, "unfade", input_symbol.clone(), 12i64, params) {
+                    return thunderstorm_error_other("dynamic unfade frame failed")
+                }
+                if restore_colors != visible_colors {
+                    let restore_params: VisualParams = thunderstorm_visual_params(restore_colors)
+                    if !ctx.add_frame(id, "unfade", input_symbol.clone(), 12i64, restore_params) {
+                        return thunderstorm_error_other("dynamic unfade restore frame failed")
+                    }
+                }
+            } else {
+                let unfade_gradient: Gradient = match Gradient.with_steps(
+                    [visible_fg_color, storm_fg_color], 7i64, false,
+                ) {
+                    .Some(g) => g,
+                    .None => return thunderstorm_error_other("invalid unfade gradient"),
+                }
+                let n: u64 = unfade_gradient.spectrum.len()
+                let ui: u64 = 0u64
+                while ui < n {
+                    let color: Color = unfade_gradient.spectrum[n - 1u64 - ui]
+                    let params: VisualParams = thunderstorm_visual_params(
+                        ColorPair.new(.Some(color), .None),
+                    )
+                    if !ctx.add_frame(id, "unfade", input_symbol.clone(), 12i64, params) {
+                        return thunderstorm_error_other("unfade frame failed")
+                    }
+                    ui += 1u64
+                }
+            }
+
+            // lightning flash scene
+            let lightning_flash_color: Color = adjust_color_brightness(visible_fg_color, 1.7)
+            let flash_gradient: Gradient = match Gradient.with_steps(
+                [storm_fg_color, lightning_flash_color], 7i64, true,
+            ) {
+                .Some(g) => g,
+                .None => return thunderstorm_error_other("invalid flash gradient"),
+            }
+            let _ = ctx.new_scene(id, false, .None, .None, "flash", uses_pre)
+            let fli: u64 = 0u64
+            while fli < flash_gradient.spectrum.len() {
+                let color: Color = flash_gradient.spectrum[fli]
+                let params: VisualParams = thunderstorm_visual_params(
+                    ColorPair.new(.Some(color), storm_colors.bg_color),
+                )
+                if !ctx.add_frame(id, "flash", input_symbol.clone(), 6i64, params) {
+                    return thunderstorm_error_other("flash frame failed")
+                }
+                fli += 1u64
+            }
+            ctx.set_character_visibility(id, true)
+            ci += 1u64
+        }
+
+        if all_chars.len() == 0u64 {
+            return thunderstorm_error_other("no characters")
+        }
+        let reference_char: u32 = all_chars[0u64]
+        if !ctx.register_event(
+            reference_char, Event.SceneComplete, CallerKey.Scene("fade"),
+            EventAction.Callback(EffectCallback { id: THUNDERSTORM_CB_FADE_COMPLETE, args: [] }),
+        ) {
+            return thunderstorm_error_other("fade_complete registration failed")
+        }
+        .None
+    }
+
+    fn next_frame(mut e: Thunderstorm, mut ctx: EngineCtx) -> Option<str> {
+        if ctx.active_characters.len() == 0u64 && e.phase is ThunderstormPhase.Complete {
+            return .None
+        }
+        match e.phase {
+            ThunderstormPhase.PreStorm => {
+                thunderstorm_pre_storm_text_fade(mut e, mut ctx)
+                e.phase = ThunderstormPhase.Waiting
+            }
+            ThunderstormPhase.Storm => {
+                thunderstorm_rain(mut e, mut ctx)
+                if !e.strike_in_progress {
+                    let rng: Rng = ctx.rng
+                    let roll: f64 = rng.random()
+                    ctx.rng = rng
+                    if roll < 0.008 {
+                        e.strike_in_progress = true
+                        thunderstorm_lightning_strike(mut e, mut ctx)
+                    }
+                }
+                if e.strike_in_progress {
+                    thunderstorm_step_lightning_strike(mut e, mut ctx)
+                }
+                let pgi: u64 = 0u64
+                while pgi < e.pending_glow_chars.len() {
+                    let glow_char: u32 = e.pending_glow_chars[pgi]
+                    ctx.active_insert(glow_char)
+                    pgi += 1u64
+                }
+                e.pending_glow_chars.clear()
+                if ctx.now_monotonic() - e.storm_start_time >= e.config.storm_time.to_f64()
+                    && !e.strike_in_progress
+                {
+                    thunderstorm_post_storm_text_fade_in(mut e, mut ctx)
+                    e.phase = ThunderstormPhase.Complete
+                }
+            }
+            _ => {}
+        }
+        EngineCtx.update<Thunderstorm>(mut ctx, mut e)
+        .Some(ctx.frame())
+    }
+}

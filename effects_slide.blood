@@ -1,0 +1,283 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// slide, ported from ttfx legacy `src/effects/slide.rs` (MIT), itself ported from
+/// TerminalTextEffects.
+namespace ttfx
+
+@derive(Copy, std.Eq, std.Show)
+pub enum SlideGrouping { Row, Column, Diagonal }
+
+pub struct SlideConfig {
+    pub movement_speed: f64
+    pub grouping: SlideGrouping
+    pub gap: i64
+    pub reverse_direction: bool
+    pub merge: bool
+    pub movement_easing: Easing
+    pub final_gradient_stops: Vec<Color>
+    pub final_gradient_steps: Vec<i64>
+    pub final_gradient_frames: i64
+    pub final_gradient_direction: GradientDirection
+}
+
+pub fn SlideConfig.default() -> SlideConfig {
+    let stops: Vec<Color> = []
+    stops.push(hex_or("833ab4"))
+    stops.push(hex_or("fd1d1d"))
+    stops.push(hex_or("fcb045"))
+    SlideConfig {
+        movement_speed: 0.8,
+        grouping: SlideGrouping.Row,
+        gap: 2i64,
+        reverse_direction: false,
+        merge: false,
+        movement_easing: Easing.InOutQuad,
+        final_gradient_stops: stops,
+        final_gradient_steps: [12i64].to_vec(),
+        final_gradient_frames: 6i64,
+        final_gradient_direction: GradientDirection.Vertical,
+    }
+}
+
+pub struct Slide {
+    pub config: SlideConfig
+    pending_groups: Vec<Vec<u32>>
+    active_groups: Vec<Vec<u32>>
+    current_gap: i64
+}
+
+pub fn Slide.new(config: SlideConfig) -> Slide {
+    Slide {
+        config: config.clone(),
+        pending_groups: [],
+        active_groups: [],
+        current_gap: 0i64,
+    }
+}
+
+impl Effect for Slide {
+    fn build(mut e: Slide, mut ctx: EngineCtx) -> Option<EngineError> {
+        let cfg: SlideConfig = e.config.clone()
+        let final_gradient: Gradient = match Gradient.new(
+            cfg.final_gradient_stops.clone(), cfg.final_gradient_steps.clone(), false, false,
+        ) {
+            .Some(g) => g,
+            .None => return error_other("invalid final gradient"),
+        }
+        let mapping: CoordColorMap = match final_gradient.build_coordinate_color_mapping(
+            ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left, ctx.canvas.text_right,
+            cfg.final_gradient_direction,
+        ) {
+            .Some(m) => m,
+            .None => return error_other("invalid gradient mapping"),
+        }
+        let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        let characters: Vec<u32> = ctx.get_characters(CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight)
+        let final_store: Vec<Option<ColorPair>> = Vec.filled<Option<ColorPair>>(ctx.arena.len(), .None)
+        let ci: u64 = 0u64
+        while ci < characters.len() {
+            let id: u32 = characters[ci]
+            let input_fg: Option<Color> = ctx.arena[id.to_u64()].animation.input_fg_color
+            let input_bg: Option<Color> = ctx.arena[id.to_u64()].animation.input_bg_color
+            let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+            let final_colors: ColorPair = if dynamic {
+                ColorPair.new(input_fg, input_bg)
+            } else {
+                match mapping.get(input_coord) {
+                    .Some(c) => ColorPair.new(.Some(c), .None),
+                    .None => return error_other("missing gradient coordinate"),
+                }
+            }
+            final_store[id.to_u64()] = .Some(final_colors)
+            ci += 1u64
+        }
+
+        let grouping: CharacterGroup = match cfg.grouping {
+            SlideGrouping.Row => CharacterGroup.RowTopToBottom,
+            SlideGrouping.Column => CharacterGroup.ColumnLeftToRight,
+            SlideGrouping.Diagonal => CharacterGroup.DiagonalTopLeftToBottomRight,
+        }
+        let groups: Vec<Vec<u32>> = ctx.get_characters_grouped(CharacterFilter.default(), grouping)
+
+        // Add each character's input_path before positioning groups.
+        let gi0: u64 = 0u64
+        while gi0 < groups.len() {
+            let k: u64 = 0u64
+            while k < groups[gi0].len() {
+                let id: u32 = groups[gi0][k]
+                let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+                let path_opt: Option<str> = ctx.arena[id.to_u64()].motion.new_path(
+                    cfg.movement_speed, .Some(cfg.movement_easing), .None, 0i64, false, "input_path",
+                )
+                match path_opt {
+                    .Some(_) => {},
+                    .None => return error_other("could not create input path"),
+                }
+                let pidx: u64 = match ctx.arena[id.to_u64()].motion.path_index("input_path") {
+                    .Some(v) => v,
+                    .None => return error_other("input path disappeared"),
+                }
+                let wp: Option<Waypoint> = ctx.arena[id.to_u64()].motion.paths[pidx].new_waypoint(input_coord, [], "")
+                if wp is .None { return error_other("could not create waypoint") }
+                k += 1u64
+            }
+            gi0 += 1u64
+        }
+
+        let gi: u64 = 0u64
+        while gi < groups.len() {
+            // Reference keeps the pre-reversal group for scene construction.
+            let group: Vec<u32> = groups[gi].clone()
+            if cfg.grouping is SlideGrouping.Row {
+                let initial_column: i64 = if cfg.merge && gi % 2u64 == 0u64 {
+                    ctx.canvas.right + 1i64
+                } else {
+                    groups[gi].reverse()
+                    ctx.canvas.left - 1i64
+                }
+                let starting_column: i64 = if cfg.reverse_direction && !cfg.merge {
+                    groups[gi].reverse()
+                    ctx.canvas.right + 1i64
+                } else {
+                    initial_column
+                }
+                let k: u64 = 0u64
+                while k < groups[gi].len() {
+                    let id: u32 = groups[gi][k]
+                    let row: i64 = ctx.arena[id.to_u64()].input_coord.row
+                    ctx.arena[id.to_u64()].motion.set_coordinate(Coord.new(starting_column, row))
+                    k += 1u64
+                }
+            } else if cfg.grouping is SlideGrouping.Column {
+                let initial_row: i64 = if cfg.merge && gi % 2u64 == 0u64 {
+                    ctx.canvas.bottom - 1i64
+                } else {
+                    groups[gi].reverse()
+                    ctx.canvas.top + 1i64
+                }
+                let starting_row: i64 = if cfg.reverse_direction && !cfg.merge {
+                    groups[gi].reverse()
+                    ctx.canvas.bottom - 1i64
+                } else {
+                    initial_row
+                }
+                let k: u64 = 0u64
+                while k < groups[gi].len() {
+                    let id: u32 = groups[gi][k]
+                    let column: i64 = ctx.arena[id.to_u64()].input_coord.column
+                    ctx.arena[id.to_u64()].motion.set_coordinate(Coord.new(column, starting_row))
+                    k += 1u64
+                }
+            }
+            if cfg.grouping is SlideGrouping.Diagonal {
+                let last_id: u32 = group[group.len() - 1u64]
+                let last_coord: Coord = ctx.arena[last_id.to_u64()].input_coord
+                let distance_from_outside_bottom: i64 = last_coord.row - (ctx.canvas.bottom - 1i64)
+                let initial_coord: Coord = Coord.new(
+                    last_coord.column - distance_from_outside_bottom,
+                    last_coord.row - distance_from_outside_bottom,
+                )
+                let starting_coord: Coord = if cfg.merge && gi % 2u64 == 0u64 {
+                    groups[gi].reverse()
+                    let first_coord: Coord = ctx.arena[group[0u64].to_u64()].input_coord
+                    let distance_from_outside: i64 = (ctx.canvas.top + 1i64) - first_coord.row
+                    Coord.new(
+                        first_coord.column + distance_from_outside,
+                        first_coord.row + distance_from_outside,
+                    )
+                } else if cfg.reverse_direction && !cfg.merge {
+                    groups[gi].reverse()
+                    let first_coord: Coord = ctx.arena[group[0u64].to_u64()].input_coord
+                    let distance_from_outside: i64 = (ctx.canvas.top + 1i64) - first_coord.row
+                    Coord.new(
+                        first_coord.column + distance_from_outside,
+                        first_coord.row + distance_from_outside,
+                    )
+                } else {
+                    initial_coord
+                }
+                let k: u64 = 0u64
+                while k < groups[gi].len() {
+                    let id: u32 = groups[gi][k]
+                    ctx.arena[id.to_u64()].motion.set_coordinate(starting_coord)
+                    k += 1u64
+                }
+            }
+
+            let k: u64 = 0u64
+            while k < group.len() {
+                let id: u32 = group[k]
+                let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
+                let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+                let final_colors: ColorPair = final_store[id.to_u64()] ?? ColorPair.default()
+                let gradient_scn: str = ctx.new_scene(id, false, .None, .None, "", uses_pre)
+                if cfg.final_gradient_frames < 1i64 {
+                    return error_other("Frame duration must be at least 1")
+                }
+                if dynamic {
+                    let params: VisualParams = color_pair_params(final_colors)
+                    let ok: bool = ctx.add_frame(
+                        id, gradient_scn.clone(), input_symbol.clone(), cfg.final_gradient_frames, params,
+                    )
+                    if !ok { return error_other("add_frame failed") }
+                } else {
+                    let final_fg: Color = match final_colors.fg_color {
+                        .Some(c) => c,
+                        .None => return error_other("gradient mapping fg missing"),
+                    }
+                    let char_gradient: Gradient = match Gradient.with_steps(
+                        [cfg.final_gradient_stops[0u64], final_fg], 10i64, false,
+                    ) {
+                        .Some(g) => g,
+                        .None => return error_other("invalid char gradient"),
+                    }
+                    let symbols: Vec<str> = [input_symbol.clone()].to_vec()
+                    let ok: bool = ctx.apply_gradient(
+                        id, gradient_scn.clone(), symbols, cfg.final_gradient_frames, char_gradient.spectrum, [],
+                    )
+                    if !ok { return error_other("apply_gradient failed") }
+                }
+                EngineCtx.activate_scene<Slide>(mut ctx, mut e, id, gradient_scn)
+                k += 1u64
+            }
+            gi += 1u64
+        }
+        e.pending_groups = groups
+        e.active_groups = []
+        e.current_gap = 0i64
+        .None
+    }
+
+    fn next_frame(mut e: Slide, mut ctx: EngineCtx) -> Option<str> {
+        if e.pending_groups.len() > 0u64 || ctx.active_characters.len() > 0u64 || e.active_groups.len() > 0u64 {
+            if e.current_gap == e.config.gap && e.pending_groups.len() > 0u64 {
+                e.active_groups.push(e.pending_groups.remove(0u64) ?? [])
+                e.current_gap = 0i64
+            } else if e.pending_groups.len() > 0u64 {
+                e.current_gap += 1i64
+            }
+            let agi: u64 = 0u64
+            while agi < e.active_groups.len() {
+                if e.active_groups[agi].len() > 0u64 {
+                    let next_char: u32 = e.active_groups[agi].remove(0u64) ?? 0u32
+                    ctx.set_character_visibility(next_char, true)
+                    EngineCtx.activate_path<Slide>(mut ctx, mut e, next_char, "input_path")
+                    ctx.active_insert(next_char)
+                }
+                agi += 1u64
+            }
+            let kept: Vec<Vec<u32>> = []
+            let rgi: u64 = 0u64
+            while rgi < e.active_groups.len() {
+                if e.active_groups[rgi].len() > 0u64 {
+                    kept.push(e.active_groups[rgi].clone())
+                }
+                rgi += 1u64
+            }
+            e.active_groups = kept
+            EngineCtx.update<Slide>(mut ctx, mut e)
+            return .Some(ctx.frame())
+        }
+        .None
+    }
+}

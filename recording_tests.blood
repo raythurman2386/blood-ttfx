@@ -1,0 +1,345 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Tests for the `.ttfx` motion cartridge container (`recording.blood`).
+namespace ttfx
+
+priv fn must_encode(r: Recording) -> Vec<u8> {
+    match encode_recording(r) {
+        .Some(v) => v,
+        .None => { assert false; [] },
+    }
+}
+
+priv fn must_decode(bytes: [u8]) -> Recording {
+    match decode_recording(bytes) {
+        .Some(r) => r,
+        .None => {
+            assert false
+            let empty: Vec<str> = []
+            Recording.new(1i64, 1i64, 1i64, "", empty)
+        },
+    }
+}
+
+priv fn assert_recording_eq(a: Recording, b: Recording) {
+    assert a.fps == b.fps
+    assert a.canvas_width == b.canvas_width
+    assert a.canvas_height == b.canvas_height
+    assert a.label == b.label
+    assert a.frames.len() == b.frames.len()
+    let i: u64 = 0u64
+    while i < a.frames.len() {
+        assert a.frames[i].len == b.frames[i].len
+        let fa: str = a.frames[i].clone()
+        let fb: str = b.frames[i].clone()
+        let ba: [u8] = fa
+        let bb: [u8] = fb
+        assert std.bytes.eq(ba, bb)
+        i += 1u64
+    }
+}
+
+priv fn with_crc(b: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = b.clone()
+    let crc_at: u64 = out.len() - 4u64
+    let crc: u32 = std.hash.crc32c(out.view_of()[0u64..crc_at])
+    out.put_u32_le(crc_at, crc)
+    out
+}
+
+/// Build a container from raw pieces so tests can craft invalid headers/payloads.
+priv fn build_container_declared(
+    fps: i64,
+    width: i64,
+    height: i64,
+    label_bytes: [u8],
+    frame_count: u64,
+    declared_raw_len: u64,
+    raw: [u8],
+) -> Vec<u8> {
+    let payload: Vec<u8> = std.compress.deflate.deflate_zlib(raw)
+    let out: Vec<u8> = []
+    out.push_byte(0x54u8)
+    out.push_byte(0x54u8)
+    out.push_byte(0x46u8)
+    out.push_byte(0x58u8)
+    out.push_byte(1u8)
+    out.push_byte(0u8)
+    out.push_u64_le(fps.to_u64())
+    out.push_u64_le(width.to_u64())
+    out.push_u64_le(height.to_u64())
+    out.push_u64_le(frame_count)
+    out.push_u32_le(label_bytes.len.to_u32())
+    out.push_bytes(label_bytes)
+    out.push_u64_le(declared_raw_len)
+    out.push_u64_le(payload.len())
+    out.push_bytes(payload.view_of())
+    let crc: u32 = std.hash.crc32c(out.view_of())
+    out.push_u32_le(crc)
+    out
+}
+
+priv fn build_container(
+    fps: i64,
+    width: i64,
+    height: i64,
+    label_bytes: [u8],
+    frame_count: u64,
+    raw: [u8],
+) -> Vec<u8> {
+    build_container_declared(fps, width, height, label_bytes, frame_count, raw.len, raw)
+}
+
+priv fn raw_single_frame(frame: str) -> Vec<u8> {
+    let raw: Vec<u8> = []
+    let fb: [u8] = frame
+    raw.push_u32_le(fb.len.to_u32())
+    raw.push_bytes(fb)
+    raw
+}
+
+test "recording roundtrip empty frames" {
+    let frames: Vec<str> = []
+    let r = Recording.new(60i64, 80i64, 24i64, "empty", frames)
+    let enc: Vec<u8> = must_encode(r)
+    assert recording_can_play(enc.view_of())
+    let dec: Recording = must_decode(enc.view_of())
+    assert dec.fps == 60i64
+    assert dec.canvas_width == 80i64
+    assert dec.canvas_height == 24i64
+    assert dec.label == "empty"
+    assert dec.frames.len() == 0u64
+}
+
+test "recording roundtrip single frame" {
+    let frames: Vec<str> = ["hello world"].to_vec()
+    let r = Recording.new(30i64, 120i64, 40i64, "single", frames)
+    let enc: Vec<u8> = must_encode(r)
+    let dec: Recording = must_decode(enc.view_of())
+    assert_recording_eq(dec, Recording.new(30i64, 120i64, 40i64, "single", ["hello world"].to_vec()))
+}
+
+test "recording roundtrip preserves newlines ANSI unicode emoji and quoted labels" {
+    let frames: Vec<str> = [
+        "line one\nline two\r\nline three",
+        "\x1b[?25l\x1b[38;2;255;144;72mcolored\x1b[0m\x1b7\x1b[?25h\n",
+        "Unicode: héllo — 世界 🚀🧪",
+        "",
+        "emoji only: 😀😃😄😁",
+    ].to_vec()
+    let label: str = "cartridge \"quoted\" 'single' — 日本語 🎞"
+    let r = Recording.new(24i64, 1i64, 1i64, label, frames.clone())
+    let enc: Vec<u8> = must_encode(r.clone())
+    assert recording_can_play(enc.view_of())
+    let dec: Recording = must_decode(enc.view_of())
+    assert dec.label == label
+    assert_recording_eq(dec, r)
+}
+
+test "recording encode is deterministic" {
+    let frames: Vec<str> = ["alpha\n", "\x1b[31mbeta\x1b[0m", "γδ"].to_vec()
+    let r = Recording.new(60i64, 80i64, 24i64, "det", frames)
+    let a: Vec<u8> = must_encode(r.clone())
+    let b: Vec<u8> = must_encode(r.clone())
+    assert a.len() == b.len()
+    assert std.bytes.eq(a.view_of(), b.view_of())
+    let c: Vec<u8> = must_encode(r)
+    assert std.bytes.eq(a.view_of(), c.view_of())
+}
+
+test "recording rejects invalid metadata on encode" {
+    let frames: Vec<str> = ["x"].to_vec()
+    assert encode_recording(Recording.new(0i64, 80i64, 24i64, "", frames.clone())) is .None
+    assert encode_recording(Recording.new(-1i64, 80i64, 24i64, "", frames.clone())) is .None
+    assert encode_recording(Recording.new(MAX_FPS + 1i64, 80i64, 24i64, "", frames.clone())) is .None
+    assert encode_recording(Recording.new(60i64, 0i64, 24i64, "", frames.clone())) is .None
+    assert encode_recording(Recording.new(60i64, -1i64, 24i64, "", frames.clone())) is .None
+    assert encode_recording(Recording.new(60i64, MAX_CANVAS_DIM + 1i64, 24i64, "", frames.clone())) is .None
+    assert encode_recording(Recording.new(60i64, 80i64, 0i64, "", frames.clone())) is .None
+    assert encode_recording(Recording.new(60i64, 80i64, -5i64, "", frames.clone())) is .None
+    assert encode_recording(Recording.new(60i64, 80i64, MAX_CANVAS_DIM + 1i64, "", frames.clone())) is .None
+    let max_ok = Recording.new(MAX_FPS, MAX_CANVAS_DIM, MAX_CANVAS_DIM, "", frames)
+    assert max_ok.is_valid()
+    let enc: Vec<u8> = must_encode(max_ok)
+    let dec: Recording = must_decode(enc.view_of())
+    assert dec.fps == MAX_FPS
+    assert dec.canvas_width == MAX_CANVAS_DIM
+    assert dec.canvas_height == MAX_CANVAS_DIM
+}
+
+test "recording rejects corrupt magic version flags and checksum" {
+    let r = Recording.new(60i64, 80i64, 24i64, "corrupt", ["abc"].to_vec())
+    let enc: Vec<u8> = must_encode(r)
+
+    let bad_magic: Vec<u8> = enc.clone()
+    std.bytes.set_byte(mut bad_magic, 0u64, 0u8)
+    assert decode_recording(bad_magic.view_of()) is .None
+    assert !recording_can_play(bad_magic.view_of())
+
+    let bad_version: Vec<u8> = enc.clone()
+    std.bytes.set_byte(mut bad_version, 4u64, 2u8)
+    let bad_version_crc: Vec<u8> = with_crc(bad_version)
+    assert decode_recording(bad_version_crc.view_of()) is .None
+
+    let bad_flags: Vec<u8> = enc.clone()
+    std.bytes.set_byte(mut bad_flags, 5u64, 1u8)
+    let bad_flags_crc: Vec<u8> = with_crc(bad_flags)
+    assert decode_recording(bad_flags_crc.view_of()) is .None
+
+    // Flipped payload bit without a matching checksum.
+    let label: str = "corrupt"
+    let payload_at: u64 = 42u64 + label.len + 16u64
+    let bad_payload: Vec<u8> = enc.clone()
+    let old: u8 = bad_payload.byte(payload_at + 2u64)
+    std.bytes.set_byte(mut bad_payload, payload_at + 2u64, old ^ 0x01u8)
+    assert decode_recording(bad_payload.view_of()) is .None
+    assert !recording_can_play(bad_payload.view_of())
+
+    // Flipped checksum byte itself.
+    let bad_crc: Vec<u8> = enc.clone()
+    let crc_at: u64 = bad_crc.len() - 1u64
+    let old_crc: u8 = bad_crc.byte(crc_at)
+    std.bytes.set_byte(mut bad_crc, crc_at, old_crc ^ 0x80u8)
+    assert decode_recording(bad_crc.view_of()) is .None
+
+    // Flipped metadata byte without recomputing CRC.
+    let bad_meta: Vec<u8> = enc.clone()
+    std.bytes.set_byte(mut bad_meta, 6u64, 61u8)
+    assert decode_recording(bad_meta.view_of()) is .None
+}
+
+test "recording rejects every truncation and trailing garbage" {
+    let r = Recording.new(60i64, 80i64, 24i64, "trunc", ["alpha", "beta"].to_vec())
+    let enc: Vec<u8> = must_encode(r)
+    let view: [u8] = enc.view_of()
+    let cut: u64 = 0u64
+    while cut < enc.len() {
+        assert decode_recording(view[0u64..cut]) is .None
+        cut += 1u64
+    }
+
+    let trailing: Vec<u8> = enc.clone()
+    trailing.push_byte(0u8)
+    assert decode_recording(trailing.view_of()) is .None
+    let trailing4: Vec<u8> = enc.clone()
+    trailing4.push_byte(0xdeu8)
+    trailing4.push_byte(0xadu8)
+    trailing4.push_byte(0xbeu8)
+    trailing4.push_byte(0xefu8)
+    assert decode_recording(trailing4.view_of()) is .None
+    assert !recording_can_play(trailing4.view_of())
+}
+
+test "recording rejects oversized and inconsistent headers" {
+    let r = Recording.new(60i64, 80i64, 24i64, "meta", ["hello"].to_vec())
+    let enc: Vec<u8> = must_encode(r)
+    let label_len: u64 = 4u64
+    let after_label: u64 = 42u64 + label_len
+
+    // Oversized frame count (> MAX_FRAMES) even with a valid CRC.
+    let bad_count: Vec<u8> = enc.clone()
+    bad_count.put_u64_le(30u64, MAX_FRAMES + 1u64)
+    let bad_count_crc: Vec<u8> = with_crc(bad_count)
+    assert decode_recording(bad_count_crc.view_of()) is .None
+
+    // In-limit frame count but impossible for the declared raw payload size.
+    let impossible_count: Vec<u8> = enc.clone()
+    impossible_count.put_u64_le(30u64, 1_000_000u64)
+    let impossible_crc: Vec<u8> = with_crc(impossible_count)
+    assert decode_recording(impossible_crc.view_of()) is .None
+
+    // Oversized declared raw_len (> MAX_DECODED_PAYLOAD) rejected before inflate.
+    let bad_raw_len: Vec<u8> = enc.clone()
+    bad_raw_len.put_u64_le(after_label, MAX_DECODED_PAYLOAD + 1u64)
+    let bad_raw_crc: Vec<u8> = with_crc(bad_raw_len)
+    assert decode_recording(bad_raw_crc.view_of()) is .None
+
+    // Oversized label length header.
+    let bad_label_len: Vec<u8> = enc.clone()
+    bad_label_len.put_u32_le(38u64, (MAX_LABEL_BYTES + 1u64).to_u32())
+    let bad_label_crc: Vec<u8> = with_crc(bad_label_len)
+    assert decode_recording(bad_label_crc.view_of()) is .None
+
+    // Invalid fps/canvas values in the header, with a valid CRC.
+    let bad_fps: Vec<u8> = enc.clone()
+    bad_fps.put_u64_le(6u64, 0u64)
+    let bad_fps_crc: Vec<u8> = with_crc(bad_fps)
+    assert decode_recording(bad_fps_crc.view_of()) is .None
+    let neg_dim: Vec<u8> = enc.clone()
+    neg_dim.put_u64_le(14u64, (-1i64).to_u64())
+    let neg_dim_crc: Vec<u8> = with_crc(neg_dim)
+    assert decode_recording(neg_dim_crc.view_of()) is .None
+}
+
+test "recording rejects malformed frame table and decompression bombs" {
+    // A frame length header larger than MAX_FRAME_BYTES.
+    let raw_big_len: Vec<u8> = []
+    raw_big_len.push_u32_le((MAX_FRAME_BYTES + 1u64).to_u32())
+    let c1: Vec<u8> = build_container(60i64, 80i64, 24i64, b"x", 1u64, raw_big_len.view_of())
+    assert decode_recording(c1.view_of()) is .None
+
+    // Declared frame length runs past the uncompressed table.
+    let raw_short: Vec<u8> = []
+    raw_short.push_u32_le(100u32)
+    raw_short.push_byte(0x61u8)
+    let c2: Vec<u8> = build_container(60i64, 80i64, 24i64, b"x", 1u64, raw_short.view_of())
+    assert decode_recording(c2.view_of()) is .None
+
+    // Declared raw_len smaller than the real decompressed payload (bomb cap).
+    let raw_ok: Vec<u8> = raw_single_frame("hello")
+    let c3: Vec<u8> = build_container_declared(
+        60i64, 80i64, 24i64, b"x", 1u64, 4u64, raw_ok.view_of(),
+    )
+    assert decode_recording(c3.view_of()) is .None
+
+    // Declared raw_len larger than the real decompressed payload.
+    let c4: Vec<u8> = build_container_declared(
+        60i64, 80i64, 24i64, b"x", 1u64, 100u64, raw_ok.view_of(),
+    )
+    assert decode_recording(c4.view_of()) is .None
+
+    // Trailing bytes inside the uncompressed frame table after the declared frames.
+    let c5: Vec<u8> = build_container(60i64, 80i64, 24i64, b"x", 0u64, raw_ok.view_of())
+    assert decode_recording(c5.view_of()) is .None
+
+    // Invalid UTF-8 in a frame payload.
+    let raw_invalid: Vec<u8> = []
+    raw_invalid.push_u32_le(1u32)
+    raw_invalid.push_byte(0xffu8)
+    let c6: Vec<u8> = build_container(60i64, 80i64, 24i64, b"x", 1u64, raw_invalid.view_of())
+    assert decode_recording(c6.view_of()) is .None
+
+    // Invalid UTF-8 in the label.
+    let raw_empty: Vec<u8> = []
+    let bad_label: Vec<u8> = []
+    bad_label.push_byte(0xffu8)
+    let c7: Vec<u8> = build_container(
+        60i64, 80i64, 24i64, bad_label.view_of(), 0u64, raw_empty.view_of(),
+    )
+    assert decode_recording(c7.view_of()) is .None
+
+    // Corrupt zlib payload with a valid container CRC (CRC covers the bad compressed bytes).
+    let raw_one: Vec<u8> = raw_single_frame("payload")
+    let mut_good: Vec<u8> = build_container(60i64, 80i64, 24i64, b"x", 1u64, raw_one.view_of())
+    let payload_at: u64 = 42u64 + 1u64 + 16u64
+    let old: u8 = mut_good.byte(payload_at + 4u64)
+    std.bytes.set_byte(mut mut_good, payload_at + 4u64, old ^ 0x10u8)
+    let re_crc: Vec<u8> = with_crc(mut_good)
+    assert decode_recording(re_crc.view_of()) is .None
+}
+
+test "recording compresses repeated frames" {
+    let frames: Vec<str> = []
+    let frame: str = "\x1b[38;2;255;144;72mthe quick brown fox jumps over the lazy dog\x1b[0m\n"
+    let i: u64 = 0u64
+    while i < 200u64 {
+        frames.push(frame.clone())
+        i += 1u64
+    }
+    let raw_size: u64 = 200u64 * (4u64 + frame.len)
+    let r = Recording.new(60i64, 80i64, 24i64, "repeat", frames)
+    let enc: Vec<u8> = must_encode(r.clone())
+    assert enc.len() < raw_size / 4u64
+    let dec: Recording = must_decode(enc.view_of())
+    assert_recording_eq(dec, r)
+}

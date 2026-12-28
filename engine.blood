@@ -1,0 +1,1464 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Engine context: terminal construction/layout, rendering, event dispatch and the
+/// stepping routines (motion, animation, update, frame) ported from ttfx legacy
+/// `engine/{terminal,ctx,effect}.rs` (MIT).
+namespace ttfx
+
+pub const NONE_ID: u32 = 0xFFFF_FFFFu32
+
+/// One effect: build once, then next_frame until None. Also receives CALLBACK actions.
+pub trait Effect {
+    fn dispatch_callback(mut h: Self, mut ctx: EngineCtx, id: u32, cb: EffectCallback) {}
+    fn build(mut e: Self, mut ctx: EngineCtx) -> Option<EngineError>;
+    fn next_frame(mut e: Self, mut ctx: EngineCtx) -> Option<str>;
+}
+
+/// A do-nothing effect for engine-internal activation sites that need an
+/// `Effect` hooks value without borrowing the real effect (e.g. callbacks that
+/// call `activate_path`/`activate_scene`). `build` and `next_frame` are never
+/// called during normal runs; `dispatch_callback` is the empty trait default.
+pub struct NoopEffect {}
+
+pub fn NoopEffect.new() -> NoopEffect {
+    NoopEffect {}
+}
+
+impl Effect for NoopEffect {
+    fn build(mut _e: NoopEffect, mut _ctx: EngineCtx) -> Option<EngineError> {
+        .None
+    }
+
+    fn next_frame(mut _e: NoopEffect, mut _ctx: EngineCtx) -> Option<str> {
+        .None
+    }
+}
+
+fn grid_slot_at(grid: [u32], gw: u64, gh: u64, column: i64, row: i64) -> Option<u32> {
+    if column >= 1i64 && column <= gw.to_i64() && row >= 1i64 && row <= gh.to_i64() {
+        let slot: u32 = grid[((row - 1i64).to_u64() * gw + (column - 1i64).to_u64())]
+        if slot != NONE_ID { return .Some(slot) }
+    }
+    .None
+}
+
+pub struct EngineCtx {
+    pub config: TerminalConfig
+    pub canvas: Canvas
+    pub arena: Vec<Char>
+    pub visuals: VisualPool
+    pub next_character_id: u32
+    pub rng: Rng
+    pub active_characters: Vec<u32>
+    pub active_scratch: Vec<u32>
+    pub visible_ids: Vec<u32>
+    pub visible_positions: Vec<u64>
+    pub render_cells: Vec<u64>
+    pub render_prev: Vec<u64>
+    pub render_rows: Vec<str>
+    pub input_characters: Vec<u32>
+    pub inner_fill_characters: Vec<u32>
+    pub outer_fill_characters: Vec<u32>
+    pub added_characters: Vec<u32>
+    pub input_colors_frequency: Vec<(Color, i64)>
+    pub input_grid: Vec<u32>
+    pub character_by_input_coord: Vec<(Coord, u32)>
+    pub canvas_column_offset: i64
+    pub canvas_row_offset: i64
+    pub visible_top: i64
+    pub visible_bottom: i64
+    pub visible_right: i64
+    pub visible_left: i64
+    pub terminal_width: i64
+    pub terminal_height: i64
+    pub input_line_lengths: Vec<i64>
+    pub move_cursor_to_top: str
+    pub clock_time: f64
+    pub clock_dt: f64
+    pub virtual_clock: bool
+    pub preexisting_colors_present: bool
+    pub resize_seen_ns: Option<u64>
+    pub last_frame_ns: u64
+}
+
+fn cmp_i64(a: i64, b: i64) -> std.Ordering {
+    if a < b { .Less } else if a > b { .Greater } else { .Equal }
+}
+
+fn cmp_coord_neg_row_col(a: Coord, b: Coord) -> std.Ordering {
+    let c1: std.Ordering = cmp_i64(-a.row, -b.row)
+    if c1 is std.Ordering.Equal { cmp_i64(a.column, b.column) } else { c1 }
+}
+
+fn cmp_coord_row_col(a: Coord, b: Coord) -> std.Ordering {
+    let c1: std.Ordering = cmp_i64(a.row, b.row)
+    if c1 is std.Ordering.Equal { cmp_i64(a.column, b.column) } else { c1 }
+}
+
+fn sort_ids_neg_row_col(mut ids: Vec<u32>, arena: [Char]) {
+    ids.sort_by { a, b => cmp_coord_neg_row_col(arena[a.to_u64()].input_coord, arena[b.to_u64()].input_coord) }
+}
+
+fn sort_ids_row_col(mut ids: Vec<u32>, arena: [Char]) {
+    ids.sort_by { a, b => cmp_coord_row_col(arena[a.to_u64()].input_coord, arena[b.to_u64()].input_coord) }
+}
+
+fn wrap_line_ids(line: Vec<u32>, width: i64, mut out: Vec<Vec<u32>>) {
+    if width <= 0i64 {
+        out.push(line.clone())
+        return
+    }
+    let current: Vec<u32> = line.clone()
+    while current.len().to_i64() > width {
+        let i: u64 = 0u64
+        let head: Vec<u32> = []
+        let tail: Vec<u32> = []
+        while i < current.len() {
+            if i < width.to_u64() { head.push(current[i]) } else { tail.push(current[i]) }
+            i += 1u64
+        }
+        out.push(head)
+        current = tail
+    }
+    out.push(current.clone())
+}
+
+pub fn get_canvas_dimensions(
+    config: TerminalConfig, line_lengths: [i64], terminal_width: i64, terminal_height: i64,
+) -> (i64, i64) {
+    let canvas_width: i64 = if config.canvas_width > 0i64 {
+        config.canvas_width
+    } else if config.canvas_width == 0i64 {
+        terminal_width
+    } else {
+        let input_width: i64 = 0i64
+        let i: u64 = 0u64
+        while i < line_lengths.len() {
+            if line_lengths[i] > input_width { input_width = line_lengths[i] }
+            i += 1u64
+        }
+        if config.ignore_terminal_dimensions { input_width }
+        else if terminal_width < input_width { terminal_width } else { input_width }
+    }
+    let canvas_height: i64 = if config.canvas_height > 0i64 {
+        config.canvas_height
+    } else if config.canvas_height == 0i64 {
+        terminal_height
+    } else {
+        let input_height: i64 = line_lengths.len().to_i64()
+        if config.ignore_terminal_dimensions {
+            input_height
+        } else if config.wrap_text {
+            let count: i64 = 0i64
+            let i: u64 = 0u64
+            while i < line_lengths.len() {
+                let remaining: i64 = line_lengths[i]
+                while remaining > canvas_width {
+                    count += 1i64
+                    remaining -= canvas_width
+                }
+                count += 1i64
+                i += 1u64
+            }
+            if count < terminal_height { count } else { terminal_height }
+        } else if terminal_height < input_height { terminal_height } else { input_height }
+    }
+    (canvas_height, canvas_width)
+}
+
+fn calc_canvas_offsets(config: TerminalConfig, canvas: Canvas, terminal_width: i64, terminal_height: i64) -> (i64, i64) {
+    let column_offset: i64 = 0i64
+    let row_offset: i64 = 0i64
+    match config.anchor_canvas {
+        Anchor.S | Anchor.N | Anchor.C => {
+            column_offset = floor_div(terminal_width, 2i64) - floor_div(canvas.width, 2i64)
+        }
+        Anchor.Se | Anchor.E | Anchor.Ne => { column_offset = terminal_width - canvas.width }
+        _ => {},
+    }
+    match config.anchor_canvas {
+        Anchor.W | Anchor.E | Anchor.C => {
+            row_offset = floor_div(terminal_height, 2i64) - floor_div(canvas.height, 2i64)
+        }
+        Anchor.Nw | Anchor.N | Anchor.Ne => { row_offset = terminal_height - canvas.height }
+        _ => {},
+    }
+    (column_offset, row_offset)
+}
+
+/// Build a fresh single-frame engine from input text and config.
+pub fn EngineCtx.parse(
+    input_data_in: str, config: TerminalConfig, terminal_width: i64, terminal_height: i64,
+    rng: Rng,
+) -> Option<EngineCtx> {
+    let input_data: str = if input_data_in.len() == 0u64 { "No Input." } else { input_data_in.clone() }
+    let prep: Preprocessed = preprocess_input(input_data, config) ?? return .None
+    let chars: Vec<InputChar> = prep.chars
+    let input_line_lengths: Vec<i64> = []
+    let li: u64 = 0u64
+    while li < prep.lines.len() {
+        input_line_lengths.push(prep.lines[li].len().to_i64())
+        li += 1u64
+    }
+    let dims: (i64, i64) = get_canvas_dimensions(config, input_line_lengths, terminal_width, terminal_height)
+    let canvas: Canvas = Canvas.new(dims.0, dims.1)
+    let width: i64 = terminal_width
+    let height: i64 = terminal_height
+    let canvas_column_offset: i64 = 0i64
+    let canvas_row_offset: i64 = 0i64
+    if !config.ignore_terminal_dimensions {
+        let offs: (i64, i64) = calc_canvas_offsets(config, canvas, width, height)
+        canvas_column_offset = offs.0
+        canvas_row_offset = offs.1
+    } else {
+        width = canvas.right
+        height = canvas.top
+    }
+    let visible_top: i64 = if canvas.top + canvas_row_offset < height { canvas.top + canvas_row_offset } else { height }
+    let visible_bottom: i64 = if canvas.bottom + canvas_row_offset > 1i64 { canvas.bottom + canvas_row_offset } else { 1i64 }
+    let visible_right: i64 = if canvas.right + canvas_column_offset < width { canvas.right + canvas_column_offset } else { width }
+    let visible_left: i64 = if canvas.left + canvas_column_offset > 1i64 { canvas.left + canvas_column_offset } else { 1i64 }
+
+    // Terminal._setup_input_characters: wrap, assign 1-based bottom-up coords, drop blanks.
+    let formatted: Vec<Vec<u32>> = []
+    if config.wrap_text {
+        let r: u64 = 0u64
+        while r < prep.lines.len() {
+            wrap_line_ids(prep.lines[r].clone(), canvas.right, mut formatted)
+            r += 1u64
+        }
+    } else {
+        let r: u64 = 0u64
+        while r < prep.lines.len() {
+            formatted.push(prep.lines[r].clone())
+            r += 1u64
+        }
+    }
+    let input_height: i64 = formatted.len().to_i64()
+    let input_characters: Vec<u32> = []
+    let r: u64 = 0u64
+    while r < formatted.len() {
+        let col0: u64 = 0u64
+        while col0 < formatted[r].len() {
+            let id: u32 = formatted[r][col0]
+            let column: i64 = col0.to_i64() + 1i64
+            let row: i64 = input_height - r.to_i64()
+            chars[id.to_u64()].input_coord = Coord.new(column, row)
+            if !chars[id.to_u64()].is_blank() { input_characters.push(id) }
+            col0 += 1u64
+        }
+        r += 1u64
+    }
+
+    // Canvas.anchor_text.
+    if input_characters.len() == 0u64 { return .None }
+    let input_width: i64 = 0i64
+    let input_height_max: i64 = 0i64
+    let k: u64 = 0u64
+    while k < input_characters.len() {
+        let c: Coord = chars[input_characters[k].to_u64()].input_coord
+        if c.column > input_width { input_width = c.column }
+        if c.row > input_height_max { input_height_max = c.row }
+        k += 1u64
+    }
+    let column_delta: i64 = 0i64
+    let row_delta: i64 = 0i64
+    if input_width != canvas.width {
+        match config.anchor_text {
+            Anchor.S | Anchor.N | Anchor.C => { column_delta = canvas.center_column - floor_div(input_width, 2i64) }
+            Anchor.Se | Anchor.E | Anchor.Ne => { column_delta = canvas.right - input_width }
+            Anchor.Sw | Anchor.W | Anchor.Nw => { column_delta = canvas.left - 1i64 }
+        }
+    }
+    if input_height_max != canvas.height {
+        match config.anchor_text {
+            Anchor.W | Anchor.E | Anchor.C => { row_delta = canvas.center_row - floor_div(input_height_max, 2i64) }
+            Anchor.Nw | Anchor.N | Anchor.Ne => { row_delta = canvas.top - input_height_max }
+            Anchor.Sw | Anchor.S | Anchor.Se => { row_delta = canvas.bottom - 1i64 }
+        }
+    }
+    k = 0u64
+    while k < input_characters.len() {
+        let id: u32 = input_characters[k]
+        let c: Coord = chars[id.to_u64()].input_coord
+        let nc: Coord = Coord.new(c.column + column_delta, c.row + row_delta)
+        chars[id.to_u64()].input_coord = nc
+        chars[id.to_u64()].coord = nc
+        k += 1u64
+    }
+    let kept: Vec<u32> = []
+    k = 0u64
+    while k < input_characters.len() {
+        let id: u32 = input_characters[k]
+        if canvas.coord_is_in_canvas(chars[id.to_u64()].input_coord) { kept.push(id) }
+        k += 1u64
+    }
+    if kept.len() == 0u64 { return .None }
+    let text_left: i64 = chars[kept[0].to_u64()].input_coord.column
+    let text_right: i64 = text_left
+    let text_top: i64 = chars[kept[0].to_u64()].input_coord.row
+    let text_bottom: i64 = text_top
+    k = 0u64
+    while k < kept.len() {
+        let c: Coord = chars[kept[k].to_u64()].input_coord
+        if c.column < text_left { text_left = c.column }
+        if c.column > text_right { text_right = c.column }
+        if c.row > text_top { text_top = c.row }
+        if c.row < text_bottom { text_bottom = c.row }
+        k += 1u64
+    }
+    canvas.text_left = text_left
+    canvas.text_right = text_right
+    canvas.text_top = text_top
+    canvas.text_bottom = text_bottom
+    canvas.text_width = std.num.max(text_right - text_left + 1i64, 1i64)
+    canvas.text_height = std.num.max(text_top - text_bottom + 1i64, 1i64)
+    canvas.text_center_row = text_bottom + floor_div(text_top - text_bottom, 2i64)
+    canvas.text_center_column = text_left + floor_div(text_right - text_left, 2i64)
+    canvas.text_center = Coord.new(canvas.text_center_column, canvas.text_center_row)
+
+    // Fill grid + synthetic fill characters.
+    let gw: u64 = if canvas.right > 0i64 { canvas.right.to_u64() } else { 0u64 }
+    let gh: u64 = if canvas.top > 0i64 { canvas.top.to_u64() } else { 0u64 }
+    let grid_len: u64 = gw * gh
+    let input_grid: Vec<u32> = []
+    let gi: u64 = 0u64
+    while gi < grid_len { input_grid.push(NONE_ID); gi += 1u64 }
+    k = 0u64
+    while k < kept.len() {
+        let id: u32 = kept[k]
+        let c: Coord = chars[id.to_u64()].input_coord
+        let idx: u64 = (c.row - 1i64).to_u64() * gw + (c.column - 1i64).to_u64()
+        input_grid[idx] = id
+        k += 1u64
+    }
+    let inner_fill: Vec<u32> = []
+    let outer_fill: Vec<u32> = []
+    let next_character_id: u32 = prep.next_character_id
+    let rr: i64 = 1i64
+    while rr <= canvas.top {
+        let cc: i64 = 1i64
+        while cc <= canvas.right {
+            let idx: u64 = (rr - 1i64).to_u64() * gw + (cc - 1i64).to_u64()
+            if input_grid[idx] == NONE_ID {
+                let slot: u32 = chars.len().to_u32()
+                chars.push(InputChar {
+                    character_id: next_character_id,
+                    symbol: 32u32,
+                    input_coord: Coord.new(cc, rr),
+                    coord: Coord.new(cc, rr),
+                    fg: .None, bg: .None, bold: false,
+                    uses_preexisting_colors: false, is_fill: true,
+                })
+                next_character_id += 1u32
+                input_grid[idx] = slot
+                if canvas.text_left <= cc && cc <= canvas.text_right
+                    && canvas.text_bottom <= rr && rr <= canvas.text_top {
+                    inner_fill.push(slot)
+                } else {
+                    outer_fill.push(slot)
+                }
+            }
+            cc += 1i64
+        }
+        rr += 1i64
+    }
+
+    // Build the character arena from every parsed character (extras and fills included).
+    let pool: VisualPool = VisualPool.new()
+    let arena: Vec<Char> = Vec.with_capacity<Char>(chars.len())
+    let always: bool = config.existing_color_handling is ExistingColorHandling.Always
+    let ci: u64 = 0u64
+    while ci < chars.len() {
+        let c: InputChar = chars[ci]
+        let sym: str = std.text.from_scalar(c.symbol)
+        let ch: Char = Char.new(c.character_id, sym.clone(), c.coord.column, c.coord.row, mut pool)
+        ch.input_coord = c.input_coord
+        ch.animation.input_fg_color = c.fg
+        ch.animation.input_bg_color = c.bg
+        ch.animation.input_bold = c.bold
+        ch.animation.no_color = config.no_color
+        ch.animation.use_xterm_colors = config.xterm_colors
+        ch.animation.existing_color_handling = config.existing_color_handling
+        ch.uses_input_preexisting_colors = c.uses_preexisting_colors
+        ch.is_fill_character = c.is_fill
+        if always && c.uses_preexisting_colors {
+            ch.animation.set_appearance(mut pool, sym.clone(), true, .None, .None)
+        }
+        arena.push(ch)
+        ci += 1u64
+    }
+    let preexisting_colors_present: bool = {
+        let found: bool = false
+        let j: u64 = 0u64
+        while j < arena.len() {
+            if arena[j].animation.input_fg_color is .Some(_) || arena[j].animation.input_bg_color is .Some(_) {
+                found = true
+                break
+            }
+            j += 1u64
+        }
+        found
+    }
+    // Coordinate map + cardinal neighbors.
+    let character_by_input_coord: Vec<(Coord, u32)> = []
+    let gidx: u64 = 0u64
+    while gidx < grid_len {
+        let slot: u32 = input_grid[gidx]
+        if slot != NONE_ID {
+            let coord: Coord = Coord.new((gidx % gw).to_i64() + 1i64, (gidx / gw).to_i64() + 1i64)
+            character_by_input_coord.push((coord, slot))
+        }
+        gidx += 1u64
+    }
+    gidx = 0u64
+    while gidx < grid_len {
+        let slot: u32 = input_grid[gidx]
+        if slot != NONE_ID {
+            let column: i64 = (gidx % gw).to_i64() + 1i64
+            let row: i64 = (gidx / gw).to_i64() + 1i64
+            arena[slot.to_u64()].neighbors = Neighbors {
+                north: grid_slot_at(input_grid, gw, gh, column, row + 1i64),
+                east: grid_slot_at(input_grid, gw, gh, column + 1i64, row),
+                south: grid_slot_at(input_grid, gw, gh, column, row - 1i64),
+                west: grid_slot_at(input_grid, gw, gh, column - 1i64, row),
+            }
+        }
+        gidx += 1u64
+    }
+
+    let dt: f64 = if config.frame_rate > 0i64 { 1.0 / config.frame_rate.to_f64() } else { 1.0 / 60.0 }
+    let visible_top_clamped: i64 = if visible_top > 0i64 { visible_top } else { 0i64 }
+    let move_cursor_to_top: str = "\x1b8\x1b7\x1b[${visible_top_clamped}A"
+    .Some(EngineCtx {
+        config: config.clone(), canvas, arena, visuals: pool, next_character_id, rng,
+        active_characters: [],
+        active_scratch: [],
+        visible_ids: [],
+        visible_positions: Vec.filled<u64>(arena.len(), 0xFFFF_FFFF_FFFF_FFFFu64),
+        render_cells: [],
+        render_prev: [],
+        render_rows: [],
+        input_characters: kept,
+        inner_fill_characters: inner_fill,
+        outer_fill_characters: outer_fill,
+        added_characters: [],
+        input_colors_frequency: prep.input_colors_frequency,
+        input_grid,
+        character_by_input_coord,
+        canvas_column_offset, canvas_row_offset,
+        visible_top, visible_bottom, visible_right, visible_left,
+        terminal_width, terminal_height,
+        input_line_lengths,
+        move_cursor_to_top,
+        clock_time: 0.0, clock_dt: dt, virtual_clock: false,
+        preexisting_colors_present,
+        resize_seen_ns: .None,
+        last_frame_ns: 0u64,
+    })
+}
+
+// ------------------------------------------------------------------ queries
+
+pub fn EngineCtx.collect_characters(ctx: EngineCtx, filter: CharacterFilter) -> Vec<u32> {
+    let all: Vec<u32> = []
+    if filter.input_chars {
+        let i: u64 = 0u64
+        while i < ctx.input_characters.len() { all.push(ctx.input_characters[i]); i += 1u64 }
+    }
+    if filter.inner_fill_chars {
+        let i: u64 = 0u64
+        while i < ctx.inner_fill_characters.len() { all.push(ctx.inner_fill_characters[i]); i += 1u64 }
+    }
+    if filter.outer_fill_chars {
+        let i: u64 = 0u64
+        while i < ctx.outer_fill_characters.len() { all.push(ctx.outer_fill_characters[i]); i += 1u64 }
+    }
+    if filter.added_chars {
+        let i: u64 = 0u64
+        while i < ctx.added_characters.len() { all.push(ctx.added_characters[i]); i += 1u64 }
+    }
+    all
+}
+
+/// Terminal.get_characters with every sort variant.
+pub fn EngineCtx.get_characters(mut ctx: EngineCtx, filter: CharacterFilter, sort: CharacterSort) -> Vec<u32> {
+    let all: Vec<u32> = ctx.collect_characters(filter)
+    sort_ids_neg_row_col(mut all, ctx.arena)
+    match sort {
+        CharacterSort.Random => { ctx.rng.shuffle(mut all) }
+        CharacterSort.TopToBottomLeftToRight => {}
+        CharacterSort.BottomToTopRightToLeft => { all.reverse() }
+        CharacterSort.BottomToTopLeftToRight | CharacterSort.TopToBottomRightToLeft => {
+            sort_ids_row_col(mut all, ctx.arena)
+            if sort is CharacterSort.TopToBottomRightToLeft { all.reverse() }
+        }
+        CharacterSort.OutsideRowToMiddle | CharacterSort.MiddleRowToOutside => {
+            let interleaved: Vec<u32> = Vec.with_capacity<u32>(all.len())
+            let lo: u64 = 0u64
+            let hi: u64 = all.len()
+            let from_front: bool = true
+            while lo < hi {
+                if from_front {
+                    interleaved.push(all[lo])
+                    lo += 1u64
+                } else {
+                    hi -= 1u64
+                    interleaved.push(all[hi])
+                }
+                from_front = !from_front
+            }
+            all = interleaved
+            if sort is CharacterSort.MiddleRowToOutside { all.reverse() }
+        }
+    }
+    all
+}
+
+fn ordered_buckets(ids: Vec<u32>, arena: [Char], grouping: CharacterGroup, first_key: i64, last_key: i64) -> Vec<Vec<u32>> {
+    let out: Vec<Vec<u32>> = []
+    if first_key > last_key { return out }
+    let count: u64 = (last_key - first_key + 1i64).to_u64()
+    let buckets: Vec<Vec<u32>> = Vec.with_capacity<Vec<u32>>(count)
+    let bi: u64 = 0u64
+    while bi < count { buckets.push([]); bi += 1u64 }
+    let i: u64 = 0u64
+    while i < ids.len() {
+        let c: Coord = arena[ids[i].to_u64()].input_coord
+        let key: i64 = match grouping {
+            CharacterGroup.ColumnLeftToRight | CharacterGroup.ColumnRightToLeft => c.column,
+            CharacterGroup.RowBottomToTop | CharacterGroup.RowTopToBottom => c.row,
+            CharacterGroup.DiagonalBottomLeftToTopRight | CharacterGroup.DiagonalTopRightToBottomLeft => c.row + c.column,
+            _ => c.column - c.row,
+        }
+        if first_key <= key && key <= last_key {
+            buckets[(key - first_key).to_u64()].push(ids[i])
+        }
+        i += 1u64
+    }
+    bi = 0u64
+    while bi < count {
+        if buckets[bi].len() > 0u64 { out.push(buckets[bi].clone()) }
+        bi += 1u64
+    }
+    out
+}
+
+pub fn EngineCtx.get_characters_grouped(
+    ctx: EngineCtx, filter: CharacterFilter, grouping: CharacterGroup,
+) -> Vec<Vec<u32>> {
+    let all: Vec<u32> = ctx.collect_characters(filter)
+    sort_ids_row_col(mut all, ctx.arena)
+    match grouping {
+        CharacterGroup.ColumnLeftToRight | CharacterGroup.ColumnRightToLeft => {
+            let cols = ordered_buckets(all, ctx.arena, grouping, 0i64, ctx.canvas.right)
+            if grouping is CharacterGroup.ColumnRightToLeft { cols.reverse() }
+            cols
+        }
+        CharacterGroup.RowBottomToTop | CharacterGroup.RowTopToBottom => {
+            let rows = ordered_buckets(all, ctx.arena, grouping, 0i64, ctx.canvas.top)
+            if grouping is CharacterGroup.RowTopToBottom { rows.reverse() }
+            rows
+        }
+        CharacterGroup.DiagonalBottomLeftToTopRight | CharacterGroup.DiagonalTopRightToBottomLeft => {
+            let diags = ordered_buckets(all, ctx.arena, grouping, 0i64, ctx.canvas.top + ctx.canvas.right)
+            if grouping is CharacterGroup.DiagonalTopRightToBottomLeft { diags.reverse() }
+            diags
+        }
+        CharacterGroup.DiagonalTopLeftToBottomRight | CharacterGroup.DiagonalBottomRightToTopLeft => {
+            let diags = ordered_buckets(all, ctx.arena, grouping, ctx.canvas.left - ctx.canvas.top, ctx.canvas.right - ctx.canvas.bottom)
+            if grouping is CharacterGroup.DiagonalBottomRightToTopLeft { diags.reverse() }
+            diags
+        }
+        CharacterGroup.CenterToOutside | CharacterGroup.OutsideToCenter => {
+            let max_distance: i64 = 0i64
+            let i: u64 = 0u64
+            while i < all.len() {
+                let c: Coord = ctx.arena[all[i].to_u64()].input_coord
+                let d: i64 = (c.column - ctx.canvas.text_center.column).abs() + (c.row - ctx.canvas.text_center.row).abs()
+                if d > max_distance { max_distance = d }
+                i += 1u64
+            }
+            let dense_limit: u64 = if all.len() * 4u64 > 256u64 { all.len() * 4u64 } else { 256u64 }
+            let groups: Vec<Vec<u32>> = []
+            if max_distance.to_u64() <= dense_limit {
+                let count: u64 = max_distance.to_u64() + 1u64
+                let buckets: Vec<Vec<u32>> = Vec.with_capacity<Vec<u32>>(count)
+                let bi: u64 = 0u64
+                while bi < count { buckets.push([]); bi += 1u64 }
+                i = 0u64
+                while i < all.len() {
+                    let c: Coord = ctx.arena[all[i].to_u64()].input_coord
+                    let d: i64 = (c.column - ctx.canvas.text_center.column).abs() + (c.row - ctx.canvas.text_center.row).abs()
+                    buckets[d.to_u64()].push(all[i])
+                    i += 1u64
+                }
+                bi = 0u64
+                while bi < count {
+                    if buckets[bi].len() > 0u64 { groups.push(buckets[bi].clone()) }
+                    bi += 1u64
+                }
+            } else {
+                let pairs: Vec<(i64, Vec<u32>)> = []
+                i = 0u64
+                while i < all.len() {
+                    let c: Coord = ctx.arena[all[i].to_u64()].input_coord
+                    let d: i64 = (c.column - ctx.canvas.text_center.column).abs() + (c.row - ctx.canvas.text_center.row).abs()
+                    let found: bool = false
+                    let j: u64 = 0u64
+                    while j < pairs.len() {
+                        if pairs[j].0 == d { pairs[j].1.push(all[i]); found = true; break }
+                        j += 1u64
+                    }
+                    if !found { pairs.push((d, [all[i]].to_vec())) }
+                    i += 1u64
+                }
+                pairs.sort_by { a, b => cmp_i64(a.0, b.0) }
+                let j: u64 = 0u64
+                while j < pairs.len() { groups.push(pairs[j].1.clone()); j += 1u64 }
+            }
+            if grouping is CharacterGroup.OutsideToCenter { groups.reverse() }
+            groups
+        }
+    }
+}
+
+pub fn EngineCtx.get_character_by_input_coord(ctx: EngineCtx, coord: Coord) -> Option<u32> {
+    let i: u64 = 0u64
+    while i < ctx.character_by_input_coord.len() {
+        if ctx.character_by_input_coord[i].0 == coord { return .Some(ctx.character_by_input_coord[i].1) }
+        i += 1u64
+    }
+    .None
+}
+
+pub fn EngineCtx.set_character_visibility(mut ctx: EngineCtx, id: u32, vis: bool) {
+    let idx: u64 = id.to_u64()
+    if ctx.arena[idx].is_visible == vis { return }
+    ctx.arena[idx].is_visible = vis
+    if vis {
+        ctx.visible_positions[idx] = ctx.visible_ids.len()
+        ctx.visible_ids.push(id)
+    } else {
+        let pos: u64 = ctx.visible_positions[idx]
+        if pos != 0xFFFF_FFFF_FFFF_FFFFu64 && pos < ctx.visible_ids.len() {
+            let last: u64 = ctx.visible_ids.len() - 1u64
+            if pos != last {
+                let moved: u32 = ctx.visible_ids[last]
+                ctx.visible_ids[pos] = moved
+                ctx.visible_positions[moved.to_u64()] = pos
+            }
+            let _ = ctx.visible_ids.pop() ?? 0u32
+            ctx.visible_positions[idx] = 0xFFFF_FFFF_FFFF_FFFFu64
+        }
+    }
+}
+
+pub fn EngineCtx.add_character(mut ctx: EngineCtx, symbol: str, coord: Coord) -> u32 {
+    let ch: Char = Char.new(ctx.next_character_id, symbol.clone(), coord.column, coord.row, mut ctx.visuals)
+    ch.animation.no_color = ctx.config.no_color
+    ch.animation.use_xterm_colors = ctx.config.xterm_colors
+    ch.animation.existing_color_handling = ctx.config.existing_color_handling
+    ch.uses_input_preexisting_colors = false
+    ctx.next_character_id += 1u32
+    let id: u32 = ctx.arena.len().to_u32()
+    ctx.arena.push(ch)
+    ctx.visible_positions.push(0xFFFF_FFFF_FFFF_FFFFu64)
+    ctx.added_characters.push(id)
+    id
+}
+
+// ------------------------------------------------------------------ active set
+
+pub fn EngineCtx.active_insert(mut ctx: EngineCtx, id: u32) {
+    let i: u64 = 0u64
+    while i < ctx.active_characters.len() {
+        if ctx.active_characters[i] == id { return }
+        if ctx.active_characters[i] > id {
+            let _ = ctx.active_characters.insert(i, id) ?? ()
+            return
+        }
+        i += 1u64
+    }
+    ctx.active_characters.push(id)
+}
+
+pub fn EngineCtx.active_remove(mut ctx: EngineCtx, id: u32) {
+    let i: u64 = 0u64
+    while i < ctx.active_characters.len() {
+        if ctx.active_characters[i] == id {
+            let _r: Option<u32> = try { Option.Some(ctx.active_characters.remove(i)?) } catch { _ => Option.None }
+            return
+        }
+        i += 1u64
+    }
+}
+
+pub fn EngineCtx.active_clear(mut ctx: EngineCtx) { ctx.active_characters.clear() }
+
+pub fn EngineCtx.active_extend(mut ctx: EngineCtx, ids: Vec<u32>) {
+    let i: u64 = 0u64
+    while i < ids.len() {
+        ctx.active_insert(ids[i])
+        i += 1u64
+    }
+}
+
+/// Replace the active set with `ids` in canonical ascending arena-id order.
+pub fn EngineCtx.active_set(mut ctx: EngineCtx, ids: Vec<u32>) {
+    ctx.active_characters.clear()
+    ctx.active_extend(ids)
+}
+
+// ------------------------------------------------------------------ rendering + tty bytes
+
+pub fn EngineCtx.new_scene(
+    mut ctx: EngineCtx, id: u32, is_looping: bool, sync: Option<SyncMetric>, ease: Option<Easing>,
+    scene_id: str, uses_pre: bool,
+) -> str {
+    ctx.arena[id.to_u64()].animation.new_scene(is_looping, sync, ease, scene_id, uses_pre)
+}
+
+pub fn EngineCtx.set_appearance(
+    mut ctx: EngineCtx, id: u32, input_symbol: str, uses_pre: bool, symbol: Option<str>, colors: Option<ColorPair>,
+) {
+    ctx.arena[id.to_u64()].animation.set_appearance(mut ctx.visuals, input_symbol, uses_pre, symbol, colors)
+}
+
+pub fn EngineCtx.add_frame(
+    mut ctx: EngineCtx, id: u32, scene_id: str, symbol: str, duration: i64, params: VisualParams,
+) -> bool {
+    ctx.arena[id.to_u64()].animation.add_frame(mut ctx.visuals, scene_id, symbol, duration, params)
+}
+
+pub fn EngineCtx.apply_gradient(
+    mut ctx: EngineCtx, id: u32, scene_id: str, symbols: [str], duration: i64, fg_colors: [Color], bg_colors: [Color],
+) -> bool {
+    ctx.arena[id.to_u64()].animation.apply_gradient(mut ctx.visuals, scene_id, symbols, duration, fg_colors, bg_colors)
+}
+
+pub fn EngineCtx.render_string(mut ctx: EngineCtx) -> str {
+    let width: u64 = if ctx.visible_right > 0i64 { ctx.visible_right.to_u64() } else { 0u64 }
+    let height: u64 = if ctx.visible_top > 0i64 { ctx.visible_top.to_u64() } else { 0u64 }
+    let cell_count: u64 = width * height
+    let empty_cell: u64 = 0xFFFF_FFFF_FFFF_FFFFu64
+    if ctx.render_cells.len() < cell_count {
+        while ctx.render_cells.len() < cell_count { ctx.render_cells.push(empty_cell) }
+    } else if ctx.render_cells.len() > cell_count {
+        ctx.render_cells.truncate(cell_count)
+    }
+    let ci_idx: u64 = 0u64
+    while ci_idx < cell_count {
+        ctx.render_cells[ci_idx] = empty_cell
+        ci_idx += 1u64
+    }
+    let vi: u64 = 0u64
+    while vi < ctx.visible_ids.len() {
+        let ci: u64 = ctx.visible_ids[vi].to_u64()
+        let row: i64 = ctx.arena[ci].motion.current_coord.row + ctx.canvas_row_offset
+        let column: i64 = ctx.arena[ci].motion.current_coord.column + ctx.canvas_column_offset
+        if ctx.visible_bottom <= row && row <= ctx.visible_top
+            && ctx.visible_left <= column && column <= ctx.visible_right {
+            let index: u64 = (row - 1i64).to_u64() * width + (column - 1i64).to_u64()
+            let cur: u64 = ctx.render_cells[index]
+            let wins: bool = cur == empty_cell
+            if !wins {
+                let cur_idx: u64 = (cur >> 32u64)
+                let ch_layer: i64 = ctx.arena[ci].layer
+                let cur_layer: i64 = ctx.arena[cur_idx].layer
+                if ch_layer > cur_layer
+                    || (ch_layer == cur_layer && ctx.arena[ci].character_id > ctx.arena[cur_idx].character_id) {
+                    wins = true
+                }
+            }
+            if wins {
+                let vis_id: u32 = ctx.arena[ci].animation.current_character_visual
+                ctx.render_cells[index] = (ci.to_u32().to_u64() << 32u64) | vis_id.to_u64()
+            }
+        }
+        vi += 1u64
+    }
+    if ctx.render_prev.len() != cell_count {
+        ctx.render_prev.clear()
+        let k: u64 = 0u64
+        while k < cell_count { ctx.render_prev.push(0xFFFF_FFFF_FFFF_FFFEu64); k += 1u64 }
+    }
+    if ctx.render_rows.len() != height {
+        ctx.render_rows.clear()
+        let k: u64 = 0u64
+        while k < height { ctx.render_rows.push(""); k += 1u64 }
+    }
+    let row_index: u64 = 0u64
+    while row_index < height {
+        let start: u64 = row_index * width
+        let changed: bool = false
+        let col: u64 = 0u64
+        while col < width {
+            if ctx.render_prev[start + col] != ctx.render_cells[start + col] { changed = true; break }
+            col += 1u64
+        }
+        if changed {
+            let row_str: str = std.text.with_capacity(width * 12u64)
+            let c2: u64 = 0u64
+            while c2 < width {
+                let packed: u64 = ctx.render_cells[start + c2]
+                if packed == empty_cell {
+                    row_str.push_byte(32u8)
+                } else {
+                    let vis_id: u64 = packed & 0xFFFF_FFFFu64
+                    row_str.push(ctx.visuals.visuals[vis_id].formatted)
+                }
+                ctx.render_prev[start + c2] = packed
+                c2 += 1u64
+            }
+            ctx.render_rows[row_index] = row_str
+        }
+        row_index += 1u64
+    }
+    let out: str = std.text.with_capacity(cell_count * 12u64 + height)
+    let r: i64 = height.to_i64() - 1i64
+    while r >= 0i64 {
+        if r + 1i64 < height.to_i64() { out.push("\n") }
+        out.push(ctx.render_rows[r.to_u64()])
+        r -= 1i64
+    }
+    out
+}
+
+fn move_cursor_up(y: u64) -> str {
+    "\x1b[${y}A"
+}
+
+pub fn EngineCtx.prep_canvas_bytes(ctx: EngineCtx) -> str {
+    let out: str = "\x1b[?25l"
+    if ctx.config.reuse_canvas { out.push(ctx.move_cursor_to_top.clone()) }
+    let blank_len: u64 = if ctx.visible_right > 0i64 { ctx.visible_right.to_u64() } else { 0u64 }
+    let row: i64 = 0i64
+    while row < ctx.visible_top {
+        let i: u64 = 0u64
+        while i < blank_len { out.push_byte(32u8); i += 1u64 }
+        out.push("\n")
+        row += 1i64
+    }
+    out.push("\x1b7")
+    out
+}
+
+pub fn EngineCtx.restore_bytes(ctx: EngineCtx, end_symbol: str) -> str {
+    let out: str = ""
+    if !ctx.config.no_restore_cursor { out.push("\x1b[?25h") }
+    if !ctx.config.no_eol { out.push(end_symbol.clone()) }
+    out
+}
+
+pub fn EngineCtx.reset_canvas_area_bytes(ctx: EngineCtx) -> str {
+    let out: str = "\x1b8"
+    if ctx.visible_top > 0i64 { out.push(move_cursor_up(ctx.visible_top.to_u64())) }
+    out.push("\x1b[0J")
+    out
+}
+
+pub fn EngineCtx.frame_bytes(ctx: EngineCtx, frame: str, differential: bool) -> str {
+    let _ = differential
+    let vt: i64 = if ctx.visible_top > 0i64 { ctx.visible_top } else { 0i64 }
+    "\x1b8\x1b7\x1b[${vt}A${frame}"
+}
+
+// ------------------------------------------------------------------ events
+
+pub fn EngineCtx.observes_event(ctx: EngineCtx, id: u32, event: Event) -> bool {
+    ctx.arena[id.to_u64()].event_handler.subscribes(event)
+}
+
+pub fn EngineCtx.register_event(
+    mut ctx: EngineCtx, id: u32, event: Event, caller: CallerKey, action: EventAction,
+) -> bool {
+    let ok_path: bool = match caller {
+        CallerKey.Path(pid) => ctx.arena[id.to_u64()].motion.path_index(pid) is .Some(_),
+        _ => true,
+    }
+    if !ok_path { return false }
+    let ok_scene: bool = match caller {
+        CallerKey.Scene(sid) => ctx.arena[id.to_u64()].animation.scene_index(sid) is .Some(_),
+        _ => true,
+    }
+    if !ok_scene { return false }
+    ctx.arena[id.to_u64()].event_handler.push(event, caller, action)
+}
+
+pub fn EngineCtx.handle_event<H: Effect>(
+    mut ctx: EngineCtx, mut hooks: H, id: u32, event: Event, caller: CallerKey,
+) {
+    // Find the actions list position.
+    let entry_idx: Option<u64> = .None
+    let ai: u64 = 0u64
+    while ai < ctx.arena[id.to_u64()].event_handler.registered_events.len() {
+        let ev_ok: bool = ctx.arena[id.to_u64()].event_handler.registered_events[ai].event == event
+        let caller_ok: bool = ctx.arena[id.to_u64()].event_handler.registered_events[ai].caller == caller
+        if ev_ok && caller_ok {
+            entry_idx = .Some(ai)
+            break
+        }
+        ai += 1u64
+    }
+    let idx: u64 = match entry_idx {
+        .Some(v) => v,
+        .None => return,
+    }
+    let action_index: u64 = 0u64
+    loop {
+        let action_len: u64 = ctx.arena[id.to_u64()].event_handler.registered_events[idx].actions.len()
+        if action_index >= action_len { break }
+        let action: EventAction = ctx.arena[id.to_u64()].event_handler.registered_events[idx].actions[action_index].clone()
+        match action {
+            EventAction.ActivatePath(path_id) => { ctx.activate_path(mut hooks, id, path_id) }
+            EventAction.ActivateScene(scene_id) => { ctx.activate_scene(mut hooks, id, scene_id) }
+            EventAction.DeactivatePath(target) => { ctx.arena[id.to_u64()].motion.deactivate_path(target) }
+            EventAction.DeactivateScene(target) => { ctx.deactivate_scene(id, target) }
+            EventAction.ResetAppearance => {
+                let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
+                let uses: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+                ctx.set_appearance(id, input_symbol.clone(), uses, .Some(input_symbol.clone()), .None)
+            }
+            EventAction.SetLayer(layer) => { ctx.arena[id.to_u64()].layer = layer }
+            EventAction.SetCoordinate(coord) => { ctx.arena[id.to_u64()].motion.current_coord = coord }
+            EventAction.Callback(cb) => { hooks.dispatch_callback(mut ctx, id, cb) }
+        }
+        action_index += 1u64
+    }
+}
+
+// ------------------------------------------------------------------ motion stepping
+
+pub fn EngineCtx.activate_path<H: Effect>(mut ctx: EngineCtx, mut hooks: H, id: u32, path_id: str) {
+    let pidx: u64 = match ctx.arena[id.to_u64()].motion.path_index(path_id) {
+        .Some(v) => v,
+        .None => return,
+    }
+    let wp_count: u64 = ctx.arena[id.to_u64()].motion.paths[pidx].waypoints.len()
+    if wp_count == 0u64 { return }
+    let current_coord: Coord = ctx.arena[id.to_u64()].motion.current_coord
+    let first_coord: Coord = ctx.arena[id.to_u64()].motion.paths[pidx].waypoints[0].coord
+    let first_ctrl_len: u64 = ctx.arena[id.to_u64()].motion.paths[pidx].waypoints[0].bezier_control.len()
+    let distance_to_first: f64 = if first_ctrl_len > 0u64 {
+        let ctrl: Vec<Coord> = ctx.arena[id.to_u64()].motion.paths[pidx].waypoints[0].bezier_control.clone()
+        find_length_of_bezier_curve(current_coord, ctrl, first_coord)
+    } else {
+        find_length_of_line(current_coord, first_coord, true)
+    }
+    let new_origin_segment: Segment = Segment.new(PATH_ORIGIN, 0u32, distance_to_first)
+    let origin_wp: Waypoint = Waypoint.new("origin", current_coord, [])
+    let layer: Option<i64> = ctx.arena[id.to_u64()].motion.paths[pidx].layer
+    ctx.arena[id.to_u64()].motion.active_path = .Some(path_id.clone())
+    ctx.arena[id.to_u64()].motion.active_path_slot = .Some(pidx)
+    ctx.arena[id.to_u64()].motion.paths[pidx].origin_waypoint = .Some(origin_wp)
+    ctx.arena[id.to_u64()].motion.paths[pidx].total_distance += distance_to_first
+    let has_origin: bool = ctx.arena[id.to_u64()].motion.paths[pidx].origin_segment is .Some(_)
+    if has_origin {
+        let origin_distance: f64 = match ctx.arena[id.to_u64()].motion.paths[pidx].origin_segment {
+            .Some(o) => o.distance,
+            .None => 0.0,
+        }
+        ctx.arena[id.to_u64()].motion.paths[pidx].total_distance -= origin_distance
+        if ctx.arena[id.to_u64()].motion.paths[pidx].segments.len() > 0u64 {
+            ctx.arena[id.to_u64()].motion.paths[pidx].segments[0] = new_origin_segment
+        } else {
+            ctx.arena[id.to_u64()].motion.paths[pidx].segments.push(new_origin_segment)
+        }
+    } else {
+        let _ = ctx.arena[id.to_u64()].motion.paths[pidx].segments.insert(0u64, new_origin_segment) ?? ()
+    }
+    ctx.arena[id.to_u64()].motion.paths[pidx].origin_segment = .Some(new_origin_segment)
+    ctx.arena[id.to_u64()].motion.paths[pidx].current_step = 0i64
+    ctx.arena[id.to_u64()].motion.paths[pidx].hold_time_remaining = ctx.arena[id.to_u64()].motion.paths[pidx].hold_time
+    let speed_p: f64 = ctx.arena[id.to_u64()].motion.paths[pidx].speed
+    let total_p: f64 = ctx.arena[id.to_u64()].motion.paths[pidx].total_distance
+    ctx.arena[id.to_u64()].motion.paths[pidx].max_steps = round_half_even(total_p / speed_p)
+    let si: u64 = 0u64
+    while si < ctx.arena[id.to_u64()].motion.paths[pidx].segments.len() {
+        ctx.arena[id.to_u64()].motion.paths[pidx].segments[si].enter_event_triggered = false
+        ctx.arena[id.to_u64()].motion.paths[pidx].segments[si].exit_event_triggered = false
+        si += 1u64
+    }
+    if layer is .Some(l) { ctx.arena[id.to_u64()].layer = l }
+    if ctx.observes_event(id, Event.PathActivated) {
+        ctx.handle_event(mut hooks, id, Event.PathActivated, CallerKey.Path(path_id.clone()))
+    }
+}
+
+fn path_waypoint_key(p: Path, index: u32) -> WaypointKey {
+    let wp: Waypoint = p.waypoint_at(index)
+    WaypointKey { coord: wp.coord, waypoint_id: wp.waypoint_id, bezier_control: wp.bezier_control }
+}
+
+pub fn EngineCtx.path_step_at(mut ctx: EngineCtx, id: u32, pidx: u64) -> Coord {
+    let segs_len: u64 = ctx.arena[id.to_u64()].motion.paths[pidx].segments.len()
+    if segs_len == 0u64 {
+        let ow: Option<Waypoint> = ctx.arena[id.to_u64()].motion.paths[pidx].origin_waypoint.clone()
+        return match ow {
+            .Some(w) => w.coord,
+            .None => ctx.arena[id.to_u64()].motion.current_coord,
+        }
+    }
+    let max_steps_p: i64 = ctx.arena[id.to_u64()].motion.paths[pidx].max_steps
+    let cur_step_p: i64 = ctx.arena[id.to_u64()].motion.paths[pidx].current_step
+    let total_distance: f64 = ctx.arena[id.to_u64()].motion.paths[pidx].total_distance
+    if max_steps_p == 0i64 || cur_step_p >= max_steps_p || total_distance == 0.0 {
+        let last_end: u32 = ctx.arena[id.to_u64()].motion.paths[pidx].segments[segs_len - 1u64].end
+        return ctx.arena[id.to_u64()].motion.paths[pidx].waypoint_at(last_end).coord
+    }
+    let new_step: i64 = cur_step_p + 1i64
+    ctx.arena[id.to_u64()].motion.paths[pidx].current_step = new_step
+    let ratio: f64 = new_step.to_f64() / max_steps_p.to_f64()
+    let ease_opt: Option<Easing> = ctx.arena[id.to_u64()].motion.paths[pidx].ease
+    let distance_factor: f64 = match ease_opt {
+        .Some(ease) => ease.ease(ratio),
+        .None => ratio,
+    }
+    let distance_to_travel: f64 = distance_factor * total_distance
+    ctx.arena[id.to_u64()].motion.paths[pidx].last_distance_reached = distance_to_travel
+    let active_segment_index: Option<u64> = .None
+    let i: u64 = 0u64
+    while i < segs_len {
+        let seg_distance: f64 = ctx.arena[id.to_u64()].motion.paths[pidx].segments[i].distance
+        if distance_to_travel <= seg_distance {
+            active_segment_index = .Some(i)
+            ctx.arena[id.to_u64()].motion.paths[pidx].segments[i].enter_event_triggered = true
+            break
+        }
+        distance_to_travel -= seg_distance
+        if !ctx.arena[id.to_u64()].motion.paths[pidx].segments[i].enter_event_triggered
+            || !ctx.arena[id.to_u64()].motion.paths[pidx].segments[i].exit_event_triggered {
+            ctx.arena[id.to_u64()].motion.paths[pidx].segments[i].enter_event_triggered = true
+            ctx.arena[id.to_u64()].motion.paths[pidx].segments[i].exit_event_triggered = true
+        }
+        i += 1u64
+    }
+    let active_idx: u64 = match active_segment_index {
+        .Some(v) => v,
+        .None => {
+            let last_idx: u64 = segs_len - 1u64
+            distance_to_travel += ctx.arena[id.to_u64()].motion.paths[pidx].segments[last_idx].distance
+            last_idx
+        }
+    }
+    let seg_start: u32 = ctx.arena[id.to_u64()].motion.paths[pidx].segments[active_idx].start
+    let seg_end: u32 = ctx.arena[id.to_u64()].motion.paths[pidx].segments[active_idx].end
+    let seg_distance: f64 = ctx.arena[id.to_u64()].motion.paths[pidx].segments[active_idx].distance
+    let has_ease: bool = ease_opt is .Some(_)
+    let t: f64 = if seg_distance == 0.0 {
+        0.0
+    } else if has_ease {
+        distance_to_travel / seg_distance
+    } else {
+        let r: f64 = distance_to_travel / seg_distance
+        if r < 1.0 { r } else { 1.0 }
+    }
+    let start_wp: Waypoint = ctx.arena[id.to_u64()].motion.paths[pidx].waypoint_at(seg_start)
+    let end_wp: Waypoint = ctx.arena[id.to_u64()].motion.paths[pidx].waypoint_at(seg_end)
+    if end_wp.bezier_control.len() > 0u64 {
+        find_coord_on_bezier_curve(start_wp.coord, end_wp.bezier_control, end_wp.coord, t)
+    } else {
+        find_coord_on_line(start_wp.coord, end_wp.coord, t)
+    }
+}
+
+priv fn EngineCtx.path_step_slow<H: Effect>(mut ctx: EngineCtx, mut hooks: H, id: u32, path_id: str) -> Coord {
+    let pidx: u64 = match ctx.arena[id.to_u64()].motion.path_index(path_id) {
+        .Some(v) => v,
+        .None => return ctx.arena[id.to_u64()].motion.current_coord,
+    }
+    let path: Path = ctx.arena[id.to_u64()].motion.paths[pidx].clone()
+    if path.segments.len() == 0u64 {
+        let ow: Option<Waypoint> = path.origin_waypoint.clone()
+        return match ow {
+            .Some(w) => w.coord,
+            .None => ctx.arena[id.to_u64()].motion.current_coord,
+        }
+    }
+    let distance_to_travel: f64 = 0.0
+    if path.max_steps == 0i64 || path.current_step >= path.max_steps || path.total_distance == 0.0 {
+        let last = path.segments[path.segments.len() - 1u64]
+        return path.waypoint_at(last.end).coord
+    }
+    path.current_step += 1i64
+    let ratio: f64 = path.current_step.to_f64() / path.max_steps.to_f64()
+    let distance_factor: f64 = match path.ease {
+        .Some(ease) => ease.ease(ratio),
+        .None => ratio,
+    }
+    distance_to_travel = distance_factor * path.total_distance
+    path.last_distance_reached = distance_to_travel
+
+    let active_segment_index: Option<u64> = .None
+    let i: u64 = 0u64
+    loop {
+        if i >= path.segments.len() { break }
+        let seg_distance: f64 = path.segments[i].distance
+        let enter_triggered: bool = path.segments[i].enter_event_triggered
+        let exit_triggered: bool = path.segments[i].exit_event_triggered
+        if distance_to_travel <= seg_distance {
+            active_segment_index = .Some(i)
+            if !enter_triggered {
+                let observes: bool = ctx.observes_event(id, Event.SegmentEntered)
+                path.segments[i].enter_event_triggered = true
+                ctx.arena[id.to_u64()].motion.paths[pidx] = path.clone()
+                if observes {
+                    let key: WaypointKey = path_waypoint_key(path, path.segments[i].end)
+                    ctx.handle_event(mut hooks, id, Event.SegmentEntered, CallerKey.Waypoint(key))
+                }
+                path = ctx.arena[id.to_u64()].motion.paths[pidx].clone()
+            }
+            break
+        }
+        distance_to_travel -= seg_distance
+        if !enter_triggered || !exit_triggered {
+            let observes_enter: bool = ctx.observes_event(id, Event.SegmentEntered)
+            let observes_exit: bool = ctx.observes_event(id, Event.SegmentExited)
+            if !observes_enter && !observes_exit {
+                path.segments[i].enter_event_triggered = true
+                path.segments[i].exit_event_triggered = true
+                ctx.arena[id.to_u64()].motion.paths[pidx] = path.clone()
+            } else {
+                let key: WaypointKey = path_waypoint_key(path, path.segments[i].end)
+                if !enter_triggered {
+                    path.segments[i].enter_event_triggered = true
+                    ctx.arena[id.to_u64()].motion.paths[pidx] = path.clone()
+                    if observes_enter {
+                        ctx.handle_event(mut hooks, id, Event.SegmentEntered, CallerKey.Waypoint(key.clone()))
+                    }
+                    path = ctx.arena[id.to_u64()].motion.paths[pidx].clone()
+                }
+                if !exit_triggered {
+                    path.segments[i].exit_event_triggered = true
+                    ctx.arena[id.to_u64()].motion.paths[pidx] = path.clone()
+                    if observes_exit {
+                        ctx.handle_event(mut hooks, id, Event.SegmentExited, CallerKey.Waypoint(key))
+                    }
+                    path = ctx.arena[id.to_u64()].motion.paths[pidx].clone()
+                }
+            }
+        }
+        i += 1u64
+    }
+    let active_idx: u64 = match active_segment_index {
+        .Some(v) => v,
+        .None => {
+            let last_idx: u64 = path.segments.len() - 1u64
+            distance_to_travel += path.segments[last_idx].distance
+            last_idx
+        }
+    }
+    let seg: Segment = path.segments[active_idx]
+    let seg_distance: f64 = seg.distance
+    let t: f64 = if seg_distance == 0.0 {
+        0.0
+    } else if path.ease is .Some(_) {
+        distance_to_travel / seg_distance
+    } else {
+        let r: f64 = distance_to_travel / seg_distance
+        if r < 1.0 { r } else { 1.0 }
+    }
+    let start: Waypoint = path.waypoint_at(seg.start)
+    let end: Waypoint = path.waypoint_at(seg.end)
+    ctx.arena[id.to_u64()].motion.paths[pidx] = path
+    if end.bezier_control.len() > 0u64 {
+        find_coord_on_bezier_curve(start.coord, end.bezier_control, end.coord, t)
+    } else {
+        find_coord_on_line(start.coord, end.coord, t)
+    }
+}
+
+pub fn EngineCtx.motion_move<H: Effect>(mut ctx: EngineCtx, mut hooks: H, id: u32) {
+    ctx.arena[id.to_u64()].motion.previous_coord = ctx.arena[id.to_u64()].motion.current_coord
+    let slot_opt: Option<u64> = ctx.arena[id.to_u64()].motion.active_path_slot
+    let pidx_in: u64 = match slot_opt {
+        .Some(pi) => {
+            if pi < ctx.arena[id.to_u64()].motion.paths.len() {
+                if ctx.arena[id.to_u64()].motion.paths[pi].segments.len() > 0u64 { pi } else { return }
+            } else { return }
+        }
+        .None => return,
+    }
+    let observes_seg: bool = ctx.observes_event(id, Event.SegmentEntered) || ctx.observes_event(id, Event.SegmentExited)
+    let new_coord: Coord = if observes_seg {
+        let pid: str = ctx.arena[id.to_u64()].motion.paths[pidx_in].path_id.clone()
+        ctx.path_step_slow(mut hooks, id, pid)
+    } else {
+        ctx.path_step_at(id, pidx_in)
+    }
+    ctx.arena[id.to_u64()].motion.current_coord = new_coord
+    let slot_after: Option<u64> = ctx.arena[id.to_u64()].motion.active_path_slot
+    let pidx: u64 = match slot_after {
+        .Some(pi) => {
+            if pi < ctx.arena[id.to_u64()].motion.paths.len() { pi } else { return }
+        }
+        .None => return,
+    }
+    let p_current: i64 = ctx.arena[id.to_u64()].motion.paths[pidx].current_step
+    let p_max: i64 = ctx.arena[id.to_u64()].motion.paths[pidx].max_steps
+    if p_current == p_max {
+        let p_hold: i64 = ctx.arena[id.to_u64()].motion.paths[pidx].hold_time
+        let p_rem: i64 = ctx.arena[id.to_u64()].motion.paths[pidx].hold_time_remaining
+        if p_hold != 0i64 && p_rem == p_hold {
+            if ctx.observes_event(id, Event.PathHolding) {
+                let pid: str = ctx.arena[id.to_u64()].motion.paths[pidx].path_id.clone()
+                ctx.handle_event(mut hooks, id, Event.PathHolding, CallerKey.Path(pid))
+            }
+            ctx.arena[id.to_u64()].motion.paths[pidx].hold_time_remaining -= 1i64
+            return
+        }
+        if p_rem != 0i64 {
+            ctx.arena[id.to_u64()].motion.paths[pidx].hold_time_remaining -= 1i64
+            return
+        }
+        let p_loop: bool = ctx.arena[id.to_u64()].motion.paths[pidx].loop_
+        let p_segs: u64 = ctx.arena[id.to_u64()].motion.paths[pidx].segments.len()
+        let pid_done: str = ctx.arena[id.to_u64()].motion.paths[pidx].path_id.clone()
+        if p_loop && p_segs > 1u64 {
+            ctx.arena[id.to_u64()].motion.active_path = .None
+            ctx.arena[id.to_u64()].motion.active_path_slot = .None
+            ctx.activate_path(mut hooks, id, pid_done)
+        } else {
+            ctx.arena[id.to_u64()].motion.completed_path = .Some(pid_done.clone())
+            ctx.arena[id.to_u64()].motion.active_path = .None
+            ctx.arena[id.to_u64()].motion.active_path_slot = .None
+            if ctx.observes_event(id, Event.PathComplete) {
+                ctx.handle_event(mut hooks, id, Event.PathComplete, CallerKey.Path(pid_done))
+            }
+        }
+    }
+}
+
+pub fn EngineCtx.chain_paths(mut ctx: EngineCtx, id: u32, paths: [str], loop_: bool) -> bool {
+    if paths.len() < 2u64 { return true }
+    let i: u64 = 1u64
+    while i < paths.len() {
+        if !ctx.register_event(id, Event.PathComplete, CallerKey.Path(paths[i - 1u64].clone()),
+            EventAction.ActivatePath(paths[i].clone())) { return false }
+        i += 1u64
+    }
+    if loop_ {
+        if !ctx.register_event(id, Event.PathComplete, CallerKey.Path(paths[paths.len() - 1u64].clone()),
+            EventAction.ActivatePath(paths[0].clone())) { return false }
+    }
+    true
+}
+
+// ------------------------------------------------------------------ animation stepping
+
+pub fn EngineCtx.activate_scene<H: Effect>(mut ctx: EngineCtx, mut hooks: H, id: u32, scene_id: str) {
+    let visual: Option<u32> = ctx.arena[id.to_u64()].animation.scene_activate(scene_id.clone())
+    if visual is .None { return }
+    if ctx.observes_event(id, Event.SceneActivated) {
+        ctx.handle_event(mut hooks, id, Event.SceneActivated, CallerKey.Scene(scene_id.clone()))
+    }
+}
+
+pub fn EngineCtx.deactivate_scene(mut ctx: EngineCtx, id: u32, scene_id: Option<str>) {
+    match scene_id {
+        .None => { ctx.arena[id.to_u64()].animation.active_scene = .None; ctx.arena[id.to_u64()].animation.active_scene_slot = .None }
+        .Some(sid) => {
+            if ctx.arena[id.to_u64()].animation.active_scene is .Some(active) && active == sid {
+                ctx.arena[id.to_u64()].animation.active_scene = .None
+                ctx.arena[id.to_u64()].animation.active_scene_slot = .None
+            }
+        }
+    }
+}
+
+fn EngineCtx.step_synced_scene(mut ctx: EngineCtx, id: u32, sidx: u64, sync: SyncMetric) {
+    let active_path_state: Option<(i64, i64, f64, f64)> = .None
+    match ctx.arena[id.to_u64()].motion.active_path_slot {
+        .Some(pi) => {
+            if pi < ctx.arena[id.to_u64()].motion.paths.len() {
+                active_path_state = .Some((
+                    ctx.arena[id.to_u64()].motion.paths[pi].current_step,
+                    ctx.arena[id.to_u64()].motion.paths[pi].max_steps,
+                    ctx.arena[id.to_u64()].motion.paths[pi].total_distance,
+                    ctx.arena[id.to_u64()].motion.paths[pi].last_distance_reached,
+                ))
+            }
+        }
+        .None => {},
+    }
+    match active_path_state {
+        .None => {
+            let scene_len: u64 = ctx.arena[id.to_u64()].animation.scenes[sidx].frame_count()
+            if scene_len > 0u64 {
+                let base: u64 = ctx.arena[id.to_u64()].animation.scenes[sidx].frame_head
+                let last: u64 = ctx.arena[id.to_u64()].animation.scenes[sidx].frames[base + scene_len - 1u64]
+                let vis: u32 = ctx.arena[id.to_u64()].animation.scenes[sidx].all_frames[last].visual
+                ctx.arena[id.to_u64()].animation.current_character_visual = vis
+                let i: u64 = base
+                while i < ctx.arena[id.to_u64()].animation.scenes[sidx].frames.len() {
+                    let f: u64 = ctx.arena[id.to_u64()].animation.scenes[sidx].frames[i]
+                    ctx.arena[id.to_u64()].animation.scenes[sidx].played_frames.push(f)
+                    i += 1u64
+                }
+                ctx.arena[id.to_u64()].animation.scenes[sidx].frames.clear()
+                ctx.arena[id.to_u64()].animation.scenes[sidx].frame_head = 0u64
+            }
+        }
+        .Some(state) => {
+            let current_step: i64 = state.0
+            let max_steps: i64 = state.1
+            let total_distance: f64 = state.2
+            let last_distance_reached: f64 = state.3
+            let frames_len: u64 = ctx.arena[id.to_u64()].animation.scenes[sidx].frame_count()
+            if frames_len == 0u64 { return }
+            let fbase: u64 = ctx.arena[id.to_u64()].animation.scenes[sidx].frame_head
+            let final_frame_index: i64 = frames_len.to_i64() - 1i64
+            let progress_ratio: f64 = match sync {
+                SyncMetric.Step => {
+                    let cs: f64 = if current_step > 1i64 { current_step.to_f64() } else { 1.0 }
+                    let ms: f64 = if max_steps > 1i64 { max_steps.to_f64() } else { 1.0 }
+                    cs / ms
+                }
+                SyncMetric.Distance => {
+                    let total: f64 = if total_distance > 1.0 { total_distance } else { 1.0 }
+                    let remaining_in: f64 = total_distance - last_distance_reached
+                    let remaining: f64 = if remaining_in > 1.0 { remaining_in } else { 1.0 }
+                    let reached_in: f64 = total - remaining
+                    let reached: f64 = if reached_in > 1.0 { reached_in } else { 1.0 }
+                    reached / total
+                }
+            }
+            let frame_index: i64 = round_half_even(final_frame_index.to_f64() * progress_ratio)
+            if frame_index > final_frame_index { frame_index = final_frame_index }
+            if frame_index < 0i64 { frame_index = 0i64 }
+            let frame: u64 = ctx.arena[id.to_u64()].animation.scenes[sidx].frames[fbase + frame_index.to_u64()]
+            let vis: u32 = ctx.arena[id.to_u64()].animation.scenes[sidx].all_frames[frame].visual
+            ctx.arena[id.to_u64()].animation.current_character_visual = vis
+        }
+    }
+}
+
+fn EngineCtx.step_eased_scene(mut ctx: EngineCtx, id: u32, sidx: u64, ease: Easing) {
+    let total: i64 = ctx.arena[id.to_u64()].animation.scenes[sidx].easing_total_steps
+    let current: i64 = ctx.arena[id.to_u64()].animation.scenes[sidx].easing_current_step
+    if total == 0i64 { return }
+    let elapsed_ratio: f64 = current.to_f64() / total.to_f64()
+    let easing_factor: f64 = ease.ease(elapsed_ratio)
+    let final_frame_index: i64 = if total - 1i64 > 0i64 { total - 1i64 } else { 0i64 }
+    let frame_index: i64 = round_half_even(easing_factor * final_frame_index.to_f64())
+    if frame_index > final_frame_index { frame_index = final_frame_index }
+    if frame_index < 0i64 { frame_index = 0i64 }
+    let map_len: u64 = ctx.arena[id.to_u64()].animation.scenes[sidx].frame_index_map.len()
+    if map_len == 0u64 { return }
+    let mi: u64 = frame_index.to_u64()
+    if mi >= map_len { mi = map_len - 1u64 }
+    let frame: u64 = ctx.arena[id.to_u64()].animation.scenes[sidx].frame_index_map[mi]
+    let vis: u32 = ctx.arena[id.to_u64()].animation.scenes[sidx].all_frames[frame].visual
+    ctx.arena[id.to_u64()].animation.current_character_visual = vis
+    ctx.arena[id.to_u64()].animation.scenes[sidx].easing_current_step += 1i64
+    if ctx.arena[id.to_u64()].animation.scenes[sidx].easing_current_step == total {
+        if ctx.arena[id.to_u64()].animation.scenes[sidx].is_looping {
+            ctx.arena[id.to_u64()].animation.scenes[sidx].easing_current_step = 0i64
+        } else {
+            let fl: u64 = ctx.arena[id.to_u64()].animation.scenes[sidx].frame_head
+            while fl < ctx.arena[id.to_u64()].animation.scenes[sidx].frames.len() {
+                let f: u64 = ctx.arena[id.to_u64()].animation.scenes[sidx].frames[fl]
+                ctx.arena[id.to_u64()].animation.scenes[sidx].played_frames.push(f)
+                fl += 1u64
+            }
+            ctx.arena[id.to_u64()].animation.scenes[sidx].frames.clear()
+            ctx.arena[id.to_u64()].animation.scenes[sidx].frame_head = 0u64
+        }
+    }
+}
+
+pub fn EngineCtx.step_animation<H: Effect>(mut ctx: EngineCtx, mut hooks: H, id: u32) {
+    let sidx: u64 = match ctx.arena[id.to_u64()].animation.active_scene_slot {
+        .Some(v) => {
+            if v < ctx.arena[id.to_u64()].animation.scenes.len() { v } else { return }
+        }
+        .None => return,
+    }
+    if ctx.arena[id.to_u64()].animation.scenes[sidx].frame_count() == 0u64 { return }
+    let sync: Option<SyncMetric> = ctx.arena[id.to_u64()].animation.scenes[sidx].sync
+    let ease: Option<Easing> = ctx.arena[id.to_u64()].animation.scenes[sidx].ease
+    match sync {
+        .Some(sm) => { ctx.step_synced_scene(id, sidx, sm) }
+        .None => {
+            match ease {
+                .Some(ez) => { ctx.step_eased_scene(id, sidx, ez) }
+                .None => {
+                    let vis: Option<u32> = ctx.arena[id.to_u64()].animation.scenes[sidx].get_next_visual()
+                    match vis {
+                        .Some(v) => { ctx.arena[id.to_u64()].animation.current_character_visual = v }
+                        .None => {},
+                    }
+                }
+            }
+        }
+    }
+    ctx.complete_scene_if_finished(mut hooks, id, sidx)
+}
+
+fn EngineCtx.complete_scene_if_finished<H: Effect>(
+    mut ctx: EngineCtx, mut hooks: H, id: u32, sidx: u64,
+) {
+    let frames_len: u64 = ctx.arena[id.to_u64()].animation.scenes[sidx].frame_count()
+    let looping: bool = ctx.arena[id.to_u64()].animation.scenes[sidx].is_looping
+    if !(frames_len == 0u64 || looping) { return }
+    let scene_id: str = ctx.arena[id.to_u64()].animation.scenes[sidx].scene_id.clone()
+    if !looping {
+        ctx.arena[id.to_u64()].animation.scenes[sidx].reset_scene()
+        ctx.arena[id.to_u64()].animation.active_scene = .None
+        ctx.arena[id.to_u64()].animation.active_scene_slot = .None
+    }
+    if ctx.observes_event(id, Event.SceneComplete) {
+        ctx.handle_event(mut hooks, id, Event.SceneComplete, CallerKey.Scene(scene_id))
+    }
+}
+
+pub fn EngineCtx.tick<H: Effect>(mut ctx: EngineCtx, mut hooks: H, id: u32) {
+    ctx.motion_move(mut hooks, id)
+    ctx.step_animation(mut hooks, id)
+}
+
+pub fn EngineCtx.update<H: Effect>(mut ctx: EngineCtx, mut hooks: H) {
+    ctx.active_scratch.clear()
+    let i: u64 = 0u64
+    while i < ctx.active_characters.len() {
+        ctx.active_scratch.push(ctx.active_characters[i])
+        i += 1u64
+    }
+    i = 0u64
+    while i < ctx.active_scratch.len() {
+        let id: u32 = ctx.active_scratch[i]
+        ctx.tick(mut hooks, id)
+        i += 1u64
+    }
+    let write: u64 = 0u64
+    i = 0u64
+    while i < ctx.active_characters.len() {
+        let id: u32 = ctx.active_characters[i]
+        if ctx.arena[id.to_u64()].is_active() {
+            ctx.active_characters[write] = id
+            write += 1u64
+        }
+        i += 1u64
+    }
+    ctx.active_characters.truncate(write)
+}
+
+/// Wall-clock time in seconds (reference `Clock.now_wall`). In virtual/parity
+/// runs this is the virtual clock; in live runs the host updates `clock_time`
+/// with real elapsed seconds before every `next_frame`.
+pub fn EngineCtx.now_wall(ctx: EngineCtx) -> f64 {
+    ctx.clock_time
+}
+
+/// Monotonic time in seconds (reference `Clock.now_monotonic`). Shares the
+/// same virtual/parity value as `now_wall`; live host updates drive both.
+pub fn EngineCtx.now_monotonic(ctx: EngineCtx) -> f64 {
+    ctx.clock_time
+}
+
+/// BaseEffectIterator.frame: advance clock (virtual dt or host-provided) and render.
+pub fn EngineCtx.frame(mut ctx: EngineCtx) -> str {
+    if ctx.virtual_clock { ctx.clock_time += ctx.clock_dt }
+    ctx.render_string()
+}

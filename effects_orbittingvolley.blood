@@ -1,0 +1,448 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// orbittingvolley, ported from ttfx legacy `src/effects/orbittingvolley.rs`
+/// (MIT), itself ported from TerminalTextEffects (MIT).
+///
+/// The inner OrbittingVolleyIterator.Launcher class is the `Launcher` struct.
+/// No observable set iteration beyond the engine-canonical active_characters;
+/// the effect consumes no RNG at all.
+namespace ttfx
+
+priv fn orbittingvolley_error_other(msg: str) -> Option<EngineError> {
+    .Some(EngineError.Other(msg.clone()))
+}
+
+priv fn orbittingvolley_hex_or(hex: str) -> Color {
+    Color.from_hex(hex) ?? Color.from_rgb(0u8, 0u8, 0u8)
+}
+
+pub struct OrbittingVolleyConfig {
+    pub top_launcher_symbol: str
+    pub right_launcher_symbol: str
+    pub bottom_launcher_symbol: str
+    pub left_launcher_symbol: str
+    pub launcher_movement_speed: f64
+    pub character_movement_speed: f64
+    pub volley_size: f64
+    pub launch_delay: i64
+    pub character_easing: Easing
+    pub final_gradient_stops: Vec<Color>
+    pub final_gradient_steps: Vec<i64>
+    pub final_gradient_direction: GradientDirection
+}
+
+pub fn OrbittingVolleyConfig.default() -> OrbittingVolleyConfig {
+    let stops: Vec<Color> = []
+    stops.push(orbittingvolley_hex_or("FFA15C"))
+    stops.push(orbittingvolley_hex_or("44D492"))
+    OrbittingVolleyConfig {
+        top_launcher_symbol: "█".clone(),
+        right_launcher_symbol: "█".clone(),
+        bottom_launcher_symbol: "█".clone(),
+        left_launcher_symbol: "█".clone(),
+        launcher_movement_speed: 0.8,
+        character_movement_speed: 1.5,
+        volley_size: 0.03,
+        launch_delay: 30i64,
+        character_easing: Easing.OutSine,
+        final_gradient_stops: stops,
+        final_gradient_steps: [12i64].to_vec(),
+        final_gradient_direction: GradientDirection.Radial,
+    }
+}
+
+/// OrbittingVolleyIterator.Launcher.
+struct Launcher {
+    character: u32
+    magazine: Vec<u32>
+}
+
+pub struct OrbittingVolley {
+    pub config: OrbittingVolleyConfig
+    character_final_color_map: Vec<Option<ColorPair>>
+    launcher_gradient_coordinate_map: CoordColorMap
+    final_gradient_last_color: Option<Color>
+    launchers: Vec<Launcher>
+    delay: i64
+    complete: bool
+}
+
+pub fn OrbittingVolley.new(config: OrbittingVolleyConfig) -> OrbittingVolley {
+    OrbittingVolley {
+        config: config.clone(),
+        character_final_color_map: [],
+        launcher_gradient_coordinate_map: CoordColorMap.default(),
+        final_gradient_last_color: .None,
+        launchers: [],
+        delay: 0i64,
+        complete: false,
+    }
+}
+
+/// Launcher.build_paths (only called for the main launcher).
+priv fn orbittingvolley_build_launcher_paths(
+    mut ctx: EngineCtx, id: u32, launcher_movement_speed: f64,
+) -> Option<EngineError> {
+    let waypoints: Vec<Coord> = [
+        Coord.new(ctx.canvas.left, ctx.canvas.top),
+        Coord.new(ctx.canvas.right, ctx.canvas.top),
+    ].to_vec()
+    let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+    let waypoint_start_index: i64 = -1i64
+    let wi: u64 = 0u64
+    while wi < waypoints.len() {
+        if waypoints[wi] == input_coord {
+            waypoint_start_index = wi.to_i64()
+            break
+        }
+        wi += 1u64
+    }
+    if waypoint_start_index < 0i64 {
+        return orbittingvolley_error_other("launcher input coord not on perimeter waypoint list")
+    }
+    let perimeter_path: str = match ctx.arena[id.to_u64()].motion.new_path(
+        launcher_movement_speed, .None, .Some(2i64), 0i64, false, "perimeter",
+    ) {
+        .Some(p) => p,
+        .None => return orbittingvolley_error_other("could not create perimeter path"),
+    }
+    let pidx: u64 = match ctx.arena[id.to_u64()].motion.path_index(perimeter_path.clone()) {
+        .Some(v) => v,
+        .None => return orbittingvolley_error_other("perimeter path missing"),
+    }
+    let offset: u64 = 0u64
+    while offset < waypoints.len() {
+        let idx: u64 = (waypoint_start_index.to_u64() + offset) % waypoints.len()
+        let wp_opt: Option<Waypoint> = ctx.arena[id.to_u64()].motion.paths[pidx].new_waypoint(
+            waypoints[idx], [], "",
+        )
+        if wp_opt is .None {
+            return orbittingvolley_error_other("could not create perimeter waypoint")
+        }
+        offset += 1u64
+    }
+    .None
+}
+
+/// Launcher.launch.
+priv fn orbittingvolley_launch(
+    mut e: OrbittingVolley, mut ctx: EngineCtx, launcher_index: u64,
+) -> Option<u32> {
+    if e.launchers[launcher_index].magazine.len() == 0u64 {
+        return .None
+    }
+    let next_char: u32 = e.launchers[launcher_index].magazine.remove(0u64) ?? 0u32
+    let launcher_character: u32 = e.launchers[launcher_index].character
+    let launcher_coord: Coord = ctx.arena[launcher_character.to_u64()].motion.current_coord
+    ctx.arena[next_char.to_u64()].motion.set_coordinate(launcher_coord)
+    EngineCtx.activate_path<OrbittingVolley>(mut ctx, mut e, next_char, "input_path")
+    ctx.set_character_visibility(next_char, true)
+    .Some(next_char)
+}
+
+/// OrbittingVolleyIterator._set_launcher_coordinates.
+priv fn orbittingvolley_set_launcher_coordinates(
+    e: OrbittingVolley, mut ctx: EngineCtx, parent_index: u64, child_index: u64,
+) {
+    let canvas_top: i64 = ctx.canvas.top
+    let canvas_bottom: i64 = ctx.canvas.bottom
+    let canvas_left: i64 = ctx.canvas.left
+    let canvas_right: i64 = ctx.canvas.right
+    let parent_char: u32 = e.launchers[parent_index].character
+    let child_char: u32 = e.launchers[child_index].character
+    let parent_progress: f64 =
+        ctx.arena[parent_char.to_u64()].motion.current_coord.column.to_f64() / canvas_right.to_f64()
+    let child_input_coord: Coord = ctx.arena[child_char.to_u64()].input_coord
+    if child_input_coord == Coord.new(canvas_right, canvas_top) {
+        let child_row: i64 = canvas_top - (canvas_top.to_f64() * parent_progress).to_i64()
+        ctx.arena[child_char.to_u64()].motion.set_coordinate(
+            Coord.new(canvas_right, std.num.max(1i64, child_row)),
+        )
+    } else if child_input_coord == Coord.new(canvas_right, canvas_bottom) {
+        let child_column: i64 = canvas_right - (canvas_right.to_f64() * parent_progress).to_i64()
+        ctx.arena[child_char.to_u64()].motion.set_coordinate(
+            Coord.new(std.num.max(1i64, child_column), canvas_bottom),
+        )
+    } else if child_input_coord == Coord.new(canvas_left, canvas_bottom) {
+        let child_row: i64 = canvas_bottom + (canvas_top.to_f64() * parent_progress).to_i64()
+        ctx.arena[child_char.to_u64()].motion.set_coordinate(
+            Coord.new(canvas_left, std.num.min(canvas_top, child_row)),
+        )
+    }
+    let current_coord: Coord = ctx.arena[child_char.to_u64()].motion.current_coord
+    let color: Color = match e.launcher_gradient_coordinate_map.get(current_coord) {
+        .Some(c) => c,
+        .None => orbittingvolley_hex_or("000000"),
+    }
+    let input_symbol: str = ctx.arena[child_char.to_u64()].input_symbol.clone()
+    let uses_pre: bool = ctx.arena[child_char.to_u64()].uses_input_preexisting_colors
+    ctx.set_appearance(
+        child_char,
+        input_symbol.clone(),
+        uses_pre,
+        .Some(input_symbol),
+        .Some(ColorPair.new(.Some(color), .None)),
+    )
+}
+
+impl Effect for OrbittingVolley {
+    fn build(mut e: OrbittingVolley, mut ctx: EngineCtx) -> Option<EngineError> {
+        let cfg: OrbittingVolleyConfig = e.config.clone()
+        let final_gradient: Gradient = match Gradient.new(
+            cfg.final_gradient_stops.clone(), cfg.final_gradient_steps.clone(), false, false,
+        ) {
+            .Some(g) => g,
+            .None => return orbittingvolley_error_other("invalid final gradient"),
+        }
+        let final_gradient_coordinate_map: CoordColorMap = match final_gradient.build_coordinate_color_mapping(
+            ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left, ctx.canvas.text_right,
+            cfg.final_gradient_direction,
+        ) {
+            .Some(m) => m,
+            .None => return orbittingvolley_error_other("invalid final gradient mapping"),
+        }
+        let launcher_map: CoordColorMap = match final_gradient.build_coordinate_color_mapping(
+            ctx.canvas.bottom, ctx.canvas.top, ctx.canvas.left, ctx.canvas.right,
+            cfg.final_gradient_direction,
+        ) {
+            .Some(m) => m,
+            .None => return orbittingvolley_error_other("invalid launcher gradient mapping"),
+        }
+        e.launcher_gradient_coordinate_map = launcher_map
+        if final_gradient.spectrum.len() == 0u64 {
+            return orbittingvolley_error_other("empty final gradient spectrum")
+        }
+        let last_color: Color = final_gradient.spectrum[final_gradient.spectrum.len() - 1u64]
+        e.final_gradient_last_color = .Some(last_color)
+
+        let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        let characters: Vec<u32> = ctx.get_characters(
+            CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+        )
+        e.character_final_color_map = Vec.filled<Option<ColorPair>>(ctx.arena.len(), .None)
+        let i: u64 = 0u64
+        while i < characters.len() {
+            let id: u32 = characters[i]
+            let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+            let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
+            let input_fg: Option<Color> = ctx.arena[id.to_u64()].animation.input_fg_color
+            let input_bg: Option<Color> = ctx.arena[id.to_u64()].animation.input_bg_color
+            let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+            let final_colors: ColorPair = if dynamic {
+                ColorPair.new(input_fg, input_bg)
+            } else {
+                match final_gradient_coordinate_map.get(input_coord) {
+                    .Some(c) => ColorPair.new(.Some(c), .None),
+                    .None => return orbittingvolley_error_other("missing gradient coordinate"),
+                }
+            }
+            e.character_final_color_map[id.to_u64()] = .Some(final_colors)
+            let path_id: str = match ctx.arena[id.to_u64()].motion.new_path(
+                cfg.character_movement_speed,
+                .Some(cfg.character_easing),
+                .Some(1i64),
+                0i64,
+                false,
+                "input_path",
+            ) {
+                .Some(p) => p,
+                .None => return orbittingvolley_error_other("could not create input path"),
+            }
+            let pidx: u64 = match ctx.arena[id.to_u64()].motion.path_index(path_id) {
+                .Some(v) => v,
+                .None => return orbittingvolley_error_other("input path missing"),
+            }
+            let wp_opt: Option<Waypoint> = ctx.arena[id.to_u64()].motion.paths[pidx].new_waypoint(
+                input_coord, [], "",
+            )
+            if wp_opt is .None {
+                return orbittingvolley_error_other("could not create input waypoint")
+            }
+            if !ctx.register_event(
+                id,
+                Event.PathComplete,
+                CallerKey.Path("input_path".clone()),
+                EventAction.SetLayer(0i64),
+            ) {
+                return orbittingvolley_error_other("register_event failed")
+            }
+            ctx.set_appearance(
+                id,
+                input_symbol.clone(),
+                uses_pre,
+                .Some(input_symbol),
+                .Some(final_colors),
+            )
+            i += 1u64
+        }
+
+        let launcher_coords: Vec<Coord> = [
+            Coord.new(ctx.canvas.left, ctx.canvas.top),
+            Coord.new(ctx.canvas.right, ctx.canvas.top),
+            Coord.new(ctx.canvas.right, ctx.canvas.bottom),
+            Coord.new(ctx.canvas.left, ctx.canvas.bottom),
+        ].to_vec()
+        let launcher_symbols: Vec<str> = [
+            cfg.top_launcher_symbol.clone(),
+            cfg.right_launcher_symbol.clone(),
+            cfg.bottom_launcher_symbol.clone(),
+            cfg.left_launcher_symbol.clone(),
+        ].to_vec()
+        let li: u64 = 0u64
+        while li < launcher_coords.len() {
+            let character: u32 = ctx.add_character(launcher_symbols[li].clone(), launcher_coords[li])
+            ctx.arena[character.to_u64()].layer = 2i64
+            ctx.set_character_visibility(character, true)
+            ctx.active_insert(character)
+            e.launchers.push(Launcher { character: character, magazine: [] })
+            li += 1u64
+        }
+        let main_character: u32 = e.launchers[0].character
+        let main_color: Color = match e.final_gradient_last_color {
+            .Some(c) => c,
+            .None => orbittingvolley_hex_or("000000"),
+        }
+        let main_input_symbol: str = ctx.arena[main_character.to_u64()].input_symbol.clone()
+        let main_uses_pre: bool = ctx.arena[main_character.to_u64()].uses_input_preexisting_colors
+        ctx.set_appearance(
+            main_character,
+            main_input_symbol.clone(),
+            main_uses_pre,
+            .Some(main_input_symbol),
+            .Some(ColorPair.new(.Some(main_color), .None)),
+        )
+        let path_res: Option<EngineError> = orbittingvolley_build_launcher_paths(
+            mut ctx, main_character, cfg.launcher_movement_speed,
+        )
+        match path_res {
+            .Some(err) => return .Some(err),
+            .None => {},
+        }
+        EngineCtx.activate_path<OrbittingVolley>(mut ctx, mut e, main_character, "perimeter")
+
+        let sorted_chars: Vec<u32> = []
+        let groups: Vec<Vec<u32>> = ctx.get_characters_grouped(
+            CharacterFilter.default(), CharacterGroup.CenterToOutside,
+        )
+        let gi: u64 = 0u64
+        while gi < groups.len() {
+            let group: Vec<u32> = groups[gi].clone()
+            let ci: u64 = 0u64
+            while ci < group.len() {
+                sorted_chars.push(group[ci])
+                ci += 1u64
+            }
+            gi += 1u64
+        }
+        let index: u64 = 0u64
+        while index < sorted_chars.len() {
+            let character: u32 = sorted_chars[index]
+            let launcher_index: u64 = index % e.launchers.len()
+            e.launchers[launcher_index].magazine.push(character)
+            index += 1u64
+        }
+        e.delay = 0i64
+        .None
+    }
+
+    fn next_frame(mut e: OrbittingVolley, mut ctx: EngineCtx) -> Option<str> {
+        let any_magazine: bool = false
+        let mi: u64 = 0u64
+        while mi < e.launchers.len() {
+            if e.launchers[mi].magazine.len() > 0u64 {
+                any_magazine = true
+                break
+            }
+            mi += 1u64
+        }
+        if any_magazine || ctx.active_characters.len() > 1u64 {
+            let main_character: u32 = e.launchers[0].character
+            if ctx.arena[main_character.to_u64()].motion.active_path is .None {
+                let pidx_opt: Option<u64> = ctx.arena[main_character.to_u64()].motion.path_index("perimeter")
+                let pidx: u64 = match pidx_opt {
+                    .Some(v) => v,
+                    .None => 0u64,
+                }
+                let first_coord: Coord = ctx.arena[main_character.to_u64()].motion.paths[pidx].waypoints[0].coord
+                ctx.arena[main_character.to_u64()].motion.set_coordinate(first_coord)
+                EngineCtx.activate_path<OrbittingVolley>(mut ctx, mut e, main_character, "perimeter")
+                ctx.active_insert(main_character)
+            }
+            let current_coord: Coord = ctx.arena[main_character.to_u64()].motion.current_coord
+            let color: Color = match e.launcher_gradient_coordinate_map.get(current_coord) {
+                .Some(c) => c,
+                .None => orbittingvolley_hex_or("000000"),
+            }
+            let symbol: str = e.config.top_launcher_symbol.clone()
+            let input_symbol: str = ctx.arena[main_character.to_u64()].input_symbol.clone()
+            let uses_pre: bool = ctx.arena[main_character.to_u64()].uses_input_preexisting_colors
+            ctx.set_appearance(
+                main_character,
+                input_symbol.clone(),
+                uses_pre,
+                .Some(symbol),
+                .Some(ColorPair.new(.Some(color), .None)),
+            )
+            let child_index: u64 = 1u64
+            while child_index < e.launchers.len() {
+                orbittingvolley_set_launcher_coordinates(e, mut ctx, 0u64, child_index)
+                child_index += 1u64
+            }
+            if e.delay == 0i64 {
+                let launcher_index: u64 = 0u64
+                while launcher_index < e.launchers.len() {
+                    let raw_count: f64 = (e.config.volley_size * ctx.input_characters.len().to_f64()) / 4.0
+                    let characters_to_launch: i64 = std.num.max(raw_count.to_i64(), 1i64)
+                    let n: i64 = 0i64
+                    while n < characters_to_launch {
+                        match orbittingvolley_launch(mut e, mut ctx, launcher_index) {
+                            .Some(next_char) => { ctx.active_insert(next_char) }
+                            .None => {},
+                        }
+                        n += 1i64
+                    }
+                    launcher_index += 1u64
+                }
+                e.delay = e.config.launch_delay
+            } else {
+                e.delay -= 1i64
+            }
+            EngineCtx.update<OrbittingVolley>(mut ctx, mut e)
+            return .Some(ctx.frame())
+        }
+        if !e.complete {
+            e.complete = true
+            let li: u64 = 0u64
+            while li < e.launchers.len() {
+                let character: u32 = e.launchers[li].character
+                ctx.set_character_visibility(character, false)
+                li += 1u64
+            }
+            return .Some(ctx.frame())
+        }
+        .None
+    }
+}
+
+test "orbittingvolley defaults and first frame render" {
+    let cfg = OrbittingVolleyConfig.default()
+    assert cfg.top_launcher_symbol == "█"
+    assert cfg.launcher_movement_speed == 0.8
+    assert cfg.character_movement_speed == 1.5
+    assert cfg.volley_size == 0.03
+    assert cfg.launch_delay == 30i64
+    assert cfg.character_easing is Easing.OutSine
+    assert cfg.final_gradient_stops.len() == 2u64
+    assert cfg.final_gradient_steps.len() == 1u64 && cfg.final_gradient_steps[0] == 12i64
+    assert cfg.final_gradient_direction is GradientDirection.Radial
+    let tcfg = TerminalConfig.default()
+    tcfg.ignore_terminal_dimensions = true
+    let ctx_opt = EngineCtx.parse("hi", tcfg, 80i64, 24i64, Rng.seeded(42u64))
+    let ctx = match ctx_opt { .Some(c) => c, .None => return }
+    let eff = OrbittingVolley.new(cfg)
+    match eff.build(mut ctx) { .Some(_) => assert false, .None => {} }
+    match eff.next_frame(mut ctx) {
+        .Some(frame) => assert frame.contains("38;2;"),
+        .None => assert false,
+    }
+}

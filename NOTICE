@@ -1,0 +1,23 @@
+blood-ttfx is a pure-Blood port of ttfx, which is a Rust port of TerminalTextEffects (TTE).
+
+    TerminalTextEffects
+    https://github.com/ChrisBuilds/terminaltexteffects
+    MIT License, Copyright (c) 2023 ChrisBuilds
+    Pinned upstream: commit 7a91dd9ca6ee0c4f4b1484efee0ecac1bb84104e (v0.15.0)
+
+    ttfx
+    https://github.com/omacom/ttfx
+    MIT License, Copyright (c) 2026 37signals / omacom-io
+    Port reference: ttfx 0.5.1 (its legacy engine, byte-identical to TTE v0.15.0)
+
+    blood-ttfx
+    MIT License, Copyright (c) 2026 blood-ttfx contributors
+
+Every shipped effect, the animation engine architecture, and the command-line
+interface are TTE's design, carried through ttfx's Rust transcription into Blood.
+The port reproduces ttfx's legacy-engine frame output byte for byte for the
+ported effects and terminal layouts, and adds none of its own art.
+
+The original ttfx license text is preserved in LICENSE.ttfx. The golden parity
+hashes in tools/parity/ were generated from the reference ttfx binary's legacy
+engine (`TTFX_FX=0`). Upstream TTE source is not vendored here.

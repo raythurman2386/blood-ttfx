@@ -1,0 +1,333 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Easing functions and sequence easers ported from ttfx `utils/easing.rs` (MIT).
+namespace ttfx
+
+@derive(Copy, std.Eq, std.Show)
+pub enum Easing {
+    Linear
+    InSine
+    OutSine
+    InOutSine
+    InQuad
+    OutQuad
+    InOutQuad
+    InCubic
+    OutCubic
+    InOutCubic
+    InQuart
+    OutQuart
+    InOutQuart
+    InQuint
+    OutQuint
+    InOutQuint
+    InExpo
+    OutExpo
+    InOutExpo
+    InCirc
+    OutCirc
+    InOutCirc
+    InBack
+    OutBack
+    InOutBack
+    InElastic
+    OutElastic
+    InOutElastic
+    InBounce
+    OutBounce
+    InOutBounce
+    CubicBezier(f64, f64, f64, f64)
+}
+
+/// CLI parser for the 31 named functions.
+pub fn Easing.parse(s: str) -> Option<Easing> {
+    match s.ascii_lower_str() {
+        "linear" => .Some(.Linear)
+        "in_sine" => .Some(.InSine)
+        "out_sine" => .Some(.OutSine)
+        "in_out_sine" => .Some(.InOutSine)
+        "in_quad" => .Some(.InQuad)
+        "out_quad" => .Some(.OutQuad)
+        "in_out_quad" => .Some(.InOutQuad)
+        "in_cubic" => .Some(.InCubic)
+        "out_cubic" => .Some(.OutCubic)
+        "in_out_cubic" => .Some(.InOutCubic)
+        "in_quart" => .Some(.InQuart)
+        "out_quart" => .Some(.OutQuart)
+        "in_out_quart" => .Some(.InOutQuart)
+        "in_quint" => .Some(.InQuint)
+        "out_quint" => .Some(.OutQuint)
+        "in_out_quint" => .Some(.InOutQuint)
+        "in_expo" => .Some(.InExpo)
+        "out_expo" => .Some(.OutExpo)
+        "in_out_expo" => .Some(.InOutExpo)
+        "in_circ" => .Some(.InCirc)
+        "out_circ" => .Some(.OutCirc)
+        "in_out_circ" => .Some(.InOutCirc)
+        "in_back" => .Some(.InBack)
+        "out_back" => .Some(.OutBack)
+        "in_out_back" => .Some(.InOutBack)
+        "in_elastic" => .Some(.InElastic)
+        "out_elastic" => .Some(.OutElastic)
+        "in_out_elastic" => .Some(.InOutElastic)
+        "in_bounce" => .Some(.InBounce)
+        "out_bounce" => .Some(.OutBounce)
+        "in_out_bounce" => .Some(.InOutBounce)
+        _ => .None
+    }
+}
+
+priv fn out_bounce(p: f64) -> f64 {
+    let n1: f64 = 7.5625
+    let d1: f64 = 2.75
+    if p < 1.0 / d1 {
+        n1 * p.pow(2.0)
+    } else if p < 2.0 / d1 {
+        n1 * (p - 1.5 / d1).pow(2.0) + 0.75
+    } else if p < 2.5 / d1 {
+        n1 * (p - 2.25 / d1).pow(2.0) + 0.9375
+    } else {
+        n1 * (p - 2.625 / d1).pow(2.0) + 0.984375
+    }
+}
+
+priv fn bezier_sample_x(x1: f64, x2: f64, t: f64) -> f64 {
+    3.0 * x1 * (1.0 - t).pow(2.0) * t + 3.0 * x2 * (1.0 - t) * t.pow(2.0) + t.pow(3.0)
+}
+
+priv fn bezier_sample_y(y1: f64, y2: f64, t: f64) -> f64 {
+    3.0 * y1 * (1.0 - t).pow(2.0) * t + 3.0 * y2 * (1.0 - t) * t.pow(2.0) + t.pow(3.0)
+}
+
+priv fn bezier_derivative_x(x1: f64, x2: f64, t: f64) -> f64 {
+    3.0 * (1.0 - t).pow(2.0) * x1 + 6.0 * (1.0 - t) * t * (x2 - x1) + 3.0 * t.pow(2.0) * (1.0 - x2)
+}
+
+priv fn bezier_easing(x1: f64, y1: f64, x2: f64, y2: f64, progress: f64) -> f64 {
+    if progress <= 0.0 { return 0.0 }
+    if progress >= 1.0 { return 1.0 }
+    let t: f64 = progress
+    let iter: u64 = 0u64
+    while iter < 20u64 {
+        let dx: f64 = bezier_sample_x(x1, x2, t) - progress
+        if dx.abs() < 0.00001 { break }
+        let d: f64 = bezier_derivative_x(x1, x2, t)
+        if d.abs() < 0.000001 { break }
+        t -= dx / d
+        iter += 1u64
+    }
+    bezier_sample_y(y1, y2, t)
+}
+
+/// Evaluate the easing at progress p in [0, 1].
+pub fn Easing.ease(e: Easing, p: f64) -> f64 {
+    match e {
+        Easing.Linear => p
+        Easing.InSine => 1.0 - ((p * std.f64.PI) / 2.0).cos()
+        Easing.OutSine => ((p * std.f64.PI) / 2.0).sin()
+        Easing.InOutSine => -(std.f64.PI * p).cos() / 2.0 + 0.5
+        Easing.InQuad => p.pow(2.0)
+        Easing.OutQuad => 1.0 - (1.0 - p) * (1.0 - p)
+        Easing.InOutQuad => {
+            if p < 0.5 { 2.0 * p.pow(2.0) } else { 1.0 - (-2.0 * p + 2.0).pow(2.0) / 2.0 }
+        }
+        Easing.InCubic => p.pow(3.0)
+        Easing.OutCubic => 1.0 - (1.0 - p).pow(3.0)
+        Easing.InOutCubic => {
+            if p < 0.5 { 4.0 * p.pow(3.0) } else { 1.0 - (-2.0 * p + 2.0).pow(3.0) / 2.0 }
+        }
+        Easing.InQuart => p.pow(4.0)
+        Easing.OutQuart => 1.0 - (1.0 - p).pow(4.0)
+        Easing.InOutQuart => {
+            if p < 0.5 { 8.0 * p.pow(4.0) } else { 1.0 - (-2.0 * p + 2.0).pow(4.0) / 2.0 }
+        }
+        Easing.InQuint => p.pow(5.0)
+        Easing.OutQuint => 1.0 - (1.0 - p).pow(5.0)
+        Easing.InOutQuint => {
+            if p < 0.5 { 16.0 * p.pow(5.0) } else { 1.0 - (-2.0 * p + 2.0).pow(5.0) / 2.0 }
+        }
+        Easing.InExpo => {
+            if p == 0.0 { 0.0 } else { 2.0f64.pow(10.0 * p - 10.0) }
+        }
+        Easing.OutExpo => {
+            if p == 1.0 { 1.0 } else { 1.0 - 2.0f64.pow(-10.0 * p) }
+        }
+        Easing.InOutExpo => {
+            if p == 0.0 { 0.0 }
+            else if p == 1.0 { 1.0 }
+            else if p < 0.5 { 2.0f64.pow(20.0 * p - 10.0) / 2.0 }
+            else { (2.0 - 2.0f64.pow(-20.0 * p + 10.0)) / 2.0 }
+        }
+        Easing.InCirc => 1.0 - (1.0 - p.pow(2.0)).sqrt()
+        Easing.OutCirc => (1.0 - (p - 1.0).pow(2.0)).sqrt()
+        Easing.InOutCirc => {
+            if p < 0.5 {
+                (1.0 - (1.0 - (2.0 * p).pow(2.0)).sqrt()) / 2.0
+            } else {
+                ((1.0 - (-2.0 * p + 2.0).pow(2.0)).sqrt() + 1.0) / 2.0
+            }
+        }
+        Easing.InBack => {
+            let c1: f64 = 1.70158
+            let c3: f64 = c1 + 1.0
+            c3 * p.pow(3.0) - c1 * p.pow(2.0)
+        }
+        Easing.OutBack => {
+            let c1: f64 = 1.70158
+            let c3: f64 = c1 + 1.0
+            1.0 + c3 * (p - 1.0).pow(3.0) + c1 * (p - 1.0).pow(2.0)
+        }
+        Easing.InOutBack => {
+            let c1: f64 = 1.70158
+            let c2: f64 = c1 * 1.525
+            if p < 0.5 {
+                ((2.0 * p).pow(2.0) * ((c2 + 1.0) * 2.0 * p - c2)) / 2.0
+            } else {
+                ((2.0 * p - 2.0).pow(2.0) * ((c2 + 1.0) * (p * 2.0 - 2.0) + c2) + 2.0) / 2.0
+            }
+        }
+        Easing.InElastic => {
+            let c4: f64 = (2.0 * std.f64.PI) / 3.0
+            if p == 0.0 { 0.0 }
+            else if p == 1.0 { 1.0 }
+            else { -(2.0f64.pow(10.0 * p - 10.0)) * ((p * 10.0 - 10.75) * c4).sin() }
+        }
+        Easing.OutElastic => {
+            let c4: f64 = (2.0 * std.f64.PI) / 3.0
+            if p == 0.0 { 0.0 }
+            else if p == 1.0 { 1.0 }
+            else { 2.0f64.pow(-10.0 * p) * ((p * 10.0 - 0.75) * c4).sin() + 1.0 }
+        }
+        Easing.InOutElastic => {
+            let c5: f64 = (2.0 * std.f64.PI) / 4.5
+            if p == 0.0 { 0.0 }
+            else if p == 1.0 { 1.0 }
+            else if p < 0.5 {
+                -(2.0f64.pow(20.0 * p - 10.0) * ((20.0 * p - 11.125) * c5).sin()) / 2.0
+            } else {
+                (2.0f64.pow(-20.0 * p + 10.0) * ((20.0 * p - 11.125) * c5).sin()) / 2.0 + 1.0
+            }
+        }
+        Easing.InBounce => 1.0 - out_bounce(1.0 - p)
+        Easing.OutBounce => out_bounce(p)
+        Easing.InOutBounce => {
+            if p < 0.5 { (1.0 - out_bounce(1.0 - 2.0 * p)) / 2.0 }
+            else { (1.0 + out_bounce(2.0 * p - 1.0)) / 2.0 }
+        }
+        Easing.CubicBezier(x1, y1, x2, y2) => bezier_easing(x1, y1, x2, y2, p)
+    }
+}
+
+/// easing.EasingTracker.
+pub struct EasingTracker {
+    pub easing_function: Easing
+    pub total_steps: i64
+    pub clamp: bool
+    pub current_step: i64
+    pub progress_ratio: f64
+    pub step_delta: f64
+    pub eased_value: f64
+    last_eased_value: f64
+}
+
+pub fn EasingTracker.new(easing_function: Easing, total_steps: i64, clamp: bool) -> EasingTracker {
+    EasingTracker {
+        easing_function, total_steps, clamp, current_step: 0i64, progress_ratio: 0.0,
+        step_delta: 0.0, eased_value: 0.0, last_eased_value: 0.0,
+    }
+}
+
+pub fn EasingTracker.step(mut t: EasingTracker) -> f64 {
+    if t.current_step < t.total_steps {
+        t.current_step += 1i64
+        t.progress_ratio = t.current_step.to_f64() / t.total_steps.to_f64()
+        t.eased_value = t.easing_function.ease(t.progress_ratio)
+        if t.clamp {
+            if t.eased_value > 1.0 { t.eased_value = 1.0 }
+            if t.eased_value < 0.0 { t.eased_value = 0.0 }
+        }
+        t.step_delta = t.eased_value - t.last_eased_value
+        t.last_eased_value = t.eased_value
+    }
+    t.eased_value
+}
+
+pub fn EasingTracker.reset(mut t: EasingTracker) {
+    t.current_step = 0i64
+    t.progress_ratio = 0.0
+    t.step_delta = 0.0
+    t.eased_value = 0.0
+    t.last_eased_value = 0.0
+}
+
+pub fn EasingTracker.is_complete(t: EasingTracker) -> bool {
+    t.current_step >= t.total_steps
+}
+
+/// Index ranges of the elements added and removed by one step.
+@derive(Copy, std.Eq, std.Show)
+pub struct SequenceStep {
+    pub added_from: u64
+    pub added_to: u64
+    pub removed_from: u64
+    pub removed_to: u64
+}
+
+/// easing.SequenceEaser over owned elements.
+pub struct SequenceEaser<T> {
+    pub sequence: Vec<T>
+    pub easing_tracker: EasingTracker
+}
+
+pub fn SequenceEaser.new<T>(move sequence: Vec<T>, easing_function: Easing, total_steps: i64) -> SequenceEaser<T> {
+    SequenceEaser { sequence, easing_tracker: EasingTracker.new(easing_function, total_steps, true) }
+}
+
+pub fn SequenceEaser.step<T>(mut e: SequenceEaser<T>) -> SequenceStep {
+    let previous_eased: f64 = e.easing_tracker.eased_value
+    let eased_value: f64 = e.easing_tracker.step()
+    let seq_len: u64 = e.sequence.len()
+    if seq_len == 0u64 {
+        return SequenceStep { added_from: 0u64, added_to: 0u64, removed_from: 0u64, removed_to: 0u64 }
+    }
+    let length: u64 = (eased_value * seq_len.to_f64()).to_i64().to_u64()
+    let previous_length: u64 = (previous_eased * seq_len.to_f64()).to_i64().to_u64()
+    if length > previous_length {
+        SequenceStep { added_from: previous_length, added_to: length, removed_from: 0u64, removed_to: 0u64 }
+    } else if length < previous_length {
+        SequenceStep { added_from: 0u64, added_to: 0u64, removed_from: length, removed_to: previous_length }
+    } else {
+        SequenceStep { added_from: 0u64, added_to: 0u64, removed_from: 0u64, removed_to: 0u64 }
+    }
+}
+
+pub fn SequenceEaser.is_complete<T>(e: SequenceEaser<T>) -> bool {
+    e.easing_tracker.is_complete()
+}
+
+pub fn SequenceEaser.reset<T>(mut e: SequenceEaser<T>) {
+    e.easing_tracker.reset()
+}
+
+test "easing endpoints and parser" {
+    assert Easing.Linear.ease(0.0) == 0.0
+    assert Easing.Linear.ease(1.0) == 1.0
+    assert Easing.parse("in_out_circ") is .Some(.InOutCirc)
+    assert Easing.parse("linear") is .Some(.Linear)
+    assert (Easing.parse("out_quad") ?? Easing.Linear) is .OutQuad
+    assert Easing.InQuad.ease(0.5) == 0.25
+}
+
+test "sequence easer linear yields one per step" {
+    let seq: Vec<u64> = [10u64, 20u64, 30u64, 40u64].to_vec()
+    let easer = SequenceEaser.new<u64>(move seq, Easing.Linear, 4i64)
+    let step1 = easer.step()
+    assert step1.added_from == 0u64 && step1.added_to == 1u64
+    let step2 = easer.step()
+    assert step2.added_from == 1u64 && step2.added_to == 2u64
+    let step3 = easer.step()
+    assert step3.added_from == 2u64 && step3.added_to == 3u64
+    let step4 = easer.step()
+    assert step4.added_from == 3u64 && step4.added_to == 4u64
+    assert easer.is_complete()
+}

@@ -1,0 +1,456 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// spotlights, ported from ttfx legacy `src/effects/spotlights.rs` (MIT,
+/// itself ported from TerminalTextEffects).
+namespace ttfx
+
+priv fn spotlights_error_other(msg: str) -> Option<EngineError> {
+    .Some(EngineError.Other(msg.clone()))
+}
+
+priv fn spotlights_hex_or(hex: str) -> Color {
+    Color.from_hex(hex) ?? Color.from_rgb(0u8, 0u8, 0u8)
+}
+
+pub struct SpotlightsConfig {
+    pub beam_width_ratio: f64
+    pub beam_falloff: f64
+    pub search_duration: i64
+    pub search_speed_range: (f64, f64)
+    pub spotlight_count: i64
+    pub final_gradient_stops: Vec<Color>
+    pub final_gradient_steps: Vec<i64>
+    pub final_gradient_direction: GradientDirection
+}
+
+pub fn SpotlightsConfig.default() -> SpotlightsConfig {
+    let stops: Vec<Color> = []
+    stops.push(spotlights_hex_or("ab48ff"))
+    stops.push(spotlights_hex_or("e7b2b2"))
+    stops.push(spotlights_hex_or("fffebd"))
+    SpotlightsConfig {
+        beam_width_ratio: 2.0,
+        beam_falloff: 0.3,
+        search_duration: 550i64,
+        search_speed_range: (0.35, 0.75),
+        spotlight_count: 3i64,
+        final_gradient_stops: stops,
+        final_gradient_steps: [12i64].to_vec(),
+        final_gradient_direction: GradientDirection.Vertical,
+    }
+}
+
+pub struct Spotlights {
+    pub config: SpotlightsConfig
+    illuminated_chars: Vec<u32>
+    illuminated_scratch: Vec<u32>
+    character_bright: Vec<ColorPair>
+    character_dark: Vec<ColorPair>
+    spotlights: Vec<u32>
+    illuminate_range: i64
+    search_duration: i64
+    searching: bool
+    expanding: bool
+    complete: bool
+}
+
+pub fn Spotlights.new(config: SpotlightsConfig) -> Spotlights {
+    Spotlights {
+        config: config.clone(),
+        illuminated_chars: [],
+        illuminated_scratch: [],
+        character_bright: [],
+        character_dark: [],
+        spotlights: [],
+        illuminate_range: 1i64,
+        search_duration: 0i64,
+        searching: true,
+        expanding: false,
+        complete: false,
+    }
+}
+
+/// Sorted-unique set insert matching ActiveCharacters ascending iteration.
+priv fn spotlights_sorted_insert(mut xs: Vec<u32>, id: u32) {
+    let i: u64 = 0u64
+    while i < xs.len() {
+        if xs[i] == id { return }
+        if xs[i] > id {
+            let _ = xs.insert(i, id) ?? ()
+            return
+        }
+        i += 1u64
+    }
+    xs.push(id)
+}
+
+priv fn spotlights_sorted_contains(xs: [u32], id: u32) -> bool {
+    let i: u64 = 0u64
+    while i < xs.len() {
+        if xs[i] == id { return true }
+        if xs[i] > id { return false }
+        i += 1u64
+    }
+    false
+}
+
+priv fn spotlights_adjust_color_pair_brightness(colors: ColorPair, brightness_factor: f64) -> ColorPair {
+    let fg: Option<Color> = match colors.fg_color {
+        .Some(c) => .Some(adjust_color_brightness(c, brightness_factor)),
+        .None => .None,
+    }
+    let bg: Option<Color> = match colors.bg_color {
+        .Some(c) => .Some(adjust_color_brightness(c, brightness_factor)),
+        .None => .None,
+    }
+    ColorPair.new(fg, bg)
+}
+
+priv fn spotlights_has_input_colors(ctx: EngineCtx, id: u32) -> bool {
+    let fg: Option<Color> = ctx.arena[id.to_u64()].animation.input_fg_color
+    let bg: Option<Color> = ctx.arena[id.to_u64()].animation.input_bg_color
+    fg is .Some(_) || bg is .Some(_)
+}
+
+priv fn spotlights_is_spotlightable(ctx: EngineCtx, id: u32) -> bool {
+    ctx.arena[id.to_u64()].input_symbol != " " || spotlights_has_input_colors(ctx, id)
+}
+
+priv fn spotlights_get_expand_color_override(expanding: bool, ctx: EngineCtx, id: u32) -> Option<ColorPair> {
+    if !expanding || ctx.config.existing_color_handling != ExistingColorHandling.Dynamic {
+        return .None
+    }
+    let input_fg: Option<Color> = ctx.arena[id.to_u64()].animation.input_fg_color
+    let input_bg: Option<Color> = ctx.arena[id.to_u64()].animation.input_bg_color
+    if input_fg is .None && input_bg is .Some(_) {
+        return .Some(ColorPair.new(.None, input_bg))
+    }
+    if !spotlights_has_input_colors(ctx, id) {
+        return .Some(ColorPair.default())
+    }
+    .None
+}
+
+priv fn spotlights_find_coord_at_minimum_distance(
+    mut ctx: EngineCtx, origin_coord: Coord, minimum_distance: i64,
+) -> Coord {
+    loop {
+        let rng: Rng = ctx.rng
+        let coord: Coord = ctx.canvas.random_coord(mut rng, false, false)
+        ctx.rng = rng
+        let distance: f64 = find_length_of_line(origin_coord, coord, false)
+        if distance >= minimum_distance.to_f64() {
+            return coord
+        }
+    }
+}
+
+priv fn spotlights_make_spotlights(
+    mut ctx: EngineCtx, cfg: SpotlightsConfig, num_spotlights: i64,
+) -> Option<Vec<u32>> {
+    let spotlights: Vec<u32> = []
+    let minimum_distance: i64 = floor_div(ctx.canvas.right, 4i64)
+    let si: i64 = 0i64
+    while si < num_spotlights {
+        let rng_spawn: Rng = ctx.rng
+        let spawn_coord: Coord = ctx.canvas.random_coord(mut rng_spawn, true, false)
+        ctx.rng = rng_spawn
+        let spotlight: u32 = ctx.add_character("O", spawn_coord)
+        spotlights.push(spotlight)
+
+        let target_coords: Vec<Coord> = []
+        let rng_target: Rng = ctx.rng
+        let target0: Coord = ctx.canvas.random_coord(mut rng_target, false, false)
+        ctx.rng = rng_target
+        let last_coord: Coord = target0
+        target_coords.push(last_coord)
+        let ti: i64 = 0i64
+        while ti < 10i64 {
+            let next_coord: Coord = spotlights_find_coord_at_minimum_distance(
+                mut ctx, last_coord, minimum_distance,
+            )
+            target_coords.push(next_coord)
+            last_coord = next_coord
+            ti += 1i64
+        }
+
+        let paths: Vec<str> = []
+        let ci: u64 = 0u64
+        while ci < target_coords.len() {
+            let coord: Coord = target_coords[ci]
+            let rng_speed: Rng = ctx.rng
+            let speed: f64 = rng_speed.uniform(cfg.search_speed_range.0, cfg.search_speed_range.1)
+            ctx.rng = rng_speed
+            let plen: u64 = paths.len()
+            let path_id_in: str = "${plen}"
+            let path_id: str = match ctx.arena[spotlight.to_u64()].motion.new_path(
+                speed, .Some(Easing.InOutQuad), .None, 0i64, false, path_id_in,
+            ) {
+                .Some(p) => p,
+                .None => return .None,
+            }
+            let rng_bezier: Rng = ctx.rng
+            let bezier_control: Coord = ctx.canvas.random_coord(mut rng_bezier, true, false)
+            ctx.rng = rng_bezier
+            let pidx: u64 = match ctx.arena[spotlight.to_u64()].motion.path_index(path_id.clone()) {
+                .Some(v) => v,
+                .None => return .None,
+            }
+            let controls: Vec<Coord> = [bezier_control].to_vec()
+            let wp: Option<Waypoint> = ctx.arena[spotlight.to_u64()].motion.paths[pidx].new_waypoint(
+                coord, controls, "",
+            )
+            if wp is .None { return .None }
+            paths.push(path_id)
+            ci += 1u64
+        }
+        if !ctx.chain_paths(spotlight, paths, true) { return .None }
+
+        let canvas_center: Coord = ctx.canvas.center
+        let center_path: str = match ctx.arena[spotlight.to_u64()].motion.new_path(
+            0.5, .Some(Easing.InOutSine), .None, 0i64, false, "center",
+        ) {
+            .Some(p) => p,
+            .None => return .None,
+        }
+        let cpidx: u64 = match ctx.arena[spotlight.to_u64()].motion.path_index(center_path) {
+            .Some(v) => v,
+            .None => return .None,
+        }
+        let center_wp: Option<Waypoint> = ctx.arena[spotlight.to_u64()].motion.paths[cpidx].new_waypoint(
+            canvas_center, [], "",
+        )
+        if center_wp is .None { return .None }
+        si += 1i64
+    }
+    .Some(spotlights)
+}
+
+priv fn spotlights_illuminate_chars(mut e: Spotlights, mut ctx: EngineCtx, range_: i64) {
+    let chars_in_range: Vec<u32> = []
+    let si: u64 = 0u64
+    while si < e.spotlights.len() {
+        let spotlight: u32 = e.spotlights[si]
+        let current_coord: Coord = ctx.arena[spotlight.to_u64()].motion.current_coord
+        let coords: Vec<Coord> = find_coords_in_circle(current_coord, range_)
+        let ci: u64 = 0u64
+        while ci < coords.len() {
+            match ctx.get_character_by_input_coord(coords[ci]) {
+                .Some(id) => {
+                    if spotlights_is_spotlightable(ctx, id) {
+                        spotlights_sorted_insert(mut chars_in_range, id)
+                    }
+                }
+                .None => {},
+            }
+            ci += 1u64
+        }
+        si += 1u64
+    }
+
+    let old_illuminated: Vec<u32> = e.illuminated_chars.clone()
+    let oi: u64 = 0u64
+    while oi < old_illuminated.len() {
+        let id: u32 = old_illuminated[oi]
+        if !spotlights_sorted_contains(chars_in_range, id) {
+            let expand_override: Option<ColorPair> = spotlights_get_expand_color_override(
+                e.expanding, ctx, id,
+            )
+            let colors: ColorPair = match expand_override {
+                .None => e.character_dark[id.to_u64()],
+                .Some(overridden) => overridden,
+            }
+            let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
+            let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+            ctx.set_appearance(id, input_symbol, uses_pre, .None, .Some(colors))
+        }
+        oi += 1u64
+    }
+
+    let li: u64 = 0u64
+    while li < chars_in_range.len() {
+        let id: u32 = chars_in_range[li]
+        let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+        let distance: f64 = std.f64.INFINITY
+        let sdi: u64 = 0u64
+        while sdi < e.spotlights.len() {
+            let sid: u32 = e.spotlights[sdi]
+            let current_coord: Coord = ctx.arena[sid.to_u64()].motion.current_coord
+            let cand: f64 = find_length_of_line(current_coord, input_coord, true)
+            distance = std.f64.min(distance, cand)
+            sdi += 1u64
+        }
+        let range_f: f64 = range_.to_f64()
+        let adjusted_color: ColorPair = ColorPair.default()
+        if distance > range_f * (1.0 - e.config.beam_falloff) {
+            let brightness_factor: f64 = std.f64.max(
+                1.0 - (distance - range_f * (1.0 - e.config.beam_falloff))
+                    / (range_f * e.config.beam_falloff),
+                0.2,
+            )
+            adjusted_color = spotlights_adjust_color_pair_brightness(
+                e.character_bright[id.to_u64()], brightness_factor,
+            )
+        } else {
+            adjusted_color = e.character_bright[id.to_u64()]
+        }
+        let expand_override: Option<ColorPair> = spotlights_get_expand_color_override(
+            e.expanding, ctx, id,
+        )
+        let colors: ColorPair = match expand_override {
+            .None => adjusted_color,
+            .Some(overridden) => overridden,
+        }
+        let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
+        let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+        ctx.set_appearance(id, input_symbol, uses_pre, .None, .Some(colors))
+        li += 1u64
+    }
+
+    e.illuminated_scratch = old_illuminated
+    e.illuminated_chars = chars_in_range
+}
+
+impl Effect for Spotlights {
+    fn build(mut e: Spotlights, mut ctx: EngineCtx) -> Option<EngineError> {
+        let cfg: SpotlightsConfig = e.config.clone()
+        let dynamic_neutral_gray: Color = spotlights_hex_or("808080")
+        let spotlights: Vec<u32> = match spotlights_make_spotlights(
+            mut ctx, cfg.clone(), cfg.spotlight_count,
+        ) {
+            .Some(v) => v,
+            .None => return spotlights_error_other("could not make spotlights"),
+        }
+        e.spotlights = spotlights
+        let final_gradient: Gradient = match Gradient.new(
+            cfg.final_gradient_stops.clone(), cfg.final_gradient_steps.clone(), false, false,
+        ) {
+            .Some(g) => g,
+            .None => return spotlights_error_other("invalid final gradient"),
+        }
+        let mapping: CoordColorMap = match final_gradient.build_coordinate_color_mapping(
+            ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left, ctx.canvas.text_right,
+            cfg.final_gradient_direction,
+        ) {
+            .Some(m) => m,
+            .None => return spotlights_error_other("invalid gradient mapping"),
+        }
+        let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        let characters: Vec<u32> = ctx.get_characters(
+            CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+        )
+        e.character_bright = Vec.filled<ColorPair>(ctx.arena.len(), ColorPair.default())
+        e.character_dark = Vec.filled<ColorPair>(ctx.arena.len(), ColorPair.default())
+        let i: u64 = 0u64
+        while i < characters.len() {
+            let id: u32 = characters[i]
+            let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+            let input_fg: Option<Color> = ctx.arena[id.to_u64()].animation.input_fg_color
+            let input_bg: Option<Color> = ctx.arena[id.to_u64()].animation.input_bg_color
+            let bright_pair: ColorPair = ColorPair.default()
+            let dark_pair: ColorPair = ColorPair.default()
+            if dynamic {
+                if input_fg is .Some(_) || input_bg is .Some(_) {
+                    let bright_fg: Option<Color> = input_fg
+                    if bright_fg is .None && input_bg is .Some(_) {
+                        bright_fg = .Some(dynamic_neutral_gray)
+                    }
+                    bright_pair = ColorPair.new(bright_fg, input_bg)
+                    let dark_fg: Option<Color> = match bright_fg {
+                        .Some(fg) => .Some(adjust_color_brightness(fg, 0.2)),
+                        .None => .None,
+                    }
+                    let dark_bg: Option<Color> = match input_bg {
+                        .Some(bg) => .Some(adjust_color_brightness(bg, 0.2)),
+                        .None => .None,
+                    }
+                    dark_pair = ColorPair.new(dark_fg, dark_bg)
+                } else {
+                    bright_pair = ColorPair.new(.Some(dynamic_neutral_gray), .None)
+                    dark_pair = ColorPair.new(
+                        .Some(adjust_color_brightness(dynamic_neutral_gray, 0.2)), .None,
+                    )
+                }
+            } else {
+                let color_bright: Color = match mapping.get(input_coord) {
+                    .Some(c) => c,
+                    .None => return spotlights_error_other("missing gradient coordinate"),
+                }
+                dark_pair = ColorPair.new(.Some(adjust_color_brightness(color_bright, 0.2)), .None)
+                bright_pair = ColorPair.new(.Some(color_bright), .None)
+            }
+            ctx.set_character_visibility(id, true)
+            e.character_bright[id.to_u64()] = bright_pair
+            e.character_dark[id.to_u64()] = dark_pair
+            let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
+            let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+            ctx.set_appearance(
+                id, input_symbol.clone(), uses_pre, .Some(input_symbol), .Some(dark_pair),
+            )
+            i += 1u64
+        }
+        let smallest_dimension: i64 = std.num.min(ctx.canvas.right, ctx.canvas.top)
+        let smallest_f: f64 = smallest_dimension.to_f64()
+        let floored: f64 = std.f64.floor(smallest_f / cfg.beam_width_ratio)
+        let bounded: f64 = std.f64.min(floored, smallest_f)
+        e.illuminate_range = std.num.max(bounded.to_i64(), 1i64)
+        e.search_duration = cfg.search_duration
+        e.searching = true
+        e.expanding = false
+        e.complete = false
+        let ids: Vec<u32> = e.spotlights.clone()
+        let ai: u64 = 0u64
+        while ai < ids.len() {
+            let spotlight: u32 = ids[ai]
+            EngineCtx.activate_path<Spotlights>(mut ctx, mut e, spotlight, "0")
+            ctx.active_insert(spotlight)
+            ai += 1u64
+        }
+        .None
+    }
+
+    fn next_frame(mut e: Spotlights, mut ctx: EngineCtx) -> Option<str> {
+        if !e.complete {
+            let range_: i64 = e.illuminate_range
+            spotlights_illuminate_chars(mut e, mut ctx, range_)
+            if e.searching {
+                e.search_duration -= 1i64
+                if e.search_duration == 0i64 {
+                    let ids: Vec<u32> = e.spotlights.clone()
+                    let ai: u64 = 0u64
+                    while ai < ids.len() {
+                        let spotlight: u32 = ids[ai]
+                        EngineCtx.activate_path<Spotlights>(mut ctx, mut e, spotlight, "center")
+                        ai += 1u64
+                    }
+                    e.searching = false
+                }
+            }
+            let any_active: bool = false
+            let si: u64 = 0u64
+            while si < e.spotlights.len() {
+                let sid: u32 = e.spotlights[si]
+                if ctx.arena[sid.to_u64()].motion.active_path is .Some(_) {
+                    any_active = true
+                    break
+                }
+                si += 1u64
+            }
+            if !any_active {
+                while e.spotlights.len() > 1u64 {
+                    let _ = e.spotlights.pop() ?? 0u32
+                }
+                e.expanding = true
+                e.illuminate_range += 1i64
+                let max_dim: i64 = std.num.max(ctx.canvas.right, ctx.canvas.top)
+                let limit: f64 = std.f64.floor(max_dim.to_f64() / 1.5)
+                if e.illuminate_range.to_f64() > limit {
+                    e.complete = true
+                }
+            }
+            EngineCtx.update<Spotlights>(mut ctx, mut e)
+            return .Some(ctx.frame())
+        }
+        .None
+    }
+}

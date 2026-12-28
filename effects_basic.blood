@@ -1,0 +1,702 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Basic effects ported from ttfx legacy `src/effects/{highlight,wipe,colorshift,random_sequence}.rs`
+/// (MIT, itself ported from TerminalTextEffects).
+namespace ttfx
+
+fn error_other(msg: str) -> Option<EngineError> {
+    .Some(EngineError.Other(msg.clone()))
+}
+
+fn hex_or(hex: str) -> Color {
+    Color.from_hex(hex) ?? Color.from_rgb(0u8, 0u8, 0u8)
+}
+
+fn default_three_stops() -> Vec<Color> {
+    let v: Vec<Color> = []
+    v.push(hex_or("8A008A"))
+    v.push(hex_or("00D1FF"))
+    v.push(hex_or("FFFFFF"))
+    v
+}
+
+fn color_pair_params(colors: ColorPair) -> VisualParams {
+    let p: VisualParams = VisualParams.default()
+    p.colors = .Some(colors)
+    p
+}
+
+// ------------------------------------------------------------------ highlight
+
+pub struct HighlightConfig {
+    pub highlight_brightness: f64
+    pub highlight_direction: CharacterGroup
+    pub highlight_width: i64
+    pub final_gradient_stops: Vec<Color>
+    pub final_gradient_steps: Vec<i64>
+    pub final_gradient_direction: GradientDirection
+}
+
+pub fn HighlightConfig.default() -> HighlightConfig {
+    HighlightConfig {
+        highlight_brightness: 1.75,
+        highlight_direction: CharacterGroup.DiagonalBottomLeftToTopRight,
+        highlight_width: 8i64,
+        final_gradient_stops: default_three_stops(),
+        final_gradient_steps: [12i64].to_vec(),
+        final_gradient_direction: GradientDirection.Vertical,
+    }
+}
+
+pub struct Highlight {
+    pub config: HighlightConfig
+    easer: SequenceEaser<Vec<u32>>
+}
+
+pub fn Highlight.new(config: HighlightConfig) -> Highlight {
+    let empty_seq: Vec<Vec<u32>> = []
+    Highlight { config: config.clone(), easer: SequenceEaser.new<Vec<u32>>(empty_seq, Easing.Linear, 100i64) }
+}
+
+impl Effect for Highlight {
+    fn build(mut e: Highlight, mut ctx: EngineCtx) -> Option<EngineError> {
+        let cfg: HighlightConfig = e.config.clone()
+        let groups: Vec<Vec<u32>> = ctx.get_characters_grouped(
+            CharacterFilter.default(), cfg.highlight_direction,
+        )
+        e.easer = SequenceEaser.new<Vec<u32>>(groups, Easing.InOutCirc, 100i64)
+        let final_gradient: Gradient = match Gradient.new(
+            cfg.final_gradient_stops, cfg.final_gradient_steps, false, false,
+        ) {
+            .Some(g) => g,
+            .None => return error_other("invalid final gradient"),
+        }
+        let mapping: CoordColorMap = match final_gradient.build_coordinate_color_mapping(
+            ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left, ctx.canvas.text_right,
+            cfg.final_gradient_direction,
+        ) {
+            .Some(m) => m,
+            .None => return error_other("invalid gradient mapping"),
+        }
+        let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        let characters: Vec<u32> = ctx.get_characters(
+            CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+        )
+        let i: u64 = 0u64
+        while i < characters.len() {
+            let id: u32 = characters[i]
+            let input_fg: Option<Color> = ctx.arena[id.to_u64()].animation.input_fg_color
+            let input_bg: Option<Color> = ctx.arena[id.to_u64()].animation.input_bg_color
+            let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+            let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
+            let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+            let base_color: Option<Color> = if dynamic {
+                input_fg
+            } else {
+                match mapping.get(input_coord) {
+                    .Some(c) => .Some(c),
+                    .None => return error_other("missing gradient coordinate"),
+                }
+            }
+            let input_bg_color: Option<Color> = if dynamic { input_bg } else { .None }
+            let base_colors: ColorPair = ColorPair.new(base_color, input_bg_color)
+            ctx.set_appearance(id, input_symbol.clone(), uses_pre, .Some(input_symbol.clone()), .Some(base_colors))
+            let _ = ctx.new_scene(id, false, .None, .None, "highlight", uses_pre)
+            let highlight_gradient: Option<Gradient> = match base_color {
+                .Some(base) => {
+                    let highlight_color: Color = adjust_color_brightness(base, cfg.highlight_brightness)
+                    let stops: Vec<Color> = [base, highlight_color, highlight_color, base].to_vec()
+                    let steps: Vec<i64> = [3i64, cfg.highlight_width, 3i64].to_vec()
+                    Gradient.new(stops, steps, false, false)
+                }
+                .None => .None,
+            }
+            match highlight_gradient {
+                .Some(g) => {
+                    let fi: u64 = 0u64
+                    while fi < g.spectrum.len() {
+                        let color: Color = g.spectrum[fi]
+                        let params: VisualParams = color_pair_params(ColorPair.new(.Some(color), input_bg_color))
+                        let _ = ctx.add_frame(id, "highlight", input_symbol.clone(), 2i64, params)
+                        fi += 1u64
+                    }
+                }
+                .None => {
+                    let params: VisualParams = color_pair_params(base_colors)
+                    let _ = ctx.add_frame(id, "highlight", input_symbol.clone(), 2i64, params)
+                }
+            }
+            ctx.set_character_visibility(id, true)
+            i += 1u64
+        }
+        .None
+    }
+
+    fn next_frame(mut e: Highlight, mut ctx: EngineCtx) -> Option<str> {
+        if ctx.active_characters.len() > 0u64 || !e.easer.is_complete() {
+            let step: SequenceStep = e.easer.step()
+            let gi: u64 = step.added_from
+            while gi < step.added_to {
+                let group_len: u64 = e.easer.sequence[gi].len()
+                let k: u64 = 0u64
+                while k < group_len {
+                    let id: u32 = e.easer.sequence[gi][k]
+                    EngineCtx.activate_scene<Highlight>(mut ctx, mut e, id, "highlight")
+                    ctx.active_insert(id)
+                    k += 1u64
+                }
+                gi += 1u64
+            }
+            EngineCtx.update<Highlight>(mut ctx, mut e)
+            return .Some(ctx.frame())
+        }
+        .None
+    }
+}
+
+// ------------------------------------------------------------------ wipe
+
+pub struct WipeConfig {
+    pub wipe_direction: CharacterGroup
+    pub wipe_delay: i64
+    pub wipe_ease: Easing
+    pub final_gradient_stops: Vec<Color>
+    pub final_gradient_steps: Vec<i64>
+    pub final_gradient_frames: i64
+    pub final_gradient_direction: GradientDirection
+}
+
+pub fn WipeConfig.default() -> WipeConfig {
+    let stops: Vec<Color> = []
+    stops.push(hex_or("833ab4"))
+    stops.push(hex_or("fd1d1d"))
+    stops.push(hex_or("fcb045"))
+    WipeConfig {
+        wipe_direction: CharacterGroup.DiagonalTopLeftToBottomRight,
+        wipe_delay: 0i64,
+        wipe_ease: Easing.InOutCirc,
+        final_gradient_stops: stops,
+        final_gradient_steps: [12i64].to_vec(),
+        final_gradient_frames: 3i64,
+        final_gradient_direction: GradientDirection.Vertical,
+    }
+}
+
+pub struct Wipe {
+    pub config: WipeConfig
+    easer: SequenceEaser<Vec<u32>>
+    wipe_delay: i64
+}
+
+pub fn Wipe.new(config: WipeConfig) -> Wipe {
+    let delay: i64 = config.wipe_delay
+    let empty_seq: Vec<Vec<u32>> = []
+    Wipe { config: config.clone(), easer: SequenceEaser.new<Vec<u32>>(empty_seq, Easing.Linear, 100i64), wipe_delay: delay }
+}
+
+impl Effect for Wipe {
+    fn build(mut e: Wipe, mut ctx: EngineCtx) -> Option<EngineError> {
+        let cfg: WipeConfig = e.config.clone()
+        let groups: Vec<Vec<u32>> = ctx.get_characters_grouped(CharacterFilter.default(), cfg.wipe_direction)
+        e.easer = SequenceEaser.new<Vec<u32>>(groups, cfg.wipe_ease, 100i64)
+        let final_gradient: Gradient = match Gradient.new(
+            cfg.final_gradient_stops, cfg.final_gradient_steps, false, false,
+        ) {
+            .Some(g) => g,
+            .None => return error_other("invalid final gradient"),
+        }
+        let mapping: CoordColorMap = match final_gradient.build_coordinate_color_mapping(
+            ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left, ctx.canvas.text_right,
+            cfg.final_gradient_direction,
+        ) {
+            .Some(m) => m,
+            .None => return error_other("invalid gradient mapping"),
+        }
+        let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        let characters: Vec<u32> = ctx.get_characters(
+            CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+        )
+        let i: u64 = 0u64
+        while i < characters.len() {
+            let id: u32 = characters[i]
+            let input_fg: Option<Color> = ctx.arena[id.to_u64()].animation.input_fg_color
+            let input_bg: Option<Color> = ctx.arena[id.to_u64()].animation.input_bg_color
+            let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+            let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
+            let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+            let final_colors: ColorPair = if dynamic {
+                ColorPair.new(input_fg, input_bg)
+            } else {
+                match mapping.get(input_coord) {
+                    .Some(c) => ColorPair.new(.Some(c), .None),
+                    .None => return error_other("missing gradient coordinate"),
+                }
+            }
+            let _ = ctx.new_scene(id, false, .None, .None, "wipe", uses_pre)
+            if dynamic {
+                let frame_count: i64 = 1i64
+                let si: u64 = 0u64
+                while si < cfg.final_gradient_steps.len() {
+                    frame_count += cfg.final_gradient_steps[si]
+                    si += 1u64
+                }
+                let fi: i64 = 0i64
+                while fi < frame_count {
+                    let params: VisualParams = color_pair_params(final_colors)
+                    let _ = ctx.add_frame(id, "wipe", input_symbol.clone(), cfg.final_gradient_frames, params)
+                    fi += 1i64
+                }
+            } else {
+                let final_fg: Color = match final_colors.fg_color {
+                    .Some(c) => c,
+                    .None => return error_other("gradient mapping fg missing"),
+                }
+                let first_color: Color = final_gradient.spectrum[0]
+                let stops: Vec<Color> = [first_color, final_fg].to_vec()
+                let wipe_gradient: Gradient = match Gradient.new(stops, cfg.final_gradient_steps, false, false) {
+                    .Some(g) => g,
+                    .None => return error_other("invalid wipe gradient"),
+                }
+                let symbols: Vec<str> = [input_symbol.clone()].to_vec()
+                let ok: bool = ctx.apply_gradient(id, 
+                    "wipe", symbols, cfg.final_gradient_frames, wipe_gradient.spectrum, [],
+                )
+                if !ok { return error_other("apply_gradient failed") }
+            }
+            i += 1u64
+        }
+        .None
+    }
+
+    fn next_frame(mut e: Wipe, mut ctx: EngineCtx) -> Option<str> {
+        if ctx.active_characters.len() > 0u64 || !e.easer.is_complete() {
+            if e.wipe_delay == 0i64 {
+                let step: SequenceStep = e.easer.step()
+                let gi: u64 = step.added_from
+                while gi < step.added_to {
+                    let group_len: u64 = e.easer.sequence[gi].len()
+                    let k: u64 = 0u64
+                    while k < group_len {
+                        let id: u32 = e.easer.sequence[gi][k]
+                        EngineCtx.activate_scene<Wipe>(mut ctx, mut e, id, "wipe")
+                        ctx.set_character_visibility(id, true)
+                        ctx.active_insert(id)
+                        k += 1u64
+                    }
+                    gi += 1u64
+                }
+                let ri: u64 = step.removed_from
+                while ri < step.removed_to {
+                    let group_len: u64 = e.easer.sequence[ri].len()
+                    let k: u64 = 0u64
+                    while k < group_len {
+                        let id: u32 = e.easer.sequence[ri][k]
+                        ctx.deactivate_scene(id, .None)
+                        ctx.arena[id.to_u64()].animation.scene_reset("wipe")
+                        ctx.set_character_visibility(id, false)
+                        k += 1u64
+                    }
+                    ri += 1u64
+                }
+                e.wipe_delay = e.config.wipe_delay
+            } else {
+                e.wipe_delay -= 1i64
+            }
+            EngineCtx.update<Wipe>(mut ctx, mut e)
+            return .Some(ctx.frame())
+        }
+        .None
+    }
+}
+
+// ------------------------------------------------------------------ colorshift
+
+pub struct ColorShiftConfig {
+    pub gradient_stops: Vec<Color>
+    pub gradient_steps: Vec<i64>
+    pub gradient_frames: i64
+    pub no_travel: bool
+    pub travel_direction: GradientDirection
+    pub reverse_travel_direction: bool
+    pub no_loop: bool
+    pub cycles: i64
+    pub skip_final_gradient: bool
+    pub final_gradient_stops: Vec<Color>
+    pub final_gradient_steps: Vec<i64>
+    pub final_gradient_direction: GradientDirection
+}
+
+fn seven_rainbow() -> Vec<Color> {
+    let v: Vec<Color> = []
+    v.push(hex_or("e81416"))
+    v.push(hex_or("ffa500"))
+    v.push(hex_or("faeb36"))
+    v.push(hex_or("79c314"))
+    v.push(hex_or("487de7"))
+    v.push(hex_or("4b369d"))
+    v.push(hex_or("70369d"))
+    v
+}
+
+pub fn ColorShiftConfig.default() -> ColorShiftConfig {
+    ColorShiftConfig {
+        gradient_stops: seven_rainbow(),
+        gradient_steps: [12i64].to_vec(),
+        gradient_frames: 2i64,
+        no_travel: false,
+        travel_direction: GradientDirection.Radial,
+        reverse_travel_direction: false,
+        no_loop: false,
+        cycles: 3i64,
+        skip_final_gradient: false,
+        final_gradient_stops: seven_rainbow(),
+        final_gradient_steps: [12i64].to_vec(),
+        final_gradient_direction: GradientDirection.Vertical,
+    }
+}
+
+pub struct ColorShift {
+    pub config: ColorShiftConfig
+    loop_tracker_map: Vec<(u32, i64)>
+}
+
+pub fn ColorShift.new(config: ColorShiftConfig) -> ColorShift {
+    ColorShift { config: config.clone(), loop_tracker_map: [] }
+}
+
+fn map_color_get(m: [(u32, Color)], id: u32) -> Option<Color> {
+    let i: u64 = 0u64
+    while i < m.len() {
+        if m[i].0 == id { return .Some(m[i].1) }
+        i += 1u64
+    }
+    .None
+}
+
+fn map_color_put(mut m: Vec<(u32, Color)>, id: u32, color: Color) {
+    let i: u64 = 0u64
+    while i < m.len() {
+        if m[i].0 == id { m[i].1 = color; return }
+        i += 1u64
+    }
+    m.push((id, color))
+}
+
+fn loop_count_inc(mut m: Vec<(u32, i64)>, id: u32) -> i64 {
+    let i: u64 = 0u64
+    while i < m.len() {
+        if m[i].0 == id {
+            m[i].1 += 1i64
+            return m[i].1
+        }
+        i += 1u64
+    }
+    m.push((id, 1i64))
+    1i64
+}
+
+impl Effect for ColorShift {
+    fn dispatch_callback(mut e: ColorShift, mut ctx: EngineCtx, id: u32, _cb: EffectCallback) {
+        let count: i64 = loop_count_inc(mut e.loop_tracker_map, id)
+        if e.config.cycles == 0i64 || count < e.config.cycles {
+            EngineCtx.activate_scene<ColorShift>(mut ctx, mut e, id, "gradient")
+        } else if !e.config.skip_final_gradient {
+            EngineCtx.activate_scene<ColorShift>(mut ctx, mut e, id, "final_gradient")
+        }
+    }
+
+    fn build(mut e: ColorShift, mut ctx: EngineCtx) -> Option<EngineError> {
+        let cfg: ColorShiftConfig = e.config.clone()
+        let final_gradient: Gradient = match Gradient.new(
+            cfg.final_gradient_stops, cfg.final_gradient_steps, false, false,
+        ) {
+            .Some(g) => g,
+            .None => return error_other("invalid final gradient"),
+        }
+        let final_mapping: CoordColorMap = match final_gradient.build_coordinate_color_mapping(
+            ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left, ctx.canvas.text_right,
+            cfg.final_gradient_direction,
+        ) {
+            .Some(m) => m,
+            .None => return error_other("invalid gradient mapping"),
+        }
+        let chars1: Vec<u32> = ctx.get_characters(
+            CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+        )
+        let final_store: Vec<Option<Color>> = Vec.filled<Option<Color>>(ctx.arena.len(), .None)
+        let i: u64 = 0u64
+        while i < chars1.len() {
+            let id: u32 = chars1[i]
+            let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+            let final_color: Color = match final_mapping.get(input_coord) {
+                .Some(c) => c,
+                .None => return error_other("missing gradient coordinate"),
+            }
+            final_store[id.to_u64()] = .Some(final_color)
+            i += 1u64
+        }
+        let gradient: Gradient = match Gradient.new(cfg.gradient_stops, cfg.gradient_steps, false, !cfg.no_loop) {
+            .Some(g) => g,
+            .None => return error_other("invalid gradient"),
+        }
+        let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        i = 0u64
+        while i < chars1.len() {
+            let id: u32 = chars1[i]
+            ctx.set_character_visibility(id, true)
+            let input_fg: Option<Color> = ctx.arena[id.to_u64()].animation.input_fg_color
+            let input_bg: Option<Color> = ctx.arena[id.to_u64()].animation.input_bg_color
+            let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+            let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
+            let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+            let colors: Vec<Color> = if cfg.no_travel {
+                gradient.spectrum.clone()
+            } else {
+                let direction_index: f64 = match cfg.travel_direction {
+                    GradientDirection.Horizontal => input_coord.column.to_f64() / ctx.canvas.right.to_f64(),
+                    GradientDirection.Vertical => input_coord.row.to_f64() / ctx.canvas.top.to_f64(),
+                    GradientDirection.Diagonal => (input_coord.row + input_coord.column).to_f64()
+                        / (ctx.canvas.right + ctx.canvas.top).to_f64(),
+                    GradientDirection.Radial => match find_normalized_distance_from_center(
+                        ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left,
+                        ctx.canvas.text_right, input_coord,
+                    ) {
+                        .Some(d) => d,
+                        .None => return error_other("coordinate outside rectangle"),
+                    },
+                }
+                let shift_distance: i64 = (gradient.spectrum.len().to_f64() * direction_index).to_i64()
+                if cfg.reverse_travel_direction { shift_distance *= -1i64 }
+                let len: i64 = gradient.spectrum.len().to_i64()
+                let k: u64 = if shift_distance < 0i64 {
+                    let kk: i64 = len + shift_distance
+                    if kk > 0i64 { kk.to_u64() } else { 0u64 }
+                } else {
+                    if shift_distance < len { shift_distance.to_u64() } else { len.to_u64() }
+                }
+                let rotated: Vec<Color> = []
+                let ri: u64 = k
+                while ri < gradient.spectrum.len() { rotated.push(gradient.spectrum[ri]); ri += 1u64 }
+                ri = 0u64
+                while ri < k && ri < gradient.spectrum.len() { rotated.push(gradient.spectrum[ri]); ri += 1u64 }
+                rotated
+            }
+            let _ = ctx.new_scene(id, false, .None, .None, "gradient", uses_pre)
+            let ci: u64 = 0u64
+            while ci < colors.len() {
+                let params: VisualParams = color_pair_params(ColorPair.new(.Some(colors[ci]), .None))
+                let _ = ctx.add_frame(id, "gradient", input_symbol.clone(), cfg.gradient_frames, params)
+                ci += 1u64
+            }
+            let _ = ctx.new_scene(id, false, .None, .None, "final_gradient", uses_pre)
+            let last_color: Color = colors[colors.len() - 1u64]
+            if dynamic {
+                let fg_colors: Vec<Color> = match input_fg {
+                    .Some(c) => match Gradient.with_steps([last_color, c], 8i64, false) {
+                        .Some(g) => g.spectrum,
+                        .None => return error_other("invalid fg gradient"),
+                    },
+                    .None => [],
+                }
+                let bg_colors: Vec<Color> = match input_bg {
+                    .Some(c) => match Gradient.with_steps([last_color, c], 8i64, false) {
+                        .Some(g) => g.spectrum,
+                        .None => return error_other("invalid bg gradient"),
+                    },
+                    .None => [],
+                }
+                if fg_colors.len() > 0u64 || bg_colors.len() > 0u64 {
+                    let symbols: Vec<str> = [input_symbol.clone()].to_vec()
+                    let ok: bool = ctx.apply_gradient(id, 
+                        "final_gradient", symbols, cfg.gradient_frames, fg_colors, bg_colors,
+                    )
+                    if !ok { return error_other("apply_gradient failed") }
+                } else {
+                    let params: VisualParams = color_pair_params(ColorPair.default())
+                    let _ = ctx.add_frame(id, "final_gradient", input_symbol.clone(), cfg.gradient_frames, params)
+                }
+            } else {
+                let final_color: Color = match final_store[id.to_u64()] {
+                    .Some(c) => c,
+                    .None => return error_other("missing final color"),
+                }
+                let final_scene_gradient: Gradient = match Gradient.with_steps([last_color, final_color], 8i64, false) {
+                    .Some(g) => g,
+                    .None => return error_other("invalid final scene gradient"),
+                }
+                let ci: u64 = 0u64
+                while ci < final_scene_gradient.spectrum.len() {
+                    let params: VisualParams = color_pair_params(ColorPair.new(.Some(final_scene_gradient.spectrum[ci]), .None))
+                    let _ = ctx.add_frame(id, "final_gradient", input_symbol.clone(), cfg.gradient_frames, params)
+                    ci += 1u64
+                }
+            }
+            EngineCtx.activate_scene<ColorShift>(mut ctx, mut e, id, "gradient")
+            ctx.active_insert(id)
+            let ok_ev: bool = ctx.register_event(
+                id, Event.SceneComplete, CallerKey.Scene("gradient"), EventAction.Callback(EffectCallback { id: 0u32, args: [] }),
+            )
+            if !ok_ev { return error_other("register_event failed") }
+            i += 1u64
+        }
+        .None
+    }
+
+    fn next_frame(mut e: ColorShift, mut ctx: EngineCtx) -> Option<str> {
+        if ctx.active_characters.len() > 0u64 {
+            EngineCtx.update<ColorShift>(mut ctx, mut e)
+            return .Some(ctx.frame())
+        }
+        .None
+    }
+}
+
+// ------------------------------------------------------------------ randomsequence
+
+pub struct RandomSequenceConfig {
+    pub speed: f64
+    pub final_gradient_stops: Vec<Color>
+    pub final_gradient_steps: Vec<i64>
+    pub final_gradient_frames: i64
+    pub final_gradient_direction: GradientDirection
+}
+
+pub fn RandomSequenceConfig.default() -> RandomSequenceConfig {
+    RandomSequenceConfig {
+        speed: 0.007,
+        final_gradient_stops: default_three_stops(),
+        final_gradient_steps: [12i64].to_vec(),
+        final_gradient_frames: 8i64,
+        final_gradient_direction: GradientDirection.Vertical,
+    }
+}
+
+pub struct RandomSequence {
+    pub config: RandomSequenceConfig
+    pending_chars: Vec<u32>
+    characters_per_tick: i64
+}
+
+pub fn RandomSequence.new(config: RandomSequenceConfig) -> RandomSequence {
+    RandomSequence { config: config.clone(), pending_chars: [], characters_per_tick: 1i64 }
+}
+
+impl Effect for RandomSequence {
+    fn build(mut e: RandomSequence, mut ctx: EngineCtx) -> Option<EngineError> {
+        let cfg: RandomSequenceConfig = e.config.clone()
+        let per_tick: i64 = (cfg.speed * ctx.input_characters.len().to_f64()).to_i64()
+        e.characters_per_tick = if per_tick > 1i64 { per_tick } else { 1i64 }
+        let bg_color: Color = ctx.config.terminal_background_color
+        let final_gradient: Gradient = match Gradient.new(
+            cfg.final_gradient_stops, cfg.final_gradient_steps, false, false,
+        ) {
+            .Some(g) => g,
+            .None => return error_other("invalid final gradient"),
+        }
+        let mapping: CoordColorMap = match final_gradient.build_coordinate_color_mapping(
+            ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left, ctx.canvas.text_right,
+            cfg.final_gradient_direction,
+        ) {
+            .Some(m) => m,
+            .None => return error_other("invalid gradient mapping"),
+        }
+        let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        let characters: Vec<u32> = ctx.get_characters(
+            CharacterFilter.default(), CharacterSort.TopToBottomLeftToRight,
+        )
+        let i: u64 = 0u64
+        while i < characters.len() {
+            let id: u32 = characters[i]
+            let input_fg: Option<Color> = ctx.arena[id.to_u64()].animation.input_fg_color
+            let input_bg: Option<Color> = ctx.arena[id.to_u64()].animation.input_bg_color
+            let input_coord: Coord = ctx.arena[id.to_u64()].input_coord
+            let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
+            let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+            let final_colors: ColorPair = if dynamic {
+                ColorPair.new(input_fg, input_bg)
+            } else {
+                match mapping.get(input_coord) {
+                    .Some(c) => ColorPair.new(.Some(c), .None),
+                    .None => return error_other("missing gradient coordinate"),
+                }
+            }
+            ctx.set_character_visibility(id, false)
+            let scene_id: str = ctx.new_scene(id, false, .None, .None, "", uses_pre)
+            let symbols: Vec<str> = [input_symbol.clone()].to_vec()
+            if dynamic {
+                let final_fg: Option<Color> = final_colors.fg_color
+                let final_bg: Option<Color> = final_colors.bg_color
+                if final_fg is .Some(_) || final_bg is .Some(_) {
+                    let fg_colors: Vec<Color> = match final_fg {
+                        .Some(c) => match Gradient.with_steps([bg_color, c], 7i64, false) {
+                            .Some(g) => g.spectrum,
+                            .None => return error_other("invalid fg gradient"),
+                        },
+                        .None => [],
+                    }
+                    let bg_colors: Vec<Color> = match final_bg {
+                        .Some(c) => match Gradient.with_steps([bg_color, c], 7i64, false) {
+                            .Some(g) => g.spectrum,
+                            .None => return error_other("invalid bg gradient"),
+                        },
+                        .None => [],
+                    }
+                    let ok: bool = ctx.apply_gradient(id, 
+                        scene_id.clone(), symbols, cfg.final_gradient_frames, fg_colors, bg_colors,
+                    )
+                    if !ok { return error_other("apply_gradient failed") }
+                } else {
+                    let neutral: Gradient = match Gradient.with_steps([bg_color, hex_or("808080")], 7i64, false) {
+                        .Some(g) => g,
+                        .None => return error_other("invalid neutral gradient"),
+                    }
+                    let ok: bool = ctx.apply_gradient(id, 
+                        scene_id.clone(), symbols.clone(), cfg.final_gradient_frames, neutral.spectrum, [],
+                    )
+                    if !ok { return error_other("apply_gradient failed") }
+                    let params: VisualParams = color_pair_params(ColorPair.default())
+                    let _ = ctx.add_frame(id, scene_id.clone(), input_symbol.clone(), cfg.final_gradient_frames, params)
+                }
+            } else {
+                let final_fg: Color = match final_colors.fg_color {
+                    .Some(c) => c,
+                    .None => return error_other("gradient mapping fg missing"),
+                }
+                let gradient: Gradient = match Gradient.with_steps([bg_color, final_fg], 7i64, false) {
+                    .Some(g) => g,
+                    .None => return error_other("invalid gradient"),
+                }
+                let ok: bool = ctx.apply_gradient(id, 
+                    scene_id.clone(), symbols, cfg.final_gradient_frames, gradient.spectrum, [],
+                )
+                if !ok { return error_other("apply_gradient failed") }
+            }
+            EngineCtx.activate_scene<RandomSequence>(mut ctx, mut e, id, scene_id.clone())
+            e.pending_chars.push(id)
+            i += 1u64
+        }
+        rng_shuffle_pending(mut ctx, mut e.pending_chars)
+        .None
+    }
+
+    fn next_frame(mut e: RandomSequence, mut ctx: EngineCtx) -> Option<str> {
+        if e.pending_chars.len() > 0u64 || ctx.active_characters.len() > 0u64 {
+            let n: i64 = 0i64
+            while n < e.characters_per_tick {
+                if e.pending_chars.len() > 0u64 {
+                    let next_char: u32 = e.pending_chars.pop() ?? 0u32
+                    ctx.set_character_visibility(next_char, true)
+                    ctx.active_insert(next_char)
+                }
+                n += 1i64
+            }
+            EngineCtx.update<RandomSequence>(mut ctx, mut e)
+            return .Some(ctx.frame())
+        }
+        .None
+    }
+}
+
+fn rng_shuffle_pending(mut ctx: EngineCtx, mut ids: Vec<u32>) {
+    ctx.rng.shuffle(mut ids)
+}

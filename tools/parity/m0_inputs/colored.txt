@@ -1,0 +1,2 @@
+[31mred[0m plain [1;32mboldgreen[0m
+[38;2;255;0;128mrgb[0m [48;5;42mbg8[0m

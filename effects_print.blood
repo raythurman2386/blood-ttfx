@@ -1,0 +1,439 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// print, ported from ttfx legacy `src/effects/print_effect.rs` (MIT),
+/// itself ported from TerminalTextEffects (MIT).
+namespace ttfx
+
+priv fn print_error(msg: str) -> Option<EngineError> {
+    .Some(EngineError.Other(msg.clone()))
+}
+
+priv fn print_hex_or(hex: str) -> Color {
+    Color.from_hex(hex) ?? Color.from_rgb(0u8, 0u8, 0u8)
+}
+
+pub struct PrintConfig {
+    pub print_head_return_speed: f64
+    pub print_speed: i64
+    pub print_head_easing: Easing
+    pub final_gradient_stops: Vec<Color>
+    pub final_gradient_steps: Vec<i64>
+    pub final_gradient_direction: GradientDirection
+}
+
+pub fn PrintConfig.default() -> PrintConfig {
+    let stops: Vec<Color> = [
+        print_hex_or("02b8bd"), print_hex_or("c1f0e3"), print_hex_or("00ffa0"),
+    ].to_vec()
+    PrintConfig {
+        print_head_return_speed: 1.5,
+        print_speed: 2i64,
+        print_head_easing: Easing.InOutQuad,
+        final_gradient_stops: stops,
+        final_gradient_steps: [12i64].to_vec(),
+        final_gradient_direction: GradientDirection.Diagonal,
+    }
+}
+
+struct PrintRow {
+    untyped_chars: Vec<u32>
+    typed_chars: Vec<u32>
+}
+
+priv fn print_row_move_up(mut ctx: EngineCtx, row: PrintRow) {
+    let i: u64 = 0u64
+    while i < row.typed_chars.len() {
+        let id: u32 = row.typed_chars[i]
+        let current: Coord = ctx.arena[id.to_u64()].motion.current_coord
+        ctx.arena[id.to_u64()].motion.set_coordinate(Coord.new(current.column, current.row + 1i64))
+        i += 1u64
+    }
+}
+
+const PRINT_SET_INVISIBLE_CALLBACK: u32 = 0u32
+
+pub struct Print {
+    pub config: PrintConfig
+    pending_rows: Vec<PrintRow>
+    processed_rows: Vec<PrintRow>
+    typing_head: u32
+    character_final_color_map: Vec<Option<ColorPair>>
+    current_row: PrintRow
+    typing: bool
+    last_column: i64
+}
+
+pub fn Print.new(config: PrintConfig) -> Print {
+    Print {
+        config: config.clone(),
+        pending_rows: [],
+        processed_rows: [],
+        typing_head: 0u32,
+        character_final_color_map: [],
+        current_row: PrintRow { untyped_chars: [], typed_chars: [] },
+        typing: false,
+        last_column: 0i64,
+    }
+}
+
+/// Print::make_row (formerly PrintIterator.Row construction): trim the row,
+/// create the typing-head gradient scene for each character and activate it.
+priv fn print_make_row(mut e: Print, mut ctx: EngineCtx, characters_in: Vec<u32>) -> Option<PrintRow> {
+    let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+    let typing_head_color: Color = print_hex_or("ffffff")
+    let all_spaces: bool = true
+    let asi: u64 = 0u64
+    while asi < characters_in.len() {
+        let id: u32 = characters_in[asi]
+        if ctx.arena[id.to_u64()].input_symbol != " " {
+            all_spaces = false
+            break
+        }
+        asi += 1u64
+    }
+    let characters: Vec<u32> = []
+    if all_spaces {
+        if characters_in.len() > 0u64 { characters.push(characters_in[0u64]) }
+    } else {
+        let right_extent: i64 = 0i64
+        let found: bool = false
+        let fi: u64 = 0u64
+        while fi < characters_in.len() {
+            let id: u32 = characters_in[fi]
+            if !ctx.arena[id.to_u64()].is_fill_character {
+                let column: i64 = ctx.arena[id.to_u64()].input_coord.column
+                if !found || column > right_extent {
+                    right_extent = column
+                    found = true
+                }
+            }
+            fi += 1u64
+        }
+        if !found { return .None }
+        let ci: u64 = 0u64
+        while ci < characters_in.len() {
+            let id: u32 = characters_in[ci]
+            if ctx.arena[id.to_u64()].input_coord.column <= right_extent {
+                characters.push(id)
+            }
+            ci += 1u64
+        }
+    }
+    let untyped_chars: Vec<u32> = []
+    let i: u64 = 0u64
+    while i < characters.len() {
+        let id: u32 = characters[i]
+        let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
+        let input_column: i64 = ctx.arena[id.to_u64()].input_coord.column
+        let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+        ctx.arena[id.to_u64()].motion.set_coordinate(Coord.new(input_column, 1i64))
+        let typed_scene: str = ctx.new_scene(id, false, .None, .None, "", uses_pre)
+        let final_colors: ColorPair = match e.character_final_color_map[id.to_u64()] {
+            .Some(cp) => cp,
+            .None => return .None,
+        }
+        if dynamic {
+            let fg_spectrum: Vec<Color> = match final_colors.fg_color {
+                .Some(fg) => match Gradient.with_steps([typing_head_color, fg], 5i64, false) {
+                    .Some(g) => g.spectrum,
+                    .None => return .None,
+                },
+                .None => [],
+            }
+            let bg_spectrum: Vec<Color> = match final_colors.bg_color {
+                .Some(bg) => match Gradient.with_steps([typing_head_color, bg], 5i64, false) {
+                    .Some(g) => g.spectrum,
+                    .None => return .None,
+                },
+                .None => [],
+            }
+            if fg_spectrum.len() > 0u64 || bg_spectrum.len() > 0u64 {
+                let symbols: Vec<str> = [
+                    "█", "▓", "▒", "░", input_symbol.clone(),
+                ].to_vec()
+                let ok: bool = ctx.apply_gradient(
+                    id, typed_scene.clone(), symbols, 3i64, fg_spectrum, bg_spectrum,
+                )
+                if !ok { return .None }
+            } else {
+                let head_spectrum: Vec<Color> = match Gradient.with_steps(
+                    [typing_head_color, typing_head_color], 4i64, false,
+                ) {
+                    .Some(g) => g.spectrum,
+                    .None => return .None,
+                }
+                let symbols: Vec<str> = ["█", "▓", "▒", "░"].to_vec()
+                let ok: bool = ctx.apply_gradient(
+                    id, typed_scene.clone(), symbols, 3i64, head_spectrum, [],
+                )
+                if !ok { return .None }
+                let params: VisualParams = VisualParams.default()
+                params.colors = .Some(ColorPair.default())
+                let ok2: bool = ctx.add_frame(
+                    id, typed_scene.clone(), input_symbol.clone(), 3i64, params,
+                )
+                if !ok2 { return .None }
+            }
+        } else {
+            let final_fg: Color = match final_colors.fg_color {
+                .Some(c) => c,
+                .None => return .None,
+            }
+            let color_spectrum: Vec<Color> = match Gradient.with_steps(
+                [typing_head_color, final_fg], 5i64, false,
+            ) {
+                .Some(g) => g.spectrum,
+                .None => return .None,
+            }
+            let symbols: Vec<str> = [
+                "█", "▓", "▒", "░", input_symbol.clone(),
+            ].to_vec()
+            let ok: bool = ctx.apply_gradient(
+                id, typed_scene.clone(), symbols, 3i64, color_spectrum, [],
+            )
+            if !ok { return .None }
+        }
+        EngineCtx.activate_scene<Print>(mut ctx, mut e, id, typed_scene.clone())
+        untyped_chars.push(id)
+        i += 1u64
+    }
+    .Some(PrintRow { untyped_chars, typed_chars: [] })
+}
+
+impl Effect for Print {
+    fn dispatch_callback(mut e: Print, mut ctx: EngineCtx, id: u32, cb: EffectCallback) {
+        if cb.id == PRINT_SET_INVISIBLE_CALLBACK {
+            ctx.set_character_visibility(id, false)
+        }
+    }
+
+    fn build(mut e: Print, mut ctx: EngineCtx) -> Option<EngineError> {
+        e.typing_head = ctx.add_character("█", Coord.new(1i64, 1i64))
+
+        let cfg: PrintConfig = e.config.clone()
+        let final_gradient: Gradient = match Gradient.new(
+            cfg.final_gradient_stops, cfg.final_gradient_steps, false, false,
+        ) {
+            .Some(g) => g,
+            .None => return print_error("invalid final gradient"),
+        }
+        let final_gradient_mapping: CoordColorMap = match final_gradient.build_coordinate_color_mapping(
+            ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left, ctx.canvas.text_right,
+            cfg.final_gradient_direction,
+        ) {
+            .Some(m) => m,
+            .None => return print_error("invalid gradient mapping"),
+        }
+        let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        let filter: CharacterFilter = CharacterFilter {
+            input_chars: true,
+            inner_fill_chars: true,
+            outer_fill_chars: true,
+            added_chars: false,
+        }
+        let characters: Vec<u32> = ctx.get_characters(
+            filter, CharacterSort.TopToBottomLeftToRight,
+        )
+        e.character_final_color_map = Vec.filled<Option<ColorPair>>(ctx.arena.len(), .None)
+        let ci: u64 = 0u64
+        while ci < characters.len() {
+            let id: u32 = characters[ci]
+            let final_colors: ColorPair = if dynamic {
+                ColorPair.new(
+                    ctx.arena[id.to_u64()].animation.input_fg_color,
+                    ctx.arena[id.to_u64()].animation.input_bg_color,
+                )
+            } else {
+                let coord: Coord = ctx.arena[id.to_u64()].input_coord
+                let color: Color = match final_gradient_mapping.get(coord) {
+                    .Some(c) => c,
+                    .None => print_hex_or("ffffff"),
+                }
+                ColorPair.new(.Some(color), .None)
+            }
+            e.character_final_color_map[id.to_u64()] = .Some(final_colors)
+            ci += 1u64
+        }
+        let input_rows: Vec<Vec<u32>> = ctx.get_characters_grouped(
+            filter, CharacterGroup.RowTopToBottom,
+        )
+        let ri: u64 = 0u64
+        while ri < input_rows.len() {
+            let input_row: Vec<u32> = input_rows[ri].clone()
+            let row_opt: Option<PrintRow> = print_make_row(mut e, mut ctx, input_row)
+            let row: PrintRow = match row_opt {
+                .Some(r) => r,
+                .None => return print_error("could not make print row"),
+            }
+            e.pending_rows.push(row)
+            ri += 1u64
+        }
+        e.current_row = e.pending_rows.remove(0u64) ?? PrintRow {
+            untyped_chars: [],
+            typed_chars: [],
+        }
+        e.typing = true
+        e.last_column = 0i64
+        .None
+    }
+
+    fn next_frame(mut e: Print, mut ctx: EngineCtx) -> Option<str> {
+        let cfg: PrintConfig = e.config.clone()
+        if ctx.active_characters.len() > 0u64 || e.typing {
+            let head_id: u32 = e.typing_head
+            if ctx.arena[head_id.to_u64()].motion.active_path is .Some(_) {
+                // print head is performing a carriage return
+            } else if e.current_row.untyped_chars.len() > 0u64 {
+                let untyped_len: i64 = e.current_row.untyped_chars.len().to_i64()
+                let count: i64 = if untyped_len < cfg.print_speed {
+                    untyped_len
+                } else {
+                    cfg.print_speed
+                }
+                let k: i64 = 0i64
+                while k < count {
+                    let next_char: u32 = e.current_row.untyped_chars.remove(0u64) ?? 0u32
+                    e.current_row.typed_chars.push(next_char)
+                    ctx.set_character_visibility(next_char, true)
+                    ctx.active_insert(next_char)
+                    e.last_column = ctx.arena[next_char.to_u64()].input_coord.column
+                    k += 1i64
+                }
+            } else {
+                let finished_row: PrintRow = PrintRow {
+                    untyped_chars: e.current_row.untyped_chars.clone(),
+                    typed_chars: e.current_row.typed_chars.clone(),
+                }
+                e.processed_rows.push(finished_row)
+                e.current_row = PrintRow { untyped_chars: [], typed_chars: [] }
+                if e.pending_rows.len() > 0u64 {
+                    let pi: u64 = 0u64
+                    while pi < e.processed_rows.len() {
+                        let row: PrintRow = e.processed_rows[pi].clone()
+                        print_row_move_up(mut ctx, row)
+                        pi += 1u64
+                    }
+                    e.current_row = e.pending_rows.remove(0u64) ?? PrintRow {
+                        untyped_chars: [],
+                        typed_chars: [],
+                    }
+                    let last_idx: u64 = e.processed_rows.len() - 1u64
+                    let last_typed: Vec<u32> = e.processed_rows[last_idx].typed_chars.clone()
+                    let last_row_all_fill: bool = true
+                    let lti: u64 = 0u64
+                    while lti < last_typed.len() {
+                        if !ctx.arena[last_typed[lti].to_u64()].is_fill_character {
+                            last_row_all_fill = false
+                            break
+                        }
+                        lti += 1u64
+                    }
+                    let current_row_all_fill: bool = true
+                    let cui: u64 = 0u64
+                    while cui < e.current_row.untyped_chars.len() {
+                        let id: u32 = e.current_row.untyped_chars[cui]
+                        if !ctx.arena[id.to_u64()].is_fill_character {
+                            current_row_all_fill = false
+                            break
+                        }
+                        cui += 1u64
+                    }
+                    if !last_row_all_fill && !current_row_all_fill {
+                        let left_extent: i64 = 0i64
+                        let found: bool = false
+                        let ui: u64 = 0u64
+                        while ui < e.current_row.untyped_chars.len() {
+                            let id: u32 = e.current_row.untyped_chars[ui]
+                            if !ctx.arena[id.to_u64()].is_fill_character {
+                                let column: i64 = ctx.arena[id.to_u64()].input_coord.column
+                                if !found || column < left_extent {
+                                    left_extent = column
+                                    found = true
+                                }
+                            }
+                            ui += 1u64
+                        }
+                        if !found { return .None }
+                        let text_right: i64 = ctx.canvas.text_right
+                        let retained: Vec<u32> = []
+                        let ri: u64 = 0u64
+                        while ri < e.current_row.untyped_chars.len() {
+                            let id: u32 = e.current_row.untyped_chars[ri]
+                            let column: i64 = ctx.arena[id.to_u64()].input_coord.column
+                            if left_extent <= column && column <= text_right {
+                                retained.push(id)
+                            }
+                            ri += 1u64
+                        }
+                        e.current_row.untyped_chars = retained
+                    }
+                    ctx.arena[head_id.to_u64()].motion.set_coordinate(
+                        Coord.new(e.last_column, 1i64),
+                    )
+                    ctx.set_character_visibility(head_id, true)
+                    let target_column: i64 = ctx.arena[
+                        e.current_row.untyped_chars[0u64].to_u64()
+                    ].input_coord.column
+                    ctx.arena[head_id.to_u64()].motion.paths.clear()
+                    let path_id_opt: Option<str> = ctx.arena[head_id.to_u64()].motion.new_path(
+                        cfg.print_head_return_speed,
+                        .Some(cfg.print_head_easing),
+                        .None,
+                        0i64,
+                        false,
+                        "carriage_return_path",
+                    )
+                    let path_id: str = match path_id_opt {
+                        .Some(p) => p,
+                        .None => return .None,
+                    }
+                    match ctx.arena[head_id.to_u64()].motion.path_index(path_id) {
+                        .Some(pidx) => {
+                            let wp_opt: Option<Waypoint> = ctx.arena[head_id.to_u64()]
+                                .motion.paths[pidx]
+                                .new_waypoint(Coord.new(target_column, 1i64), [], "")
+                            if wp_opt is .None { return .None }
+                        }
+                        .None => return .None,
+                    }
+                    EngineCtx.activate_path<Print>(
+                        mut ctx, mut e, head_id, "carriage_return_path",
+                    )
+                    let _ = ctx.register_event(
+                        head_id,
+                        Event.PathComplete,
+                        CallerKey.Path("carriage_return_path".clone()),
+                        EventAction.Callback(EffectCallback { id: 0u32, args: [] }),
+                    )
+                    ctx.active_insert(head_id)
+                } else {
+                    e.typing = false
+                }
+            }
+            EngineCtx.update<Print>(mut ctx, mut e)
+            return .Some(ctx.frame())
+        }
+        .None
+    }
+}
+
+test "print defaults and first frame render" {
+    let cfg = PrintConfig.default()
+    assert cfg.print_head_return_speed == 1.5
+    assert cfg.print_speed == 2i64
+    assert cfg.print_head_easing is Easing.InOutQuad
+    assert cfg.final_gradient_stops.len() == 3u64
+    assert cfg.final_gradient_stops[0u64].rgb_ints() == (2u8, 184u8, 189u8)
+    assert cfg.final_gradient_steps.len() == 1u64 && cfg.final_gradient_steps[0u64] == 12i64
+    assert cfg.final_gradient_direction is GradientDirection.Diagonal
+    let tcfg = TerminalConfig.default()
+    tcfg.ignore_terminal_dimensions = true
+    let ctx_opt = EngineCtx.parse("hi", tcfg, 80i64, 24i64, Rng.seeded(42u64))
+    let ctx = match ctx_opt { .Some(c) => c, .None => return }
+    let eff = Print.new(cfg)
+    match eff.build(mut ctx) { .Some(_) => assert false, .None => {} }
+    match eff.next_frame(mut ctx) {
+        .Some(frame) => assert frame.contains("\x1b[38;2;"),
+        .None => assert false,
+    }
+}

@@ -1,0 +1,314 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Overflow effect ported from ttfx legacy `src/effects/overflow.rs` (MIT).
+namespace ttfx
+
+priv fn overflow_error(msg: str) -> Option<EngineError> {
+    .Some(EngineError.Other(msg.clone()))
+}
+
+priv fn overflow_hex_or(hex: str) -> Color {
+    Color.from_hex(hex) ?? Color.from_rgb(0u8, 0u8, 0u8)
+}
+
+pub struct OverflowConfig {
+    pub overflow_gradient_stops: Vec<Color>
+    pub overflow_cycles_range: (i64, i64)
+    pub overflow_speed: i64
+    pub final_gradient_stops: Vec<Color>
+    pub final_gradient_steps: Vec<i64>
+    pub final_gradient_direction: GradientDirection
+}
+
+pub fn OverflowConfig.default() -> OverflowConfig {
+    let ostops: Vec<Color> = []
+    ostops.push(overflow_hex_or("f2ebc0"))
+    ostops.push(overflow_hex_or("8dbfb3"))
+    ostops.push(overflow_hex_or("f2ebc0"))
+    let fstops: Vec<Color> = []
+    fstops.push(overflow_hex_or("8A008A"))
+    fstops.push(overflow_hex_or("00D1FF"))
+    fstops.push(overflow_hex_or("FFFFFF"))
+    OverflowConfig {
+        overflow_gradient_stops: ostops,
+        overflow_cycles_range: (2i64, 4i64),
+        overflow_speed: 3i64,
+        final_gradient_stops: fstops,
+        final_gradient_steps: [12i64].to_vec(),
+        final_gradient_direction: GradientDirection.Vertical,
+    }
+}
+
+struct OverflowRow {
+    characters: Vec<u32>
+    is_final: bool
+}
+
+priv fn overflow_row_move_up(mut ctx: EngineCtx, characters: [u32]) {
+    let k: u64 = 0u64
+    while k < characters.len() {
+        let id: u32 = characters[k]
+        let current: Coord = ctx.arena[id.to_u64()].motion.current_coord
+        ctx.arena[id.to_u64()].motion.set_coordinate(Coord.new(current.column, current.row + 1i64))
+        k += 1u64
+    }
+}
+
+priv fn overflow_row_setup(mut ctx: EngineCtx, characters: [u32]) {
+    let k: u64 = 0u64
+    while k < characters.len() {
+        let id: u32 = characters[k]
+        let column: i64 = ctx.arena[id.to_u64()].input_coord.column
+        ctx.arena[id.to_u64()].motion.set_coordinate(Coord.new(column, 0i64))
+        k += 1u64
+    }
+}
+
+priv fn overflow_row_set_color(
+    mut ctx: EngineCtx, characters: [u32], fg_color: Option<Color>, bg_color: Option<Color>,
+) {
+    let k: u64 = 0u64
+    while k < characters.len() {
+        let id: u32 = characters[k]
+        let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+        let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
+        ctx.set_appearance(
+            id, input_symbol.clone(), uses_pre, .None,
+            .Some(ColorPair.new(fg_color, bg_color)),
+        )
+        k += 1u64
+    }
+}
+
+pub struct Overflow {
+    pub config: OverflowConfig
+    pending_rows: Vec<OverflowRow>
+    active_rows: Vec<OverflowRow>
+    character_final_color_map: Vec<Option<Color>>
+    delay: i64
+    overflow_spectrum: Vec<Color>
+}
+
+pub fn Overflow.new(config: OverflowConfig) -> Overflow {
+    let empty_map: Vec<Option<Color>> = []
+    Overflow {
+        config: config.clone(),
+        pending_rows: [],
+        active_rows: [],
+        character_final_color_map: empty_map,
+        delay: 0i64,
+        overflow_spectrum: [],
+    }
+}
+
+impl Effect for Overflow {
+    fn build(mut e: Overflow, mut ctx: EngineCtx) -> Option<EngineError> {
+        let cfg: OverflowConfig = e.config.clone()
+        let final_gradient: Gradient = match Gradient.new(
+            cfg.final_gradient_stops, cfg.final_gradient_steps, false, false,
+        ) {
+            .Some(g) => g,
+            .None => return overflow_error("invalid final gradient"),
+        }
+        let mapping: CoordColorMap = match final_gradient.build_coordinate_color_mapping(
+            ctx.canvas.text_bottom, ctx.canvas.text_top, ctx.canvas.text_left, ctx.canvas.text_right,
+            cfg.final_gradient_direction,
+        ) {
+            .Some(m) => m,
+            .None => return overflow_error("invalid gradient mapping"),
+        }
+        let fills_filter: CharacterFilter = CharacterFilter {
+            input_chars: true,
+            inner_fill_chars: true,
+            outer_fill_chars: true,
+            added_chars: false,
+        }
+        let characters: Vec<u32> = ctx.get_characters(
+            fills_filter, CharacterSort.TopToBottomLeftToRight,
+        )
+        e.character_final_color_map = Vec.filled<Option<Color>>(ctx.arena.len(), .None)
+        let ci: u64 = 0u64
+        while ci < characters.len() {
+            let id: u32 = characters[ci]
+            let coord: Coord = ctx.arena[id.to_u64()].input_coord
+            let color: Color = match mapping.get(coord) {
+                .Some(c) => c,
+                .None => overflow_hex_or("000000"),
+            }
+            e.character_final_color_map[id.to_u64()] = .Some(color)
+            ci += 1u64
+        }
+        let (lower_range, upper_range) = cfg.overflow_cycles_range
+        let rows: Vec<Vec<u32>> = ctx.get_characters_grouped(
+            CharacterFilter.default(), CharacterGroup.RowTopToBottom,
+        )
+        if upper_range > 0i64 {
+            let rng0: Rng = ctx.rng
+            let cycles: i64 = rng0.randint(lower_range, upper_range)
+            ctx.rng = rng0
+            let cyc: i64 = 0i64
+            while cyc < cycles {
+                let rng1: Rng = ctx.rng
+                rng1.shuffle(mut rows)
+                ctx.rng = rng1
+                let ri: u64 = 0u64
+                while ri < rows.len() {
+                    let row: Vec<u32> = rows[ri].clone()
+                    let copied_characters: Vec<u32> = []
+                    let k: u64 = 0u64
+                    while k < row.len() {
+                        let id: u32 = row[k]
+                        let symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
+                        let coord: Coord = ctx.arena[id.to_u64()].input_coord
+                        let fg_seq: Option<str> = ctx.arena[id.to_u64()].input_ansi_fg_sequence.clone()
+                        let bg_seq: Option<str> = ctx.arena[id.to_u64()].input_ansi_bg_sequence.clone()
+                        let no_color: bool = ctx.arena[id.to_u64()].animation.no_color
+                        let use_xterm: bool = ctx.arena[id.to_u64()].animation.use_xterm_colors
+                        let input_fg: Option<Color> = ctx.arena[id.to_u64()].animation.input_fg_color
+                        let input_bg: Option<Color> = ctx.arena[id.to_u64()].animation.input_bg_color
+                        let copy_id: u32 = ctx.add_character(symbol.clone(), coord)
+                        let handling: ExistingColorHandling = ctx.config.existing_color_handling
+                        ctx.arena[copy_id.to_u64()].animation.existing_color_handling = handling
+                        ctx.arena[copy_id.to_u64()].uses_input_preexisting_colors = true
+                        ctx.arena[copy_id.to_u64()].input_ansi_fg_sequence = fg_seq
+                        ctx.arena[copy_id.to_u64()].input_ansi_bg_sequence = bg_seq
+                        ctx.arena[copy_id.to_u64()].animation.no_color = no_color
+                        ctx.arena[copy_id.to_u64()].animation.use_xterm_colors = use_xterm
+                        ctx.arena[copy_id.to_u64()].animation.input_fg_color = input_fg
+                        ctx.arena[copy_id.to_u64()].animation.input_bg_color = input_bg
+                        copied_characters.push(copy_id)
+                        k += 1u64
+                    }
+                    e.pending_rows.push(OverflowRow {
+                        characters: copied_characters,
+                        is_final: false,
+                    })
+                    ri += 1u64
+                }
+                cyc += 1i64
+            }
+        }
+        let dynamic: bool = ctx.config.existing_color_handling is ExistingColorHandling.Dynamic
+        let final_rows: Vec<Vec<u32>> = ctx.get_characters_grouped(
+            fills_filter, CharacterGroup.RowTopToBottom,
+        )
+        let fri: u64 = 0u64
+        while fri < final_rows.len() {
+            let row: Vec<u32> = final_rows[fri].clone()
+            let k: u64 = 0u64
+            while k < row.len() {
+                let id: u32 = row[k]
+                let cur_vis: u64 = ctx.arena[id.to_u64()].animation.current_character_visual.to_u64()
+                let current_symbol: str = ctx.visuals.visuals[cur_vis].symbol.clone()
+                let input_symbol: str = ctx.arena[id.to_u64()].input_symbol.clone()
+                let uses_pre: bool = ctx.arena[id.to_u64()].uses_input_preexisting_colors
+                if dynamic {
+                    let input_fg: Option<Color> = ctx.arena[id.to_u64()].animation.input_fg_color
+                    let input_bg: Option<Color> = ctx.arena[id.to_u64()].animation.input_bg_color
+                    let pair: ColorPair = if input_fg is .Some(_) || input_bg is .Some(_) {
+                        ColorPair.new(input_fg, input_bg)
+                    } else {
+                        ColorPair.default()
+                    }
+                    ctx.set_appearance(
+                        id, input_symbol.clone(), uses_pre, .Some(current_symbol.clone()), .Some(pair),
+                    )
+                } else {
+                    let final_color: Color = match e.character_final_color_map[id.to_u64()] {
+                        .Some(c) => c,
+                        .None => return overflow_error("missing final color"),
+                    }
+                    ctx.set_appearance(
+                        id, input_symbol.clone(), uses_pre, .Some(current_symbol.clone()),
+                        .Some(ColorPair.new(.Some(final_color), .None)),
+                    )
+                }
+                k += 1u64
+            }
+            e.pending_rows.push(OverflowRow { characters: row, is_final: true })
+            fri += 1u64
+        }
+        e.delay = 0i64
+        let stop_count: i64 = cfg.overflow_gradient_stops.len().to_i64() - 1i64
+        let divisor: i64 = if stop_count > 1i64 { stop_count } else { 1i64 }
+        let raw_steps: i64 = floor_div(ctx.canvas.top, divisor)
+        let steps: i64 = if raw_steps > 1i64 { raw_steps } else { 1i64 }
+        let overflow_gradient: Gradient = match Gradient.with_steps(
+            cfg.overflow_gradient_stops, steps, false,
+        ) {
+            .Some(g) => g,
+            .None => return overflow_error("invalid overflow gradient"),
+        }
+        e.overflow_spectrum = overflow_gradient.spectrum.clone()
+        .None
+    }
+
+    fn next_frame(mut e: Overflow, mut ctx: EngineCtx) -> Option<str> {
+        if e.pending_rows.len() > 0u64 {
+            if e.delay == 0i64 {
+                let spectrum: Vec<Color> = e.overflow_spectrum.clone()
+                let rng0: Rng = ctx.rng
+                let count: i64 = rng0.randint(1i64, e.config.overflow_speed)
+                ctx.rng = rng0
+                let step: i64 = 0i64
+                while step < count {
+                    if e.pending_rows.len() > 0u64 {
+                        let ai: u64 = 0u64
+                        while ai < e.active_rows.len() {
+                            let chars: Vec<u32> = e.active_rows[ai].characters.clone()
+                            let is_final: bool = e.active_rows[ai].is_final
+                            overflow_row_move_up(mut ctx, chars.clone())
+                            if !is_final {
+                                let head_id: u32 = chars[0]
+                                let head_row: i64 = ctx.arena[head_id.to_u64()].motion.current_coord.row
+                                let last_index: i64 = spectrum.len().to_i64() - 1i64
+                                let index: i64 = if head_row < last_index { head_row } else { last_index }
+                                let color: Color = spectrum[index.to_u64()]
+                                overflow_row_set_color(
+                                    mut ctx, chars.clone(), .Some(color), .None,
+                                )
+                            }
+                            ai += 1u64
+                        }
+                        let next_row: OverflowRow = e.pending_rows.remove(0u64)
+                            ?? OverflowRow { characters: [], is_final: false }
+                        overflow_row_setup(mut ctx, next_row.characters.clone())
+                        overflow_row_move_up(mut ctx, next_row.characters.clone())
+                        if !next_row.is_final {
+                            overflow_row_set_color(
+                                mut ctx, next_row.characters.clone(), .Some(spectrum[0]), .None,
+                            )
+                        }
+                        let wi: u64 = 0u64
+                        while wi < next_row.characters.len() {
+                            ctx.set_character_visibility(next_row.characters[wi], true)
+                            wi += 1u64
+                        }
+                        e.active_rows.push(next_row)
+                    }
+                    step += 1i64
+                }
+                let rng1: Rng = ctx.rng
+                let next_delay: i64 = rng1.randint(0i64, 3i64)
+                ctx.rng = rng1
+                e.delay = next_delay
+            } else {
+                e.delay -= 1i64
+            }
+            let canvas_top: i64 = ctx.canvas.top
+            let kept: Vec<OverflowRow> = []
+            let ri: u64 = 0u64
+            while ri < e.active_rows.len() {
+                let first_id: u32 = e.active_rows[ri].characters[0]
+                if ctx.arena[first_id.to_u64()].motion.current_coord.row <= canvas_top {
+                    kept.push(e.active_rows[ri].clone())
+                }
+                ri += 1u64
+            }
+            e.active_rows = kept
+            EngineCtx.update<Overflow>(mut ctx, mut e)
+            return .Some(ctx.frame())
+        }
+        .None
+    }
+}

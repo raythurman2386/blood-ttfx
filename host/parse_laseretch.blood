@@ -1,0 +1,238 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Self-contained CLI option parser for the `laseretch` effect (11 options).
+namespace ttfx_cli
+
+priv fn laseretch_take_list(args: Vec<str>, start: u64) -> (Vec<str>, u64) {
+    let out: Vec<str> = []
+    let i: u64 = start
+    while i < args.len() {
+        let tok: str = args[i].clone()
+        if tok.len() > 1u64 && tok.byte(0u64) == 45u8 { break }
+        out.push(tok)
+        i += 1u64
+    }
+    (out, i)
+}
+
+priv fn laseretch_need_value(args: Vec<str>, i: u64) -> Option<(str, u64)> {
+    if i >= args.len() { return .None }
+    .Some((args[i].clone(), i + 1u64))
+}
+
+priv fn laseretch_parse_colors(vals: Vec<str>) -> Option<Vec<ttfx.Color>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<ttfx.Color> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_color_arg(vals[i].clone()) {
+            .Some(c) => out.push(c),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+priv fn laseretch_parse_steps(vals: Vec<str>) -> Option<Vec<i64>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<i64> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_positive_int(vals[i].clone()) {
+            .Some(v) => out.push(v),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+priv fn laseretch_parse_pattern(s: str) -> Option<ttfx.EtchPattern> {
+    if s == "algorithm" { return .Some(ttfx.EtchPattern.Algorithm) }
+    match ttfx.parse_character_group(s) {
+        .Some(g) => .Some(ttfx.EtchPattern.Group(g)),
+        .None => .None,
+    }
+}
+
+priv fn laseretch_append_colors(mut dest: Vec<ttfx.Color>, src: Vec<ttfx.Color>) {
+    let i: u64 = 0u64
+    while i < src.len() { dest.push(src[i]); i += 1u64 }
+}
+
+priv fn laseretch_append_steps(mut dest: Vec<i64>, src: Vec<i64>) {
+    let i: u64 = 0u64
+    while i < src.len() { dest.push(src[i]); i += 1u64 }
+}
+
+pub fn parse_laseretch_args(args: Vec<str>) -> Option<ttfx.LaserEtchConfig> {
+    let cfg: ttfx.LaserEtchConfig = ttfx.LaserEtchConfig.default()
+    let seen_etch_pattern: bool = false
+    let seen_etch_speed: bool = false
+    let seen_etch_delay: bool = false
+    let seen_cool_stops: bool = false
+    let seen_laser_stops: bool = false
+    let seen_spark_stops: bool = false
+    let seen_spark_cooling_frames: bool = false
+    let seen_final_stops: bool = false
+    let seen_final_steps: bool = false
+    let seen_final_frames: bool = false
+    let seen_final_direction: bool = false
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a == "--etch-pattern" {
+            if seen_etch_pattern { return .None }
+            seen_etch_pattern = true
+            match laseretch_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match laseretch_parse_pattern(v) {
+                        .Some(p) => cfg.etch_pattern = p,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--etch-speed" {
+            if seen_etch_speed { return .None }
+            seen_etch_speed = true
+            match laseretch_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_positive_int(v) {
+                        .Some(n) => cfg.etch_speed = n,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--etch-delay" {
+            if seen_etch_delay { return .None }
+            seen_etch_delay = true
+            match laseretch_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_non_negative_int(v) {
+                        .Some(n) => cfg.etch_delay = n,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--cool-gradient-stops" {
+            let (vals, ni) = laseretch_take_list(args, i + 1u64)
+            match laseretch_parse_colors(vals) {
+                .Some(cs) => {
+                    if seen_cool_stops {
+                        laseretch_append_colors(mut cfg.cool_gradient_stops, cs)
+                    } else {
+                        cfg.cool_gradient_stops = cs
+                        seen_cool_stops = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--laser-gradient-stops" {
+            let (vals, ni) = laseretch_take_list(args, i + 1u64)
+            match laseretch_parse_colors(vals) {
+                .Some(cs) => {
+                    if seen_laser_stops {
+                        laseretch_append_colors(mut cfg.laser_gradient_stops, cs)
+                    } else {
+                        cfg.laser_gradient_stops = cs
+                        seen_laser_stops = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--spark-gradient-stops" {
+            let (vals, ni) = laseretch_take_list(args, i + 1u64)
+            match laseretch_parse_colors(vals) {
+                .Some(cs) => {
+                    if seen_spark_stops {
+                        laseretch_append_colors(mut cfg.spark_gradient_stops, cs)
+                    } else {
+                        cfg.spark_gradient_stops = cs
+                        seen_spark_stops = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--spark-cooling-frames" {
+            if seen_spark_cooling_frames { return .None }
+            seen_spark_cooling_frames = true
+            match laseretch_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_positive_int(v) {
+                        .Some(n) => cfg.spark_cooling_frames = n,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--final-gradient-stops" {
+            let (vals, ni) = laseretch_take_list(args, i + 1u64)
+            match laseretch_parse_colors(vals) {
+                .Some(cs) => {
+                    if seen_final_stops {
+                        laseretch_append_colors(mut cfg.final_gradient_stops, cs)
+                    } else {
+                        cfg.final_gradient_stops = cs
+                        seen_final_stops = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = laseretch_take_list(args, i + 1u64)
+            match laseretch_parse_steps(vals) {
+                .Some(ss) => {
+                    if seen_final_steps {
+                        laseretch_append_steps(mut cfg.final_gradient_steps, ss)
+                    } else {
+                        cfg.final_gradient_steps = ss
+                        seen_final_steps = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--final-gradient-frames" {
+            if seen_final_frames { return .None }
+            seen_final_frames = true
+            match laseretch_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_positive_int(v) {
+                        .Some(n) => cfg.final_gradient_frames = n,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--final-gradient-direction" {
+            if seen_final_direction { return .None }
+            seen_final_direction = true
+            match laseretch_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.GradientDirection.parse(v) {
+                        .Some(g) => cfg.final_gradient_direction = g,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else {
+            return .None
+        }
+    }
+    .Some(cfg)
+}

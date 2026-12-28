@@ -1,0 +1,1712 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Native CLI host for the pure-Blood `ttfx` core (manual TTE-compatible option parsing).
+namespace ttfx_cli
+
+pub const VERSION: str = "ttfx 0.3.0 (Blood port)"
+
+const HELP: str = "Terminal text effects -- Blood port of ttfx / TerminalTextEffects
+
+Usage:
+  ttfx [OPTIONS] <effect> [EFFECT OPTIONS]
+
+Commands:
+  play <FILE> [options]            Play a recorded .ttfx motion cartridge
+  export <FILE> -o OUT.html        Export a .ttfx cartridge as a standalone HTML player
+  record [options] <effect>        Record an effect to a .ttfx cartridge (-o FILE)
+  screensaver [options] [effect]   Loop effects full-screen as a screensaver
+
+Terminal options:
+  -i, --input-file <FILE>          Read input from FILE instead of stdin
+      --tab-width <N>              Tab width (default 4)
+      --xterm-colors               Convert colors to xterm-256
+      --no-color                   Disable color output
+      --terminal-background-color <COLOR>  Background color (default #000000)
+      --existing-color-handling <always|dynamic|ignore>
+      --wrap-text                  Wrap input text to canvas width
+      --frame-rate <N>             Frame rate (default 60)
+      --canvas-width <N>           Canvas width (-1 auto, 0 terminal)
+      --canvas-height <N>          Canvas height (-1 auto, 0 terminal)
+      --anchor-canvas <n|ne|e|se|s|sw|w|nw|c>
+      --anchor-text <n|ne|e|se|s|sw|w|nw|c>
+      --ignore-terminal-dimensions
+      --reuse-canvas
+      --no-eol
+      --no-restore-cursor
+      --seed <N>                   Random seed
+      --speed <X>                  Playback speed multiplier (default 1.0)
+      --plain                      Print input text without animation
+      --reduced-motion             Same as --plain (skip animation)
+  -o, --output <FILE>              Record destination (.ttfx) for record mode
+      --record <FILE>              Same as --output
+      --hold <SECONDS>             Hold time between screensaver passes (default 2)
+      --max-passes <N>             Stop screensaver after N passes (0 = forever)
+      --no-alt-screen              Do not use the alternate screen in screensaver mode
+  -R, --random-effect              Pick a random supported effect
+      --m0-dump                    Test harness: print the first fully-visible frame
+      --parity-dump                Test harness: length-prefixed frames (not for viewing)
+      --max-frames <N>             Stop after N frames
+      --virtual-clock              Advance a virtual clock (1/frame-rate per frame)
+  -h, --help                       Show help
+  -v, --version                    Show version
+
+Supported effects: highlight, wipe, colorshift, randomsequence, expand, scattered, waves, middleout, pour, sweep, decrypt, beams, rain, bouncyballs, overflow, slice, slide, spray, spotlights, binarypath, bubbles, blackhole, errorcorrect, fireworks, unstable, synthgrid, rings, crumble, vhstape, burn, smoke, print, orbittingvolley, matrix, laseretch, swarm, thunderstorm, pulse (custom example)
+"
+
+pub struct Cli {
+    pub config: ttfx.TerminalConfig
+    pub seed: Option<u64>
+    pub speed: f64
+    pub plain: bool
+    pub record_file: Option<str>
+    pub hold_secs: f64
+    pub max_passes: Option<i64>
+    pub no_alt_screen: bool
+    pub input_file: Option<str>
+    pub m0_dump: bool
+    pub parity_dump: bool
+    pub max_frames: Option<u64>
+    pub virtual_clock: bool
+    pub random_effect: bool
+    pub effect_name: str
+    pub effect_args: Vec<str>
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub enum ParseOutcome { Ok, Help, Version, Bad }
+
+pub fn Cli.new() -> Cli {
+    Cli {
+        config: ttfx.TerminalConfig.default(),
+        seed: .None, speed: 1.0, plain: false, record_file: .None, hold_secs: 2.0,
+        max_passes: .None, no_alt_screen: false, input_file: .None,
+        m0_dump: false, parity_dump: false, max_frames: .None, virtual_clock: false,
+        random_effect: false, effect_name: "", effect_args: [],
+    }
+}
+
+priv fn to_i64(s: str) -> Option<i64> {
+    try {
+        let v: i64 = std.num.parse_i64(s)?
+        Option.Some(v)
+    } catch { _ => Option.None }
+}
+
+priv fn to_u64(s: str) -> Option<u64> {
+    try {
+        let v: u64 = std.num.parse_u64(s)?
+        Option.Some(v)
+    } catch { _ => Option.None }
+}
+
+priv fn starts_dash(s: str) -> bool {
+    s.len() > 0u64 && s.byte(0u64) == 45u8
+}
+
+pub fn parse_cli(argv: Vec<str>) -> Option<Cli> {
+    let cli: Cli = Cli.new()
+    let i: u64 = 0u64
+    while i < argv.len() {
+        let a: str = argv[i].clone()
+        if a == "-h" || a == "--help" { return .None }
+        if a == "-v" || a == "--version" { return .None }
+        if a == "-i" || a == "--input-file" {
+            i += 1u64
+            if i >= argv.len() { return .None }
+            cli.input_file = .Some(argv[i].clone())
+            i += 1u64
+            continue
+        }
+        if a == "--tab-width" {
+            i += 1u64
+            if i >= argv.len() { return .None }
+            match to_i64(argv[i].clone()) { .Some(v) => if v > 0i64 { cli.config.tab_width = v } else { return .None }, .None => return .None }
+            i += 1u64
+            continue
+        }
+        if a == "--xterm-colors" { cli.config.xterm_colors = true; i += 1u64; continue }
+        if a == "--no-color" { cli.config.no_color = true; i += 1u64; continue }
+        if a == "--terminal-background-color" {
+            i += 1u64
+            if i >= argv.len() { return .None }
+            match ttfx.parse_color_arg(argv[i].clone()) { .Some(c) => cli.config.terminal_background_color = c, .None => return .None }
+            i += 1u64
+            continue
+        }
+        if a == "--existing-color-handling" {
+            i += 1u64
+            if i >= argv.len() { return .None }
+            let v: str = argv[i].clone()
+            if v == "always" { cli.config.existing_color_handling = ttfx.ExistingColorHandling.Always }
+            else if v == "dynamic" { cli.config.existing_color_handling = ttfx.ExistingColorHandling.Dynamic }
+            else if v == "ignore" { cli.config.existing_color_handling = ttfx.ExistingColorHandling.Ignore }
+            else { return .None }
+            i += 1u64
+            continue
+        }
+        if a == "--wrap-text" { cli.config.wrap_text = true; i += 1u64; continue }
+        if a == "--frame-rate" {
+            i += 1u64
+            if i >= argv.len() { return .None }
+            match to_i64(argv[i].clone()) { .Some(v) => if v >= 0i64 { cli.config.frame_rate = v } else { return .None }, .None => return .None }
+            i += 1u64
+            continue
+        }
+        if a == "--canvas-width" {
+            i += 1u64
+            if i >= argv.len() { return .None }
+            match to_i64(argv[i].clone()) { .Some(v) => if v >= -1i64 { cli.config.canvas_width = v } else { return .None }, .None => return .None }
+            i += 1u64
+            continue
+        }
+        if a == "--canvas-height" {
+            i += 1u64
+            if i >= argv.len() { return .None }
+            match to_i64(argv[i].clone()) { .Some(v) => if v >= -1i64 { cli.config.canvas_height = v } else { return .None }, .None => return .None }
+            i += 1u64
+            continue
+        }
+        if a == "--anchor-canvas" {
+            i += 1u64
+            if i >= argv.len() { return .None }
+            match ttfx.Anchor.parse(argv[i].clone()) { .Some(v) => cli.config.anchor_canvas = v, .None => return .None }
+            i += 1u64
+            continue
+        }
+        if a == "--anchor-text" {
+            i += 1u64
+            if i >= argv.len() { return .None }
+            match ttfx.Anchor.parse(argv[i].clone()) { .Some(v) => cli.config.anchor_text = v, .None => return .None }
+            i += 1u64
+            continue
+        }
+        if a == "--ignore-terminal-dimensions" { cli.config.ignore_terminal_dimensions = true; i += 1u64; continue }
+        if a == "--reuse-canvas" { cli.config.reuse_canvas = true; i += 1u64; continue }
+        if a == "--no-eol" { cli.config.no_eol = true; i += 1u64; continue }
+        if a == "--no-restore-cursor" { cli.config.no_restore_cursor = true; i += 1u64; continue }
+        if a == "--hold" {
+            i += 1u64
+            if i >= argv.len() { return .None }
+            match ttfx.parse_non_negative_float(argv[i].clone()) { .Some(v) => cli.hold_secs = v, .None => return .None }
+            i += 1u64
+            continue
+        }
+        if a == "--max-passes" || a == "--passes" {
+            i += 1u64
+            if i >= argv.len() { return .None }
+            match ttfx.parse_non_negative_int(argv[i].clone()) {
+                .Some(v) => cli.max_passes = if v > 0i64 { .Some(v) } else { .None },
+                .None => return .None,
+            }
+            i += 1u64
+            continue
+        }
+        if a == "--no-alt-screen" { cli.no_alt_screen = true; i += 1u64; continue }
+        if a == "-o" || a == "--output" || a == "--record" {
+            i += 1u64
+            if i >= argv.len() { return .None }
+            cli.record_file = .Some(argv[i].clone())
+            i += 1u64
+            continue
+        }
+        if a == "--seed" {
+            i += 1u64
+            if i >= argv.len() { return .None }
+            match to_u64(argv[i].clone()) { .Some(v) => cli.seed = .Some(v), .None => return .None }
+            i += 1u64
+            continue
+        }
+        if a == "--speed" && cli.effect_name.len() == 0u64 {
+            i += 1u64
+            if i >= argv.len() { return .None }
+            match ttfx.parse_positive_float(argv[i].clone()) { .Some(v) => cli.speed = v, .None => return .None }
+            i += 1u64
+            continue
+        }
+        if (a == "--plain" || a == "--reduced-motion") && cli.effect_name.len() == 0u64 { cli.plain = true; i += 1u64; continue }
+        if a == "-R" || a == "--random-effect" { cli.random_effect = true; i += 1u64; continue }
+        if a == "--m0-dump" { cli.m0_dump = true; i += 1u64; continue }
+        if a == "--parity-dump" { cli.parity_dump = true; i += 1u64; continue }
+        if a == "--max-frames" {
+            i += 1u64
+            if i >= argv.len() { return .None }
+            match to_u64(argv[i].clone()) { .Some(v) => cli.max_frames = .Some(v), .None => return .None }
+            i += 1u64
+            continue
+        }
+        if a == "--virtual-clock" { cli.virtual_clock = true; i += 1u64; continue }
+        if starts_dash(a) {
+            // Unknown terminal option before the effect name.
+            if cli.effect_name.len() == 0u64 { return .None }
+        }
+        if cli.effect_name.len() == 0u64 {
+            cli.effect_name = a
+        } else {
+            cli.effect_args.push(a)
+        }
+        i += 1u64
+    }
+    .Some(cli)
+}
+
+/// Parse a value list (all remaining tokens until one starts with '-').
+priv fn take_list(args: Vec<str>, start: u64) -> (Vec<str>, u64) {
+    let out: Vec<str> = []
+    let i: u64 = start
+    while i < args.len() {
+        let tok: str = args[i].clone()
+        if tok.len() > 1u64 && tok.byte(0u64) == 45u8 { break }
+        out.push(tok)
+        i += 1u64
+    }
+    (out, i)
+}
+
+priv fn need_value(args: Vec<str>, i: u64) -> Option<(str, u64)> {
+    if i >= args.len() { return .None }
+    .Some((args[i].clone(), i + 1u64))
+}
+
+priv fn parse_colors(vals: Vec<str>) -> Option<Vec<ttfx.Color>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<ttfx.Color> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_color_arg(vals[i].clone()) {
+            .Some(c) => out.push(c),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+priv fn parse_steps(vals: Vec<str>) -> Option<Vec<i64>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<i64> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_positive_int(vals[i].clone()) {
+            .Some(v) => out.push(v),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+priv fn parse_highlight_args(args: Vec<str>) -> Option<ttfx.HighlightConfig> {
+    let cfg: ttfx.HighlightConfig = ttfx.HighlightConfig.default()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a == "--highlight-brightness" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_positive_float(v) { .Some(f) => cfg.highlight_brightness = f, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--highlight-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_character_group(v) { .Some(g) => cfg.highlight_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--highlight-width" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_positive_int(v) { .Some(n) => cfg.highlight_width = n, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--final-gradient-stops" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_colors(vals) { .Some(cs) => cfg.final_gradient_stops = cs, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_steps(vals) { .Some(ss) => cfg.final_gradient_steps = ss, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.GradientDirection.parse(v) { .Some(g) => cfg.final_gradient_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else { return .None }
+    }
+    .Some(cfg)
+}
+
+priv fn parse_wipe_args(args: Vec<str>) -> Option<ttfx.WipeConfig> {
+    let cfg: ttfx.WipeConfig = ttfx.WipeConfig.default()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a == "--wipe-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_character_group(v) { .Some(g) => cfg.wipe_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--wipe-delay" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_non_negative_int(v) { .Some(n) => cfg.wipe_delay = n, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--wipe-ease" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.Easing.parse(v) { .Some(e) => cfg.wipe_ease = e, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--final-gradient-stops" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_colors(vals) { .Some(cs) => cfg.final_gradient_stops = cs, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_steps(vals) { .Some(ss) => cfg.final_gradient_steps = ss, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-frames" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match to_i64(v) { .Some(n) => cfg.final_gradient_frames = n, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--final-gradient-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.GradientDirection.parse(v) { .Some(g) => cfg.final_gradient_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else { return .None }
+    }
+    .Some(cfg)
+}
+
+priv fn parse_colorshift_args(args: Vec<str>) -> Option<ttfx.ColorShiftConfig> {
+    let cfg: ttfx.ColorShiftConfig = ttfx.ColorShiftConfig.default()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a == "--gradient-stops" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_colors(vals) { .Some(cs) => cfg.gradient_stops = cs, .None => return .None }
+            i = ni
+        } else if a == "--gradient-steps" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_steps(vals) { .Some(ss) => cfg.gradient_steps = ss, .None => return .None }
+            i = ni
+        } else if a == "--gradient-frames" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_positive_int(v) { .Some(n) => cfg.gradient_frames = n, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--no-travel" { cfg.no_travel = true; i += 1u64 }
+        else if a == "--travel-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.GradientDirection.parse(v) { .Some(g) => cfg.travel_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--reverse-travel-direction" { cfg.reverse_travel_direction = true; i += 1u64 }
+        else if a == "--no-loop" { cfg.no_loop = true; i += 1u64 }
+        else if a == "--cycles" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_positive_int(v) { .Some(n) => cfg.cycles = n, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--skip-final-gradient" { cfg.skip_final_gradient = true; i += 1u64 }
+        else if a == "--final-gradient-stops" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_colors(vals) { .Some(cs) => cfg.final_gradient_stops = cs, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_steps(vals) { .Some(ss) => cfg.final_gradient_steps = ss, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.GradientDirection.parse(v) { .Some(g) => cfg.final_gradient_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else { return .None }
+    }
+    .Some(cfg)
+}
+
+priv fn parse_randomsequence_args(args: Vec<str>) -> Option<ttfx.RandomSequenceConfig> {
+    let cfg: ttfx.RandomSequenceConfig = ttfx.RandomSequenceConfig.default()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a == "--speed" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_positive_float(v) { .Some(f) => cfg.speed = f, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--final-gradient-stops" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_colors(vals) { .Some(cs) => cfg.final_gradient_stops = cs, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_steps(vals) { .Some(ss) => cfg.final_gradient_steps = ss, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-frames" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match to_i64(v) { .Some(n) => cfg.final_gradient_frames = n, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--final-gradient-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.GradientDirection.parse(v) { .Some(g) => cfg.final_gradient_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else { return .None }
+    }
+    .Some(cfg)
+}
+
+priv fn parse_expand_args(args: Vec<str>) -> Option<ttfx.ExpandConfig> {
+    let cfg: ttfx.ExpandConfig = ttfx.ExpandConfig.default()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a == "--expand-easing" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.Easing.parse(v) { .Some(e) => cfg.expand_easing = e, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--movement-speed" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_positive_float(v) { .Some(f) => cfg.movement_speed = f, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--final-gradient-stops" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_colors(vals) { .Some(cs) => cfg.final_gradient_stops = cs, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_steps(vals) { .Some(ss) => cfg.final_gradient_steps = ss, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.GradientDirection.parse(v) { .Some(g) => cfg.final_gradient_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else { return .None }
+    }
+    .Some(cfg)
+}
+
+priv fn parse_scattered_args(args: Vec<str>) -> Option<ttfx.ScatteredConfig> {
+    let cfg: ttfx.ScatteredConfig = ttfx.ScatteredConfig.default()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a == "--movement-speed" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_positive_float(v) { .Some(f) => cfg.movement_speed = f, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--movement-easing" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.Easing.parse(v) { .Some(e) => cfg.movement_easing = e, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--final-gradient-stops" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_colors(vals) { .Some(cs) => cfg.final_gradient_stops = cs, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_steps(vals) { .Some(ss) => cfg.final_gradient_steps = ss, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-frames" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match to_i64(v) { .Some(n) => cfg.final_gradient_frames = n, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--final-gradient-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.GradientDirection.parse(v) { .Some(g) => cfg.final_gradient_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else { return .None }
+    }
+    .Some(cfg)
+}
+
+
+priv fn parse_symbols(vals: Vec<str>) -> Option<Vec<str>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<str> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_symbol(vals[i].clone()) { .Some(sym) => out.push(sym), .None => return .None }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+priv fn parse_waves_args(args: Vec<str>) -> Option<ttfx.WavesConfig> {
+    let cfg: ttfx.WavesConfig = ttfx.WavesConfig.default()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a == "--wave-symbols" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_symbols(vals) { .Some(v) => cfg.wave_symbols = v, .None => return .None }
+            i = ni
+        } else if a == "--wave-gradient-stops" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_colors(vals) { .Some(cs) => cfg.wave_gradient_stops = cs, .None => return .None }
+            i = ni
+        } else if a == "--wave-gradient-steps" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_steps(vals) { .Some(ss) => cfg.wave_gradient_steps = ss, .None => return .None }
+            i = ni
+        } else if a == "--wave-count" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_positive_int(v) { .Some(n) => cfg.wave_count = n, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--wave-length" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_positive_int(v) { .Some(n) => cfg.wave_length = n, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--wave-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_character_group(v) { .Some(g) => cfg.wave_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--wave-easing" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.Easing.parse(v) { .Some(e) => cfg.wave_easing = e, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--final-gradient-stops" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_colors(vals) { .Some(cs) => cfg.final_gradient_stops = cs, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_steps(vals) { .Some(ss) => cfg.final_gradient_steps = ss, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.GradientDirection.parse(v) { .Some(g) => cfg.final_gradient_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else { return .None }
+    }
+    .Some(cfg)
+}
+
+priv fn parse_middleout_args(args: Vec<str>) -> Option<ttfx.MiddleoutConfig> {
+    let cfg: ttfx.MiddleoutConfig = ttfx.MiddleoutConfig.default()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a == "--starting-color" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_color_arg(v) { .Some(c) => cfg.starting_color = c, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--expand-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => {
+                if v == "vertical" { cfg.expand_direction = ttfx.ExpandDirection.Vertical }
+                else if v == "horizontal" { cfg.expand_direction = ttfx.ExpandDirection.Horizontal }
+                else { return .None }
+                i = ni
+            }, .None => return .None }
+        } else if a == "--center-movement-speed" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_positive_float(v) { .Some(f) => cfg.center_movement_speed = f, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--full-movement-speed" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_positive_float(v) { .Some(f) => cfg.full_movement_speed = f, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--center-easing" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.Easing.parse(v) { .Some(e) => cfg.center_easing = e, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--full-easing" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.Easing.parse(v) { .Some(e) => cfg.full_easing = e, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--final-gradient-stops" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_colors(vals) { .Some(cs) => cfg.final_gradient_stops = cs, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_steps(vals) { .Some(ss) => cfg.final_gradient_steps = ss, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.GradientDirection.parse(v) { .Some(g) => cfg.final_gradient_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else { return .None }
+    }
+    .Some(cfg)
+}
+
+priv fn parse_pour_args(args: Vec<str>) -> Option<ttfx.PourConfig> {
+    let cfg: ttfx.PourConfig = ttfx.PourConfig.default()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a == "--pour-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => {
+                if v == "up" { cfg.pour_direction = ttfx.PourDirection.Up }
+                else if v == "down" { cfg.pour_direction = ttfx.PourDirection.Down }
+                else if v == "left" { cfg.pour_direction = ttfx.PourDirection.Left }
+                else if v == "right" { cfg.pour_direction = ttfx.PourDirection.Right }
+                else { return .None }
+                i = ni
+            }, .None => return .None }
+        } else if a == "--pour-speed" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_positive_int(v) { .Some(n) => cfg.pour_speed = n, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--movement-speed-range" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_positive_float_range(v) { .Some(r) => cfg.movement_speed_range = r, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--gap" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_non_negative_int(v) { .Some(n) => cfg.gap = n, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--starting-color" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_color_arg(v) { .Some(c) => cfg.starting_color = c, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--final-gradient-stops" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_colors(vals) { .Some(cs) => cfg.final_gradient_stops = cs, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_steps(vals) { .Some(ss) => cfg.final_gradient_steps = ss, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-frames" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match to_i64(v) { .Some(n) => cfg.final_gradient_frames = n, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--final-gradient-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.GradientDirection.parse(v) { .Some(g) => cfg.final_gradient_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--movement-easing" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.Easing.parse(v) { .Some(e) => cfg.movement_easing = e, .None => return .None }; i = ni }, .None => return .None }
+        } else { return .None }
+    }
+    .Some(cfg)
+}
+
+
+priv fn parse_sweep_args(args: Vec<str>) -> Option<ttfx.SweepConfig> {
+    let cfg: ttfx.SweepConfig = ttfx.SweepConfig.default()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a == "--sweep-symbols" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_symbols(vals) { .Some(v) => cfg.sweep_symbols = v, .None => return .None }
+            i = ni
+        } else if a == "--first-sweep-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_character_group(v) { .Some(g) => cfg.first_sweep_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--second-sweep-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_character_group(v) { .Some(g) => cfg.second_sweep_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--final-gradient-stops" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_colors(vals) { .Some(cs) => cfg.final_gradient_stops = cs, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_steps(vals) { .Some(ss) => cfg.final_gradient_steps = ss, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.GradientDirection.parse(v) { .Some(g) => cfg.final_gradient_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else { return .None }
+    }
+    .Some(cfg)
+}
+
+priv fn parse_decrypt_args(args: Vec<str>) -> Option<ttfx.DecryptConfig> {
+    let cfg: ttfx.DecryptConfig = ttfx.DecryptConfig.default()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a == "--typing-speed" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_positive_int(v) { .Some(n) => cfg.typing_speed = n, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--ciphertext-colors" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_colors(vals) { .Some(cs) => cfg.ciphertext_colors = cs, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-stops" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_colors(vals) { .Some(cs) => cfg.final_gradient_stops = cs, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_steps(vals) { .Some(ss) => cfg.final_gradient_steps = ss, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.GradientDirection.parse(v) { .Some(g) => cfg.final_gradient_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else { return .None }
+    }
+    .Some(cfg)
+}
+
+
+priv fn parse_pulse_args(args: Vec<str>) -> Option<ttfx.PulseConfig> {
+    let cfg: ttfx.PulseConfig = ttfx.PulseConfig.default()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a == "--pulse-color" {
+            match need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_color_arg(v) { .Some(c) => cfg.pulse_color = c, .None => return .None }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else { return .None }
+    }
+    .Some(cfg)
+}
+
+priv fn write_out(text: str) -> bool needs { std.sys.Stdio } {
+    try { std.sys.Stdio.write_out_or_broken_pipe(text)? } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn crlf_text(text: str) -> str {
+    let out: str = ""
+    let n: u64 = text.len()
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        if text.byte(i) == 10u8 {
+            if i > start { out.push(text[start..i].clone()) }
+            out.push("\r\n")
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+    if n > start { out.push(text[start..n].clone()) }
+    out
+}
+
+priv fn err_line(text: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(text)
+}
+
+priv fn env_i64(name: str) -> Option<i64> needs { std.sys.Env } {
+    match std.sys.Env.var(name) {
+        .Some(t) => to_i64(t),
+        .None => .None,
+    }
+}
+
+priv fn terminal_dimensions() -> (i64, i64) needs { std.sys.Env, std.sys.Tty } {
+    let cols: Option<i64> = env_i64("COLUMNS")
+    let lines: Option<i64> = env_i64("LINES")
+    if cols is .Some(c) && lines is .Some(l) {
+        return (c, l)
+    }
+    let fd: std.os.Fd = std.os.from_raw(1i32)
+    let ws: Option<std.sys.Winsize> = try { .Some(std.sys.Tty.winsize(fd)?) } catch { std.sys.IoError { .. } => .None }
+    let _ = std.os.into_raw(move fd)
+    let w: i64 = 80i64
+    let h: i64 = 24i64
+    if ws is .Some(sz) {
+        if sz.cols > 0u16 { w = sz.cols.to_i64() }
+        if sz.rows > 0u16 { h = sz.rows.to_i64() }
+    }
+    if cols is .Some(c) { w = c }
+    if lines is .Some(l) { h = l }
+    (w, h)
+}
+
+priv fn random_seed() -> u64 needs { std.sys.Clock, std.sys.Random } {
+    let got: Option<Vec<u8>> = try {
+        let bs: Vec<u8> = std.sys.Random.bytes(8u64)?
+        Option.Some(bs)
+    } catch { std.os.Errno { .. } => Option.None }
+    match got {
+        .Some(bs) => {
+            let s: u64 = 0u64
+            let i: u64 = 0u64
+            while i < bs.len() && i < 8u64 {
+                s |= bs[i].to_u64() << (i * 8u64)
+                i += 1u64
+            }
+            s
+        }
+        .None => std.sys.Clock.now(),
+    }
+}
+
+priv fn error_text(e: ttfx.EngineError) -> str {
+    match e {
+        ttfx.EngineError.UnsupportedAnsiSequence(seq) => "Unsupported ANSI sequence in input data: ${seq.clone()}",
+        ttfx.EngineError.Other(msg) => msg.clone(),
+    }
+}
+
+pub struct RunFlags {
+    pub parity_dump: bool
+    pub max_frames: Option<u64>
+    pub virtual_clock: bool
+    pub tty_output: bool
+    pub speed: f64
+    pub record_file: Option<str>
+    pub record_label: str
+    pub interactive: bool
+    pub key_exit: bool
+}
+
+/// Live-clock bridge: the pure core cannot read the OS clock, so before every
+/// `next_frame` the host writes real elapsed seconds since the run started into
+/// `ctx.clock_time` (virtual/parity runs keep the engine's 1/frame_rate steps).
+priv fn sync_live_clock(mut ctx: ttfx.EngineCtx, start_ns: u64) needs { std.sys.Clock } {
+    if ctx.virtual_clock { return }
+    let now: u64 = std.sys.Clock.now()
+    let elapsed: u64 = if now > start_ns { now - start_ns } else { 0u64 }
+    ctx.clock_time = elapsed.to_f64() / 1_000_000_000.0
+}
+
+pub fn run_effect<E: ttfx.Effect>(
+    mut effect: E, mut ctx: ttfx.EngineCtx, flags: RunFlags,
+) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.Poll, std.sys.Signals, std.sys.Tty, std.sys.Env } {
+    let clock_start_ns: u64 = std.sys.Clock.now()
+    match effect.build(mut ctx) {
+        .Some(err) => { err_line("Error: ${error_text(err)}"); return 1u8 }
+        .None => {},
+    }
+    if flags.record_file is .Some(rec_path) {
+        let frames: Vec<str> = []
+        let count: u64 = 0u64
+        loop {
+            sync_live_clock(mut ctx, clock_start_ns)
+            match effect.next_frame(mut ctx) {
+                .Some(frame) => {
+                    frames.push(frame)
+                    count += 1u64
+                    if flags.max_frames is .Some(m) && count >= m { break }
+                }
+                .None => break,
+            }
+        }
+        let fps: i64 = if ctx.config.frame_rate > 0i64 { ctx.config.frame_rate } else { 60i64 }
+        let w: i64 = if ctx.canvas.width > 0i64 { ctx.canvas.width } else { 1i64 }
+        let h: i64 = if ctx.canvas.height > 0i64 { ctx.canvas.height } else { 1i64 }
+        let rec = ttfx.Recording.new(fps, w, h, flags.record_label.clone(), frames)
+        match ttfx.encode_recording(rec) {
+            .Some(bytes) => {
+                let ok: bool = try {
+                    std.sys.Fs.write_atomic(rec_path, bytes)?
+                    true
+                } catch { std.sys.IoError { .. } => false }
+                if !ok { err_line("Error writing recording: ${rec_path}"); return 1u8 }
+                err_line("recorded $count frames to ${rec_path}")
+                return 0u8
+            }
+            .None => { err_line("Error encoding recording"); return 1u8 },
+        }
+    }
+    if flags.parity_dump {
+        let out: str = ""
+        let count: u64 = 0u64
+        loop {
+            sync_live_clock(mut ctx, clock_start_ns)
+            match effect.next_frame(mut ctx) {
+                .Some(frame) => {
+                    out.push("${frame.len()}\n")
+                    out.push(frame)
+                    out.push("\n")
+                    count += 1u64
+                    if flags.max_frames is .Some(m) && count >= m { break }
+                }
+                .None => break,
+            }
+        }
+        let _ = write_out(out)
+        err_line("frames=$count")
+        return 0u8
+    }
+    if flags.interactive && flags.tty_output {
+        match ttfx_cli.signals_watch() {
+            .Some(sig) => {
+                defer { ttfx_cli.signals_close(move sig) }
+                return run_effect_terminal_live(mut effect, mut ctx, flags, mut sig, clock_start_ns)
+            }
+            .None => {},
+        }
+    }
+    // Terminal output path: prep canvas, stream full frames, then restore cursor.
+    let prep: str = ctx.prep_canvas_bytes()
+    if !write_out(prep) { return 0u8 }
+    let count: u64 = 0u64
+    let last_ns: u64 = std.sys.Clock.now()
+    loop {
+        sync_live_clock(mut ctx, clock_start_ns)
+        match effect.next_frame(mut ctx) {
+            .Some(frame) => {
+                let top: str = ctx.move_cursor_to_top.clone()
+                let bytes: str = "${top}${frame}"
+                if !write_out(bytes) { return 0u8 }
+                count += 1u64
+                if flags.max_frames is .Some(m) && count >= m { break }
+                if flags.tty_output && !flags.virtual_clock && ctx.config.frame_rate > 0i64 {
+                    let base_delay: u64 = 1_000_000_000u64 / ctx.config.frame_rate.to_u64()
+                    let speed_div: u64 = if flags.speed > 1.0 { (flags.speed * 1000.0).to_u64() } else { 1000u64 }
+                    let speed_mul: u64 = if flags.speed < 1.0 { (flags.speed * 1000.0).to_u64() } else { 1000u64 }
+                    let delay_ns: u64 = if flags.speed > 1.0 {
+                        if speed_div > 0u64 { base_delay * 1000u64 / speed_div } else { 0u64 }
+                    } else if flags.speed < 1.0 {
+                        base_delay * 1000u64 / if speed_mul > 0u64 { speed_mul } else { 1u64 }
+                    } else { base_delay }
+                    let now: u64 = std.sys.Clock.now()
+                    let elapsed: u64 = if now > last_ns { now - last_ns } else { 0u64 }
+                    if elapsed < delay_ns { std.time.sleep(std.time.nanos(delay_ns - elapsed)) }
+                    last_ns = std.sys.Clock.now()
+                }
+            }
+            .None => break,
+        }
+    }
+    let tail: str = ctx.restore_bytes("\n")
+    let _ = write_out(tail)
+    0u8
+}
+
+
+priv fn run_effect_terminal_live<E: ttfx.Effect>(
+    mut effect: E, mut ctx: ttfx.EngineCtx, flags: RunFlags, mut signals: ttfx_cli.SignalSession,
+    clock_start_ns: u64,
+) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Poll, std.sys.Signals, std.sys.Tty, std.sys.Env } {
+    let prep: str = crlf_text(ctx.prep_canvas_bytes())
+    if !write_out(prep) { return 0u8 }
+    let count: u64 = 0u64
+    let last_ns: u64 = std.sys.Clock.now()
+    let outcome: u8 = 0u8
+    let watch: ttfx_cli.SizeWatch = ttfx_cli.size_watch()
+    loop {
+        if flags.key_exit {
+            match ttfx_cli.read_key(0i64) {
+                .Some(_) => { outcome = 10u8; break },
+                .None => {},
+            }
+        }
+        match ttfx_cli.signals_poll(mut signals) {
+            .Some(sig) => {
+                outcome = match sig {
+                    std.sys.Signal.Int => 130u8,
+                    std.sys.Signal.Term => 143u8,
+                    std.sys.Signal.Hup => 129u8,
+                    std.sys.Signal.Quit => 131u8,
+                    _ => 130u8,
+                }
+                break
+            }
+            .None => {},
+        }
+        if ttfx_cli.size_watch_changed(mut watch) {
+            outcome = if flags.key_exit { 12u8 } else { 0u8 }
+            break
+        }
+        sync_live_clock(mut ctx, clock_start_ns)
+        match effect.next_frame(mut ctx) {
+            .Some(frame) => {
+                let top: str = ctx.move_cursor_to_top.clone()
+                let bytes: str = "${top}${crlf_text(frame)}"
+                if !write_out(bytes) { break }
+                count += 1u64
+                if flags.max_frames is .Some(m) && count >= m { break }
+                if !flags.virtual_clock && ctx.config.frame_rate > 0i64 {
+                    let base_delay: u64 = 1_000_000_000u64 / ctx.config.frame_rate.to_u64()
+                    let speed_div: u64 = if flags.speed > 1.0 { (flags.speed * 1000.0).to_u64() } else { 1000u64 }
+                    let speed_mul: u64 = if flags.speed < 1.0 { (flags.speed * 1000.0).to_u64() } else { 1000u64 }
+                    let delay_ns: u64 = if flags.speed > 1.0 {
+                        if speed_div > 0u64 { base_delay * 1000u64 / speed_div } else { 0u64 }
+                    } else if flags.speed < 1.0 {
+                        base_delay * 1000u64 / if speed_mul > 0u64 { speed_mul } else { 1u64 }
+                    } else { base_delay }
+                    let now: u64 = std.sys.Clock.now()
+                    let elapsed: u64 = if now > last_ns { now - last_ns } else { 0u64 }
+                    if elapsed < delay_ns { std.time.sleep(std.time.nanos(delay_ns - elapsed)) }
+                    last_ns = std.sys.Clock.now()
+                }
+            }
+            .None => break,
+        }
+    }
+    let tail: str = crlf_text(ctx.restore_bytes("\n"))
+    let _ = write_out(tail)
+    outcome
+}
+
+const ALT_ENTER: str = "\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H"
+const ALT_LEAVE: str = "\x1b[0m\x1b[?25h\x1b[?1049l"
+
+const PLAY_HELP: str = "Usage: ttfx play <FILE.ttfx> [options]
+
+Options:
+  --loop                    Loop forever
+  --repeat <N>              Play N times (0 = forever)
+  --hold <SECONDS>          Pause between passes (default 0)
+  --alt-screen              Play in the alternate screen buffer
+  --speed <X>               Playback speed multiplier (default 1.0)
+  --fps <N>                 Override recorded frame rate
+  --no-eol                  Do not print a trailing newline
+  -h, --help                Show this help
+"
+
+const EXPORT_HELP: str = "Usage: ttfx export <FILE.ttfx> -o <OUT.html> [--title TITLE]
+
+Options:
+  -o, --output <FILE>       Output HTML file
+  --title <TEXT>            Player page title (default: TTFX Recording)
+  -h, --help                Show this help
+"
+
+priv fn tail_args(argv: Vec<str>, start: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = start
+    while i < argv.len() {
+        out.push(argv[i].clone())
+        i += 1u64
+    }
+    out
+}
+
+priv fn run_export(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    let input: str = ""
+    let output: str = ""
+    let title: str = "TTFX Recording"
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a == "-h" || a == "--help" {
+            let _ = write_out(EXPORT_HELP)
+            return 0u8
+        }
+        if a == "-o" || a == "--output" {
+            match need_value(args, i + 1u64) {
+                .Some((v, ni)) => { output = v; i = ni },
+                .None => { err_line("Error: missing export output path"); return 2u8 },
+            }
+            continue
+        }
+        if a == "--title" {
+            match need_value(args, i + 1u64) {
+                .Some((v, ni)) => { title = v; i = ni },
+                .None => { err_line("Error: missing title"); return 2u8 },
+            }
+            continue
+        }
+        if starts_dash(a) {
+            err_line("Error: unknown export option: $a")
+            return 2u8
+        }
+        if input.len() == 0u64 {
+            input = a
+            i += 1u64
+            continue
+        }
+        err_line("Error: unexpected argument: $a")
+        return 2u8
+    }
+    if input.len() == 0u64 || output.len() == 0u64 {
+        err_line("Usage: ttfx export <FILE.ttfx> -o <OUT.html> [--title TITLE]")
+        return 2u8
+    }
+    let raw: std.bytes.Bytes = try {
+        std.sys.Fs.read_regular_bounded(input, ttfx.MAX_ENCODED_BYTES)?
+    } catch {
+        std.sys.IoError { .. } => { err_line("Error reading recording: $input"); return 1u8 },
+    }
+    let rec: ttfx.Recording = match ttfx.decode_recording(raw.view_of()) {
+        .Some(r) => r,
+        .None => { err_line("Error: invalid .ttfx recording: $input"); return 1u8 },
+    }
+    let html: str = ttfx.export_html(title, rec.fps, rec.canvas_width, rec.canvas_height, rec.frames)
+    let ok: bool = try {
+        std.sys.write_text(output, html)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if !ok { err_line("Error writing HTML: $output"); return 1u8 }
+    err_line("exported HTML to $output")
+    0u8
+}
+
+priv fn signal_exit_code(sig: std.sys.Signal) -> u8 {
+    match sig {
+        std.sys.Signal.Int => 130u8,
+        std.sys.Signal.Term => 143u8,
+        std.sys.Signal.Hup => 129u8,
+        std.sys.Signal.Quit => 131u8,
+        _ => 130u8,
+    }
+}
+
+priv fn play_tty(
+    rec: ttfx.Recording, fps: i64, repeat: i64, hold_s: f64, speed: f64,
+    alt_screen: bool, no_eol: bool, mut signals: ttfx_cli.SignalSession,
+) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Poll, std.sys.Signals, std.sys.Tty } {
+    let raw_session: Option<ttfx_cli.RawSession> = ttfx_cli.raw_enter()
+    let _ = ttfx_cli.drain_input()
+    if alt_screen {
+        if !write_out(ttfx_cli.alt_screen_enter()) {
+            match raw_session { .Some(s) => ttfx_cli.raw_leave(mut s), .None => {} }
+            return 0u8
+        }
+    } else {
+        if !write_out("\x1b[?25l") {
+            match raw_session { .Some(s) => ttfx_cli.raw_leave(mut s), .None => {} }
+            return 0u8
+        }
+    }
+    let rows: i64 = if rec.canvas_height > 0i64 { rec.canvas_height } else { 1i64 }
+    let loop_forever: bool = repeat == 0i64
+    let pass: i64 = 0i64
+    let status: u8 = 0u8
+    let stop: bool = false
+    while !stop {
+        if !loop_forever && pass >= repeat { break }
+        let frame_i: u64 = 0u64
+        let last_ns: u64 = std.sys.Clock.now()
+        while frame_i < rec.frames.len() {
+            match ttfx_cli.read_key(0i64) {
+                .Some(_) => { stop = true; break },
+                .None => {},
+            }
+            match ttfx_cli.signals_poll(mut signals) {
+                .Some(sig) => { status = signal_exit_code(sig); stop = true; break },
+                .None => {},
+            }
+            if frame_i > 0u64 {
+                let up: i64 = rows - 1i64
+                if up > 0i64 {
+                    let cursor_move: str = "\x1b[${up}A\r"
+                    if !write_out(cursor_move) { stop = true; break }
+                } else {
+                    if !write_out("\r") { stop = true; break }
+                }
+            }
+            let frame: str = crlf_text(rec.frames[frame_i].clone())
+            if !write_out(frame) { stop = true; break }
+            frame_i += 1u64
+            if fps > 0i64 {
+                let base_delay: u64 = 1_000_000_000u64 / fps.to_u64()
+                let speed_div: u64 = if speed > 1.0 { (speed * 1000.0).to_u64() } else { 1000u64 }
+                let speed_mul: u64 = if speed < 1.0 { (speed * 1000.0).to_u64() } else { 1000u64 }
+                let delay_ns: u64 = if speed > 1.0 {
+                    if speed_div > 0u64 { base_delay * 1000u64 / speed_div } else { 0u64 }
+                } else if speed < 1.0 {
+                    base_delay * 1000u64 / if speed_mul > 0u64 { speed_mul } else { 1u64 }
+                } else { base_delay }
+                let now: u64 = std.sys.Clock.now()
+                let elapsed: u64 = if now > last_ns { now - last_ns } else { 0u64 }
+                if elapsed < delay_ns { std.time.sleep(std.time.nanos(delay_ns - elapsed)) }
+                last_ns = std.sys.Clock.now()
+            }
+        }
+        if stop { break }
+        pass += 1i64
+        if !loop_forever && pass >= repeat { break }
+        if hold_s > 0.0 {
+            let total_ns: u64 = (hold_s * 1_000_000_000.0).to_u64()
+            let start: u64 = std.sys.Clock.now()
+            loop {
+                let now: u64 = std.sys.Clock.now()
+                let elapsed: u64 = if now > start { now - start } else { 0u64 }
+                if elapsed >= total_ns { break }
+                match ttfx_cli.read_key(0i64) {
+                    .Some(_) => { stop = true; break },
+                    .None => {},
+                }
+                match ttfx_cli.signals_poll(mut signals) {
+                    .Some(sig) => { status = signal_exit_code(sig); stop = true; break },
+                    .None => {},
+                }
+                let remain: u64 = total_ns - elapsed
+                let step_ns: u64 = if remain > 50_000_000u64 { 50_000_000u64 } else { remain }
+                std.time.sleep(std.time.nanos(step_ns))
+            }
+            if stop { break }
+        }
+    }
+    if alt_screen {
+        let _ = write_out(ttfx_cli.alt_screen_leave())
+    } else {
+        let _ = write_out("\x1b[?25h")
+        if !no_eol { let _ = write_out("\r\n") }
+    }
+    match raw_session { .Some(s) => ttfx_cli.raw_leave(mut s), .None => {} }
+    status
+}
+
+priv fn run_play(args: Vec<str>) -> u8 needs { std.sys.Host } {
+    let path: str = ""
+    let repeat: i64 = 1i64
+    let hold_s: f64 = 0.0
+    let speed: f64 = 1.0
+    let fps_override: i64 = 0i64
+    let alt_screen: bool = false
+    let no_eol: bool = false
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a == "-h" || a == "--help" {
+            let _ = write_out(PLAY_HELP)
+            return 0u8
+        }
+        if a == "--loop" { repeat = 0i64; i += 1u64; continue }
+        if a == "--alt-screen" { alt_screen = true; i += 1u64; continue }
+        if a == "--no-eol" { no_eol = true; i += 1u64; continue }
+        if a == "--repeat" {
+            match need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_non_negative_int(v) { .Some(n) => repeat = n, .None => { err_line("Error: invalid --repeat"); return 2u8 } }
+                    i = ni
+                }
+                .None => { err_line("Error: missing --repeat value"); return 2u8 },
+            }
+            continue
+        }
+        if a == "--hold" {
+            match need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_non_negative_float(v) { .Some(n) => hold_s = n, .None => { err_line("Error: invalid --hold"); return 2u8 } }
+                    i = ni
+                }
+                .None => { err_line("Error: missing --hold value"); return 2u8 },
+            }
+            continue
+        }
+        if a == "--speed" {
+            match need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_positive_float(v) { .Some(n) => speed = n, .None => { err_line("Error: invalid --speed"); return 2u8 } }
+                    i = ni
+                }
+                .None => { err_line("Error: missing --speed value"); return 2u8 },
+            }
+            continue
+        }
+        if a == "--fps" {
+            match need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match to_i64(v) { .Some(n) => if n > 0i64 { fps_override = n } else { err_line("Error: invalid --fps"); return 2u8 }, .None => { err_line("Error: invalid --fps"); return 2u8 } }
+                    i = ni
+                }
+                .None => { err_line("Error: missing --fps value"); return 2u8 },
+            }
+            continue
+        }
+        if starts_dash(a) {
+            err_line("Error: unknown play option: $a")
+            return 2u8
+        }
+        if path.len() == 0u64 {
+            path = a
+            i += 1u64
+            continue
+        }
+        err_line("Error: unexpected argument: $a")
+        return 2u8
+    }
+    if path.len() == 0u64 {
+        err_line("Usage: ttfx play <FILE.ttfx> [options]")
+        return 2u8
+    }
+    let raw: std.bytes.Bytes = try {
+        std.sys.Fs.read_regular_bounded(path, ttfx.MAX_ENCODED_BYTES)?
+    } catch {
+        std.sys.IoError { .. } => { err_line("Error reading recording: $path"); return 1u8 },
+    }
+    let rec: ttfx.Recording = match ttfx.decode_recording(raw.view_of()) {
+        .Some(r) => r,
+        .None => { err_line("Error: invalid .ttfx recording: $path"); return 1u8 },
+    }
+    let fps: i64 = if fps_override > 0i64 { fps_override } else { rec.fps }
+    let tty: bool = std.sys.Stdio.is_tty(1i32)
+    if tty {
+        match ttfx_cli.signals_watch() {
+            .Some(sig) => {
+                defer { ttfx_cli.signals_close(move sig) }
+                return play_tty(rec, fps, repeat, hold_s, speed, alt_screen, no_eol, mut sig)
+            }
+            .None => { err_line("Error: could not watch signals"); return 1u8 },
+        }
+    }
+    if alt_screen {
+        if !write_out(ALT_ENTER) { return 0u8 }
+    } else {
+        if !write_out("\x1b[?25l") { return 0u8 }
+    }
+    let rows: i64 = if rec.canvas_height > 0i64 { rec.canvas_height } else { 1i64 }
+    let passes_left: i64 = repeat
+    let loop_forever: bool = repeat == 0i64
+    let pass: i64 = 0i64
+    loop {
+        if !loop_forever && pass >= passes_left { break }
+        let frame_i: u64 = 0u64
+        let last_ns: u64 = std.sys.Clock.now()
+        while frame_i < rec.frames.len() {
+            if frame_i > 0u64 {
+                let up: i64 = rows - 1i64
+                if up > 0i64 {
+                    let cursor_move: str = "\x1b[${up}A\r"
+                    if !write_out(cursor_move) { break }
+                } else {
+                    if !write_out("\r") { break }
+                }
+            }
+            let frame: str = rec.frames[frame_i].clone()
+            if !write_out(frame) { break }
+            frame_i += 1u64
+            if tty && fps > 0i64 {
+                let base_delay: u64 = 1_000_000_000u64 / fps.to_u64()
+                let speed_div: u64 = if speed > 1.0 { (speed * 1000.0).to_u64() } else { 1000u64 }
+                let speed_mul: u64 = if speed < 1.0 { (speed * 1000.0).to_u64() } else { 1000u64 }
+                let delay_ns: u64 = if speed > 1.0 {
+                    if speed_div > 0u64 { base_delay * 1000u64 / speed_div } else { 0u64 }
+                } else if speed < 1.0 {
+                    base_delay * 1000u64 / if speed_mul > 0u64 { speed_mul } else { 1u64 }
+                } else { base_delay }
+                let now: u64 = std.sys.Clock.now()
+                let elapsed: u64 = if now > last_ns { now - last_ns } else { 0u64 }
+                if elapsed < delay_ns { std.time.sleep(std.time.nanos(delay_ns - elapsed)) }
+                last_ns = std.sys.Clock.now()
+            }
+        }
+        pass += 1i64
+        if !loop_forever && pass >= passes_left { break }
+        if hold_s > 0.0 {
+            let ms: u64 = (hold_s * 1000.0).to_u64()
+            std.time.sleep(std.time.nanos(ms * 1_000_000u64))
+        }
+    }
+    if alt_screen {
+        let _ = write_out(ALT_LEAVE)
+    } else {
+        let _ = write_out("\x1b[?25h")
+        if !no_eol { let _ = write_out("\n") }
+    }
+    0u8
+}
+
+pub fn dispatch_effect(
+    effect_name: str, effect_args: Vec<str>, mut ctx: ttfx.EngineCtx, flags: RunFlags,
+) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.Poll, std.sys.Signals, std.sys.Tty, std.sys.Env } {
+    if effect_name == "highlight" {
+        let cfg = match parse_highlight_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad highlight options"); return 1u8 } }
+        let eff = ttfx.Highlight.new(cfg)
+        return run_effect<ttfx.Highlight>(mut eff, mut ctx, flags)
+    } else if effect_name == "wipe" {
+        let cfg = match parse_wipe_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad wipe options"); return 1u8 } }
+        let eff = ttfx.Wipe.new(cfg)
+        return run_effect<ttfx.Wipe>(mut eff, mut ctx, flags)
+    } else if effect_name == "colorshift" {
+        let cfg = match parse_colorshift_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad colorshift options"); return 1u8 } }
+        let eff = ttfx.ColorShift.new(cfg)
+        return run_effect<ttfx.ColorShift>(mut eff, mut ctx, flags)
+    } else if effect_name == "randomsequence" {
+        let cfg = match parse_randomsequence_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad randomsequence options"); return 1u8 } }
+        let eff = ttfx.RandomSequence.new(cfg)
+        return run_effect<ttfx.RandomSequence>(mut eff, mut ctx, flags)
+    } else if effect_name == "expand" {
+        let cfg = match parse_expand_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad expand options"); return 1u8 } }
+        let eff = ttfx.Expand.new(cfg)
+        return run_effect<ttfx.Expand>(mut eff, mut ctx, flags)
+    } else if effect_name == "scattered" {
+        let cfg = match parse_scattered_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad scattered options"); return 1u8 } }
+        let eff = ttfx.Scattered.new(cfg)
+        return run_effect<ttfx.Scattered>(mut eff, mut ctx, flags)
+    }
+    if effect_name == "waves" {
+        let cfg = match parse_waves_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad waves options"); return 1u8 } }
+        let eff = ttfx.Waves.new(cfg)
+        return run_effect<ttfx.Waves>(mut eff, mut ctx, flags)
+    } else if effect_name == "middleout" {
+        let cfg = match parse_middleout_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad middleout options"); return 1u8 } }
+        let eff = ttfx.Middleout.new(cfg)
+        return run_effect<ttfx.Middleout>(mut eff, mut ctx, flags)
+    } else if effect_name == "pour" {
+        let cfg = match parse_pour_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad pour options"); return 1u8 } }
+        let eff = ttfx.Pour.new(cfg)
+        return run_effect<ttfx.Pour>(mut eff, mut ctx, flags)
+    }
+    if effect_name == "sweep" {
+        let cfg = match parse_sweep_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad sweep options"); return 1u8 } }
+        let eff = ttfx.Sweep.new(cfg)
+        return run_effect<ttfx.Sweep>(mut eff, mut ctx, flags)
+    } else if effect_name == "decrypt" {
+        let cfg = match parse_decrypt_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad decrypt options"); return 1u8 } }
+        let eff = ttfx.Decrypt.new(cfg)
+        return run_effect<ttfx.Decrypt>(mut eff, mut ctx, flags)
+    }
+    if effect_name == "thunderstorm" {
+        let cfg = match parse_thunderstorm_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad thunderstorm options"); return 1u8 } }
+        let eff = ttfx.Thunderstorm.new(cfg)
+        return run_effect<ttfx.Thunderstorm>(mut eff, mut ctx, flags)
+    }
+    if effect_name == "swarm" {
+        let cfg = match parse_swarm_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad swarm options"); return 1u8 } }
+        let eff = ttfx.Swarm.new(cfg)
+        return run_effect<ttfx.Swarm>(mut eff, mut ctx, flags)
+    }
+    if effect_name == "laseretch" {
+        let cfg = match parse_laseretch_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad laseretch options"); return 1u8 } }
+        let eff = ttfx.LaserEtch.new(cfg)
+        return run_effect<ttfx.LaserEtch>(mut eff, mut ctx, flags)
+    }
+    if effect_name == "matrix" {
+        let cfg = match parse_matrix_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad matrix options"); return 1u8 } }
+        let eff = ttfx.Matrix.new(cfg)
+        return run_effect<ttfx.Matrix>(mut eff, mut ctx, flags)
+    }
+    if effect_name == "orbittingvolley" {
+        let cfg = match parse_orbittingvolley_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad orbittingvolley options"); return 1u8 } }
+        let eff = ttfx.OrbittingVolley.new(cfg)
+        return run_effect<ttfx.OrbittingVolley>(mut eff, mut ctx, flags)
+    }
+    if effect_name == "print" {
+        let cfg = match parse_print_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad print options"); return 1u8 } }
+        let eff = ttfx.Print.new(cfg)
+        return run_effect<ttfx.Print>(mut eff, mut ctx, flags)
+    }
+    if effect_name == "burn" {
+        let cfg = match parse_burn_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad burn options"); return 1u8 } }
+        let eff = ttfx.Burn.new(cfg)
+        return run_effect<ttfx.Burn>(mut eff, mut ctx, flags)
+    } else if effect_name == "smoke" {
+        let cfg = match parse_smoke_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad smoke options"); return 1u8 } }
+        let eff = ttfx.Smoke.new(cfg)
+        return run_effect<ttfx.Smoke>(mut eff, mut ctx, flags)
+    }
+    if effect_name == "vhstape" {
+        let cfg = match parse_vhstape_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad vhstape options"); return 1u8 } }
+        let eff = ttfx.VhsTape.new(cfg)
+        return run_effect<ttfx.VhsTape>(mut eff, mut ctx, flags)
+    }
+    if effect_name == "crumble" {
+        let cfg = match parse_crumble_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad crumble options"); return 1u8 } }
+        let eff = ttfx.Crumble.new(cfg)
+        return run_effect<ttfx.Crumble>(mut eff, mut ctx, flags)
+    }
+    if effect_name == "rings" {
+        let cfg = match parse_rings_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad rings options"); return 1u8 } }
+        let eff = ttfx.Rings.new(cfg)
+        return run_effect<ttfx.Rings>(mut eff, mut ctx, flags)
+    }
+    if effect_name == "blackhole" {
+        let cfg = match parse_blackhole_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad blackhole options"); return 1u8 } }
+        let eff = ttfx.Blackhole.new(cfg)
+        return run_effect<ttfx.Blackhole>(mut eff, mut ctx, flags)
+    } else if effect_name == "errorcorrect" {
+        let cfg = match parse_errorcorrect_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad errorcorrect options"); return 1u8 } }
+        let eff = ttfx.ErrorCorrect.new(cfg)
+        return run_effect<ttfx.ErrorCorrect>(mut eff, mut ctx, flags)
+    } else if effect_name == "synthgrid" {
+        let cfg = match parse_synthgrid_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad synthgrid options"); return 1u8 } }
+        let eff = ttfx.SynthGrid.new(cfg)
+        return run_effect<ttfx.SynthGrid>(mut eff, mut ctx, flags)
+    }
+    if effect_name == "fireworks" {
+        let cfg = match parse_fireworks_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad fireworks options"); return 1u8 } }
+        let eff = ttfx.Fireworks.new(cfg)
+        return run_effect<ttfx.Fireworks>(mut eff, mut ctx, flags)
+    } else if effect_name == "unstable" {
+        let cfg = match parse_unstable_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad unstable options"); return 1u8 } }
+        let eff = ttfx.Unstable.new(cfg)
+        return run_effect<ttfx.Unstable>(mut eff, mut ctx, flags)
+    }
+    if effect_name == "bubbles" {
+        let cfg = match parse_bubbles_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad bubbles options"); return 1u8 } }
+        let eff = ttfx.Bubbles.new(cfg)
+        return run_effect<ttfx.Bubbles>(mut eff, mut ctx, flags)
+    }
+    if effect_name == "overflow" {
+        let cfg = match parse_overflow_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad overflow options"); return 1u8 } }
+        let eff = ttfx.Overflow.new(cfg)
+        return run_effect<ttfx.Overflow>(mut eff, mut ctx, flags)
+    } else if effect_name == "slice" {
+        let cfg = match parse_slice_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad slice options"); return 1u8 } }
+        let eff = ttfx.Slice.new(cfg)
+        return run_effect<ttfx.Slice>(mut eff, mut ctx, flags)
+    }
+    if effect_name == "binarypath" {
+        let cfg = match parse_binarypath_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad binarypath options"); return 1u8 } }
+        let eff = ttfx.BinaryPath.new(cfg)
+        return run_effect<ttfx.BinaryPath>(mut eff, mut ctx, flags)
+    }
+    if effect_name == "rain" {
+        let cfg = match ttfx_cli.parse_rain_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad rain options"); return 1u8 } }
+        let eff = ttfx.Rain.new(cfg)
+        return run_effect<ttfx.Rain>(mut eff, mut ctx, flags)
+    } else if effect_name == "bouncyballs" {
+        let cfg = match ttfx_cli.parse_bouncyballs_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad bouncyballs options"); return 1u8 } }
+        let eff = ttfx.BouncyBalls.new(cfg)
+        return run_effect<ttfx.BouncyBalls>(mut eff, mut ctx, flags)
+    }
+    if effect_name == "beams" {
+        let cfg = match parse_beams_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad beams options"); return 1u8 } }
+        let eff = ttfx.Beams.new(cfg)
+        return run_effect<ttfx.Beams>(mut eff, mut ctx, flags)
+    }
+    if effect_name == "slide" {
+        let cfg = match parse_slide_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad slide options"); return 1u8 } }
+        let eff = ttfx.Slide.new(cfg)
+        return run_effect<ttfx.Slide>(mut eff, mut ctx, flags)
+    } else if effect_name == "spray" {
+        let cfg = match parse_spray_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad spray options"); return 1u8 } }
+        let eff = ttfx.Spray.new(cfg)
+        return run_effect<ttfx.Spray>(mut eff, mut ctx, flags)
+    } else if effect_name == "spotlights" {
+        let cfg = match parse_spotlights_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad spotlights options"); return 1u8 } }
+        let eff = ttfx.Spotlights.new(cfg)
+        return run_effect<ttfx.Spotlights>(mut eff, mut ctx, flags)
+    }
+    if effect_name == "pulse" {
+        let cfg = match parse_pulse_args(effect_args.clone()) { .Some(c) => c, .None => { err_line("Error: bad pulse options"); return 1u8 } }
+        let eff = ttfx.Pulse.new(cfg)
+        return run_effect<ttfx.Pulse>(mut eff, mut ctx, flags)
+    }
+    err_line("Error: unknown effect: $effect_name (this port currently has: highlight, wipe, colorshift, randomsequence, expand, scattered, waves, middleout, pour, sweep, decrypt, beams, rain, bouncyballs, overflow, slice, slide, spray, spotlights, binarypath, bubbles, blackhole, errorcorrect, fireworks, unstable, synthgrid, rings, crumble, vhstape, burn, smoke, print, orbittingvolley, matrix, laseretch, swarm, thunderstorm, pulse)")
+    1u8
+}
+
+priv fn screensaver_wait(seconds: f64, mut signals: ttfx_cli.SignalSession) -> bool needs { std.sys.Stdio, std.sys.Clock, std.sys.Poll, std.sys.Signals } {
+    if seconds <= 0.0 {
+        match ttfx_cli.signals_poll(mut signals) {
+            .Some(_) => return false,
+            .None => {},
+        }
+        match ttfx_cli.read_key(0i64) {
+            .Some(_) => return false,
+            .None => {},
+        }
+        return true
+    }
+    let total_ns: u64 = (seconds * 1_000_000_000.0).to_u64()
+    let start: u64 = std.sys.Clock.now()
+    loop {
+        let now: u64 = std.sys.Clock.now()
+        let elapsed: u64 = if now > start { now - start } else { 0u64 }
+        if elapsed >= total_ns { return true }
+        let remain_ns: u64 = total_ns - elapsed
+        let wait_ms_i: i64 = (remain_ns / 1_000_000u64).to_i64()
+        let wait_ms: i64 = if wait_ms_i <= 0i64 { 1i64 } else if wait_ms_i > 200i64 { 200i64 } else { wait_ms_i }
+        match ttfx_cli.runtime_event(wait_ms, mut signals) {
+            .Some(ev) => {
+                match ev {
+                    .Key(_) => return false,
+                    .Interrupt => return false,
+                    .Hangup => return false,
+                    .Resize => {},
+                }
+            }
+            .None => {},
+        }
+    }
+}
+
+fn run_screensaver(cli_in: Cli, input_data: str) -> u8 needs { std.sys.Host } {
+    let cfg: ttfx.TerminalConfig = cli_in.config.clone()
+    let auto_dims: bool = cfg.canvas_width == -1i64 && cfg.canvas_height == -1i64
+    if cfg.canvas_width == -1i64 { cfg.canvas_width = 0i64 }
+    if cfg.canvas_height == -1i64 { cfg.canvas_height = 0i64 }
+    if auto_dims {
+        if cfg.anchor_canvas is ttfx.Anchor.Sw { cfg.anchor_canvas = ttfx.Anchor.C }
+        if cfg.anchor_text is ttfx.Anchor.Sw { cfg.anchor_text = ttfx.Anchor.C }
+    }
+    cfg.no_eol = true
+    cfg.no_restore_cursor = true
+    let outer_sig: ttfx_cli.SignalSession = match ttfx_cli.signals_watch() {
+        .Some(s) => s,
+        .None => { err_line("Error: signal watcher unavailable"); return 1u8 },
+    }
+    defer { ttfx_cli.signals_close(move outer_sig) }
+    let raw_session: Option<ttfx_cli.RawSession> = ttfx_cli.raw_enter()
+    let use_alt: bool = !cli_in.no_alt_screen && std.sys.Stdio.is_tty(1i32)
+    if use_alt { let _ = write_out(ttfx_cli.alt_screen_enter()) }
+    let _ = ttfx_cli.drain_input()
+    let status: u8 = 0u8
+    let pass: i64 = 0i64
+    loop {
+        if cli_in.max_passes is .Some(m) && pass >= m { break }
+        match ttfx_cli.signals_poll(mut outer_sig) {
+            .Some(sig) => { status = signal_exit_code(sig); break },
+            .None => {},
+        }
+        let _ = write_out(ttfx_cli.clear_home())
+        let dims: (i64, i64) = ttfx_cli.terminal_size()
+        let pass_seed: u64 = match cli_in.seed {
+            .Some(s) => s + pass.to_u64(),
+            .None => random_seed(),
+        }
+        let effect_name: str = cli_in.effect_name.clone()
+        let effect_args: Vec<str> = cli_in.effect_args.clone()
+        let rng_choice: ttfx.Rng = ttfx.Rng.seeded(pass_seed)
+        if effect_name.len() == 0u64 {
+            let names: Vec<str> = ["highlight", "wipe", "colorshift", "randomsequence", "expand", "scattered", "waves", "middleout", "pour", "sweep", "decrypt", "beams", "rain", "bouncyballs", "overflow", "slice", "slide", "spray", "spotlights", "binarypath", "bubbles", "blackhole", "errorcorrect", "fireworks", "unstable", "synthgrid", "rings", "crumble", "vhstape", "burn", "smoke", "print", "orbittingvolley", "matrix", "laseretch", "swarm", "thunderstorm"].to_vec()
+            let idx: u64 = rng_choice.choice_index(names.len())
+            if idx < names.len() { effect_name = names[idx].clone() } else { effect_name = names[0].clone() }
+        }
+        let pass_input: str = match cli_in.input_file {
+            .Some(path) => {
+                let refreshed: Option<str> = try {
+                    Option.Some(std.sys.Fs.read_text(path)?)
+                } catch {
+                    std.sys.IoError { .. } => Option.None,
+                    std.Malformed { .. } => Option.None,
+                }
+                match refreshed {
+                    .Some(text) => if std.text.trim(text.clone()).len() > 0u64 { text } else { input_data.clone() },
+                    .None => input_data.clone(),
+                }
+            }
+            .None => input_data.clone(),
+        }
+        let ctx_opt: Option<ttfx.EngineCtx> = ttfx.EngineCtx.parse(pass_input, cfg.clone(), dims.0, dims.1, ttfx.Rng.seeded(pass_seed))
+        let ctx: ttfx.EngineCtx = match ctx_opt {
+            .Some(c) => c,
+            .None => { status = 1u8; err_line("Error: could not parse input"); break }
+        }
+        let flags: RunFlags = RunFlags {
+            parity_dump: false, max_frames: cli_in.max_frames, virtual_clock: false, tty_output: true,
+            speed: cli_in.speed, record_file: .None, record_label: effect_name.clone(),
+            interactive: true, key_exit: true,
+        }
+        let code: u8 = dispatch_effect(effect_name, effect_args, mut ctx, flags)
+        if code == 10u8 { break }
+        if code == 12u8 { continue }
+        if code != 0u8 { status = code; break }
+        pass += 1i64
+        if cli_in.max_passes is .Some(m) && pass >= m { break }
+        if cli_in.hold_secs > 0.0 {
+            if !screensaver_wait(cli_in.hold_secs, mut outer_sig) { break }
+        }
+    }
+    if use_alt { let _ = write_out(ttfx_cli.alt_screen_leave()) } else { let _ = write_out("\x1b[0m\x1b[?25h\r\n") }
+    match raw_session {
+        .Some(s) => ttfx_cli.raw_leave(mut s),
+        .None => {},
+    }
+    status
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let argv: Vec<str> = []
+    let ai: u64 = 0u64
+    while std.sys.Env.arg(ai) is .Some(a) {
+        let s: str = a
+        argv.push(s.clone())
+        ai += 1u64
+    }
+    let screensaver_mode: bool = false
+    let record_command: bool = false
+    if argv.len() > 0u64 {
+        let first: str = argv[0].clone()
+        if first == "play" { return run_play(tail_args(argv, 1u64)) }
+        if first == "export" { return run_export(tail_args(argv, 1u64)) }
+        if first == "record" { record_command = true; argv = tail_args(argv, 1u64) }
+        if first == "screensaver" { screensaver_mode = true; argv = tail_args(argv, 1u64) }
+    }
+    let vi: u64 = 0u64
+    while vi < argv.len() {
+        let s: str = argv[vi].clone()
+        if s == "-h" || s == "--help" {
+            let _ = write_out(HELP)
+            return 0u8
+        }
+        if s == "-v" || s == "--version" {
+            let _ = write_out("${VERSION}\n")
+            return 0u8
+        }
+        vi += 1u64
+    }
+    let parsed_opt: Option<Cli> = parse_cli(argv)
+    let cli: Cli = match parsed_opt {
+        .Some(c) => c,
+        .None => { err_line("Error: bad command line; try `ttfx --help`"); return 1u8 }
+    }
+    if record_command && cli.record_file is .None {
+        err_line("Error: record mode requires -o/--output FILE")
+        return 2u8
+    }
+    // Input.
+    let input_data: str = ""
+    if cli.input_file is .Some(path) {
+        input_data = try { std.sys.Fs.read_text(path)? } catch {
+            std.sys.IoError { .. } => { err_line("Error reading input file"); return 1u8 },
+            std.Malformed { .. } => { err_line("Error reading input file"); return 1u8 },
+        }
+    } else if !std.sys.Stdio.is_tty(0i32) {
+        let bytes: std.bytes.Bytes = try { std.sys.Stdio.read_all_bytes(std.u64.MAX)? } catch {
+            std.sys.IoError { .. } => { err_line("Error reading input"); return 1u8 },
+        }
+        input_data = try { std.bytes.Bytes.into_str(move bytes)? } catch {
+            std.Malformed { .. } => { err_line("Error decoding input"); return 1u8 },
+        }
+    }
+    if std.text.trim(input_data.clone()).len() == 0u64 {
+        let _ = write_out("NO INPUT.\n")
+        return 1u8
+    }
+    if !cli.parity_dump && !cli.m0_dump && !screensaver_mode && cli.record_file is .None {
+        match std.sys.Env.var("NO_COLOR") {
+            .Some(v) => if v.len() > 0u64 { cli.config.no_color = true },
+            .None => {},
+        }
+        match std.sys.Env.var("TERM") {
+            .Some(v) => if v == "dumb" { cli.plain = true },
+            .None => {},
+        }
+        match std.sys.Env.var("TTFX_REDUCED_MOTION") {
+            .Some(v) => if v == "1" || v == "true" { cli.plain = true },
+            .None => {},
+        }
+    }
+    if cli.plain {
+        let _ = write_out(input_data)
+        return 0u8
+    }
+    if screensaver_mode {
+        return run_screensaver(cli, input_data)
+    }
+    let dims: (i64, i64) = terminal_dimensions()
+    let seed: u64 = cli.seed ?? random_seed()
+    let rng: ttfx.Rng = ttfx.Rng.seeded(seed)
+    let ctx: ttfx.EngineCtx = match ttfx.EngineCtx.parse(input_data, cli.config.clone(), dims.0, dims.1, rng) {
+        .Some(c) => c,
+        .None => { err_line("Error: could not parse input"); return 1u8 }
+    }
+    if cli.parity_dump || cli.virtual_clock { ctx.virtual_clock = true }
+    if cli.m0_dump {
+        let coords: Vec<(ttfx.Coord, u32)> = ctx.character_by_input_coord.clone()
+        let i: u64 = 0u64
+        while i < coords.len() {
+            ctx.set_character_visibility(coords[i].1, true)
+            i += 1u64
+        }
+        let frame: str = ctx.render_string()
+        let _ = write_out("${frame}\n")
+        return 0u8
+    }
+    let effect_name: str = cli.effect_name.clone()
+    if cli.random_effect || effect_name.len() == 0u64 {
+        if !cli.random_effect {
+            err_line("Error: an effect name is required (try `ttfx --help`)")
+            return 1u8
+        }
+        let names: Vec<str> = ["highlight", "wipe", "colorshift", "randomsequence", "expand", "scattered", "waves", "middleout", "pour", "sweep", "decrypt", "beams", "rain", "bouncyballs", "overflow", "slice", "slide", "spray", "spotlights", "binarypath", "bubbles", "blackhole", "errorcorrect", "fireworks", "unstable", "synthgrid", "rings", "crumble", "vhstape", "burn", "smoke", "print", "orbittingvolley", "matrix", "laseretch", "swarm", "thunderstorm"].to_vec()
+        let idx: u64 = ctx.rng.choice_index(names.len())
+        if idx < names.len() { effect_name = names[idx].clone() } else { effect_name = names[0].clone() }
+    }
+    let flags: RunFlags = RunFlags {
+        parity_dump: cli.parity_dump,
+        max_frames: cli.max_frames,
+        virtual_clock: cli.virtual_clock,
+        tty_output: !cli.parity_dump && std.sys.Stdio.is_tty(1i32),
+        speed: cli.speed,
+        record_file: cli.record_file.clone(),
+        record_label: effect_name.clone(),
+        interactive: !cli.parity_dump && !cli.m0_dump && std.sys.Stdio.is_tty(1i32),
+        key_exit: false,
+    }
+    return dispatch_effect(effect_name, cli.effect_args.clone(), mut ctx, flags)
+}

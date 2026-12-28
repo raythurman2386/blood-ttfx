@@ -1,0 +1,8 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+Workspace {
+    members: [
+        ".",
+        "host",
+    ]
+}

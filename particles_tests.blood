@@ -1,0 +1,657 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Unit tests for the reusable particle pool (`particles.blood`).
+namespace ttfx
+
+priv fn make_pool_ctx(seed: u64) -> Option<EngineCtx> {
+    let cfg: TerminalConfig = TerminalConfig.default()
+    cfg.ignore_terminal_dimensions = true
+    EngineCtx.parse("ab", cfg, 80i64, 24i64, Rng.seeded(seed))
+}
+
+priv fn has_id(ids: [u32], id: u32) -> bool {
+    let i: u64 = 0u64
+    while i < ids.len() {
+        if ids[i] == id { return true }
+        i += 1u64
+    }
+    false
+}
+
+priv fn assert_some_eq(opt: Option<u32>, expected: u32) {
+    match opt {
+        .Some(v) => assert v == expected,
+        .None => assert false,
+    }
+}
+
+/// Give a particle a path, a scene, one event registration and active path/scene fields.
+priv fn attach_state(mut ctx: EngineCtx, id: u32) {
+    let idx: u64 = id.to_u64()
+    let _ = ctx.arena[idx].motion.new_path(1.0, .None, .None, 0i64, false, "p")
+    let pidx: u64 = ctx.arena[idx].motion.path_index("p") ?? 0u64
+    let _ = ctx.arena[idx].motion.paths[pidx].new_waypoint(Coord.new(4i64, 4i64), [], "")
+    let _ = ctx.new_scene(id, false, .None, .None, "s", false)
+    let _ = ctx.register_event(
+        id, Event.SceneComplete, CallerKey.Scene("s"), EventAction.ResetAppearance,
+    )
+    ctx.arena[idx].motion.active_path = .Some("p")
+    ctx.arena[idx].motion.active_path_slot = .Some(pidx)
+    ctx.arena[idx].animation.active_scene = .Some("s")
+    ctx.arena[idx].animation.active_scene_slot = .Some(0u64)
+}
+
+struct ParticleProbeEffect {}
+
+impl Effect for ParticleProbeEffect {
+    fn build(mut e: ParticleProbeEffect, mut ctx: EngineCtx) -> Option<EngineError> {
+        .None
+    }
+
+    fn next_frame(mut e: ParticleProbeEffect, mut ctx: EngineCtx) -> Option<str> {
+        .None
+    }
+}
+
+test "particle reset defaults match legacy" {
+    let d: ParticleReset = ParticleReset.default()
+    assert d.clear_paths
+    assert !d.clear_scenes
+    assert !d.clear_events
+    assert d.deactivate_path
+    assert d.deactivate_scene
+    assert !d.reset_appearance
+}
+
+test "particle pool new validates symbols and defaults coordinate" {
+    let empty: Vec<str> = []
+    assert ParticlePool.new(empty, .None, .None) is .None
+    let pool_opt: Option<ParticlePool> = ParticlePool.new(
+        ["*", "."].to_vec(), .Some(10u64), .None,
+    )
+    let pool: ParticlePool = match pool_opt {
+        .Some(p) => p,
+        .None => { assert false; return },
+    }
+    assert pool.coord == Coord.new(0i64, 0i64)
+    assert pool.max_size is .Some(_)
+    assert pool.len() == 0u64
+    assert pool.is_empty()
+    assert pool.available.len() == 0u64
+    assert pool.particles.len() == 0u64
+}
+
+test "particle preallocate creates in order and acquire pops from the right" {
+    let ctx_opt: Option<EngineCtx> = make_pool_ctx(42u64)
+    let ctx: EngineCtx = match ctx_opt {
+        .Some(c) => c,
+        .None => return,
+    }
+    let pool_opt: Option<ParticlePool> = ParticlePool.new(
+        ["*", "."].to_vec(), .Some(10u64), .Some(Coord.new(3i64, 4i64)),
+    )
+    let pool: ParticlePool = match pool_opt {
+        .Some(p) => p,
+        .None => { assert false; return },
+    }
+    let init_count: u64 = 0u64
+    let ok: bool = pool.preallocate(mut ctx, 3u64, |mut _c: EngineCtx, id: u32| -> () {
+        let _ = id
+        init_count += 1u64
+    })
+    assert ok
+    assert pool.len() == 3u64
+    assert pool.particles.len() == 3u64
+    assert pool.available.len() == 3u64
+    assert init_count == 3u64
+    let p0: u32 = pool.particles[0]
+    let p1: u32 = pool.particles[1]
+    let p2: u32 = pool.particles[2]
+    let s_count: u64 = 0u64
+    let i: u64 = 0u64
+    while i < pool.particles.len() {
+        let sym: str = ctx.arena[pool.particles[i].to_u64()].input_symbol.clone()
+        assert sym == "*" || sym == "."
+        if sym == "*" { s_count += 1u64 }
+        assert ctx.arena[pool.particles[i].to_u64()].motion.current_coord == Coord.new(3i64, 4i64)
+        i += 1u64
+    }
+    assert s_count <= 3u64
+    // available is [p0, p1, p2]; pop right yields p2, p1, p0.
+    let a: Option<u32> = pool.acquire(
+        mut ctx, .None, ParticleReset.default(),
+        |mut _c: EngineCtx, _id: u32| -> () { init_count += 1u64 },
+    )
+    assert_some_eq(a, p2)
+    let b: Option<u32> = pool.acquire(
+        mut ctx, .None, ParticleReset.default(),
+        |mut _c: EngineCtx, _id: u32| -> () { init_count += 1u64 },
+    )
+    assert_some_eq(b, p1)
+    let c: Option<u32> = pool.acquire(
+        mut ctx, .None, ParticleReset.default(),
+        |mut _c: EngineCtx, _id: u32| -> () { init_count += 1u64 },
+    )
+    assert_some_eq(c, p0)
+    assert init_count == 3u64
+    assert pool.available.len() == 0u64
+}
+
+test "particle preallocate draws one symbol per particle in order" {
+    let ctx_opt: Option<EngineCtx> = make_pool_ctx(123u64)
+    let ctx: EngineCtx = match ctx_opt {
+        .Some(c) => c,
+        .None => return,
+    }
+    let symbols: Vec<str> = ["A", "B"].to_vec()
+    let rng: Rng = ctx.rng
+    let r0: u64 = rng.choice_index(2u64)
+    let r1: u64 = rng.choice_index(2u64)
+    let r2: u64 = rng.choice_index(2u64)
+    let r3: u64 = rng.choice_index(2u64)
+    let pool_opt: Option<ParticlePool> = ParticlePool.new(symbols.clone(), .None, .None)
+    let pool: ParticlePool = match pool_opt {
+        .Some(p) => p,
+        .None => { assert false; return },
+    }
+    let ok: bool = pool.preallocate(mut ctx, 4u64, |mut _c: EngineCtx, _id: u32| -> () {})
+    assert ok
+    assert ctx.arena[pool.particles[0].to_u64()].input_symbol == symbols[r0]
+    assert ctx.arena[pool.particles[1].to_u64()].input_symbol == symbols[r1]
+    assert ctx.arena[pool.particles[2].to_u64()].input_symbol == symbols[r2]
+    assert ctx.arena[pool.particles[3].to_u64()].input_symbol == symbols[r3]
+    // Reusing an available particle does not consume RNG.
+    let rng_after: Rng = ctx.rng
+    let _ = pool.acquire(
+        mut ctx, .None, ParticleReset.default(),
+        |mut _c: EngineCtx, _id: u32| -> () {},
+    )
+    assert ctx.rng == rng_after
+}
+
+test "particle preallocate rejects count above max_size without side effects" {
+    let ctx_opt: Option<EngineCtx> = make_pool_ctx(7u64)
+    let ctx: EngineCtx = match ctx_opt {
+        .Some(c) => c,
+        .None => return,
+    }
+    let pool_opt: Option<ParticlePool> = ParticlePool.new(["*"].to_vec(), .Some(1u64), .None)
+    let pool: ParticlePool = match pool_opt {
+        .Some(p) => p,
+        .None => { assert false; return },
+    }
+    let rng_before: Rng = ctx.rng
+    let arena_before: u64 = ctx.arena.len()
+    let init_count: u64 = 0u64
+    let ok: bool = pool.preallocate(mut ctx, 2u64, |mut _c: EngineCtx, _id: u32| -> () {
+        init_count += 1u64
+    })
+    assert !ok
+    assert init_count == 0u64
+    assert pool.len() == 0u64
+    assert pool.available.len() == 0u64
+    assert ctx.arena.len() == arena_before
+    assert ctx.rng == rng_before
+    // Equal to max_size is allowed.
+    let ok2: bool = pool.preallocate(mut ctx, 1u64, |mut _c: EngineCtx, _id: u32| -> () {
+        init_count += 1u64
+    })
+    assert ok2
+    assert pool.len() == 1u64
+    assert init_count == 1u64
+}
+
+test "particle quota exhaustion and reclaim reuse" {
+    let ctx_opt: Option<EngineCtx> = make_pool_ctx(5u64)
+    let ctx: EngineCtx = match ctx_opt {
+        .Some(c) => c,
+        .None => return,
+    }
+    let pool_opt: Option<ParticlePool> = ParticlePool.new(["*"].to_vec(), .Some(2u64), .None)
+    let pool: ParticlePool = match pool_opt {
+        .Some(p) => p,
+        .None => { assert false; return },
+    }
+    let init_count: u64 = 0u64
+    assert pool.preallocate(mut ctx, 1u64, |mut _c: EngineCtx, _id: u32| -> () {
+        init_count += 1u64
+    })
+    let p0: u32 = pool.particles[0]
+    let a: Option<u32> = pool.acquire(
+        mut ctx, .None, ParticleReset.default(),
+        |mut _c: EngineCtx, _id: u32| -> () { init_count += 1u64 },
+    )
+    assert_some_eq(a, p0)
+    let b: Option<u32> = pool.acquire(
+        mut ctx, .None, ParticleReset.default(),
+        |mut _c: EngineCtx, _id: u32| -> () { init_count += 1u64 },
+    )
+    let p1: u32 = match b {
+        .Some(v) => v,
+        .None => { assert false; return },
+    }
+    assert p1 != p0
+    assert init_count == 2u64
+    assert pool.len() == 2u64
+    let c: Option<u32> = pool.acquire(
+        mut ctx, .None, ParticleReset.default(),
+        |mut _c: EngineCtx, _id: u32| -> () { init_count += 1u64 },
+    )
+    assert c is .None
+    assert init_count == 2u64
+    assert pool.len() == 2u64
+    // Reclaiming p0 frees a quota slot; the next acquire reuses it without an initializer.
+    pool.reclaim(mut ctx, p0, true, true)
+    assert pool.available.len() == 1u64
+    assert pool.available[0] == p0
+    let d: Option<u32> = pool.acquire(
+        mut ctx, .None, ParticleReset.default(),
+        |mut _c: EngineCtx, _id: u32| -> () { init_count += 1u64 },
+    )
+    assert_some_eq(d, p0)
+    assert init_count == 2u64
+    assert pool.len() == 2u64
+}
+
+test "particle reclaim is idempotent and updates active/visibility" {
+    let ctx_opt: Option<EngineCtx> = make_pool_ctx(9u64)
+    let ctx: EngineCtx = match ctx_opt {
+        .Some(c) => c,
+        .None => return,
+    }
+    let pool_opt: Option<ParticlePool> = ParticlePool.new(["*"].to_vec(), .Some(1u64), .None)
+    let pool: ParticlePool = match pool_opt {
+        .Some(p) => p,
+        .None => { assert false; return },
+    }
+    let emitted: Option<u32> = pool.emit(
+        mut ctx, Coord.new(2i64, 2i64), .None, true, ParticleReset.default(),
+        |mut _c: EngineCtx, _id: u32| -> () {},
+        |mut _c: EngineCtx, _id: u32| -> () {},
+    )
+    let p: u32 = match emitted {
+        .Some(v) => v,
+        .None => { assert false; return },
+    }
+    assert ctx.arena[p.to_u64()].is_visible
+    assert has_id(ctx.active_characters, p)
+    // Reclaim without hide/deactivate removes from active but leaves visibility on.
+    pool.reclaim(mut ctx, p, false, false)
+    assert ctx.arena[p.to_u64()].is_visible
+    assert !has_id(ctx.active_characters, p)
+    assert pool.available.len() == 1u64
+    // Reclaiming again must not duplicate the queue entry, but still applies flags.
+    pool.reclaim(mut ctx, p, true, true)
+    assert pool.available.len() == 1u64
+    assert pool.available[0] == p
+    assert !ctx.arena[p.to_u64()].is_visible
+    pool.reclaim(mut ctx, p, true, true)
+    assert pool.available.len() == 1u64
+}
+
+test "particle default reset clears paths and deactivates path and scene" {
+    let ctx_opt: Option<EngineCtx> = make_pool_ctx(11u64)
+    let ctx: EngineCtx = match ctx_opt {
+        .Some(c) => c,
+        .None => return,
+    }
+    let pool_opt: Option<ParticlePool> = ParticlePool.new(["*"].to_vec(), .Some(1u64), .None)
+    let pool: ParticlePool = match pool_opt {
+        .Some(p) => p,
+        .None => { assert false; return },
+    }
+    assert pool.preallocate(mut ctx, 1u64, |mut _c: EngineCtx, _id: u32| -> () {})
+    let p: u32 = pool.particles[0]
+    attach_state(mut ctx, p)
+    assert ctx.arena[p.to_u64()].motion.paths.len() == 1u64
+    assert ctx.arena[p.to_u64()].animation.scenes.len() == 1u64
+    assert ctx.arena[p.to_u64()].event_handler.registered_events.len() == 1u64
+    let got: Option<u32> = pool.acquire(
+        mut ctx, .None, ParticleReset.default(),
+        |mut _c: EngineCtx, _id: u32| -> () {},
+    )
+    assert_some_eq(got, p)
+    assert ctx.arena[p.to_u64()].motion.paths.len() == 0u64
+    assert ctx.arena[p.to_u64()].motion.active_path is .None
+    assert ctx.arena[p.to_u64()].motion.active_path_slot is .None
+    assert ctx.arena[p.to_u64()].animation.active_scene is .None
+    assert ctx.arena[p.to_u64()].animation.active_scene_slot is .None
+    // Defaults preserve scenes and events.
+    assert ctx.arena[p.to_u64()].animation.scenes.len() == 1u64
+    assert ctx.arena[p.to_u64()].event_handler.registered_events.len() == 1u64
+    assert ctx.arena[p.to_u64()].event_handler.subscribes(Event.SceneComplete)
+}
+
+test "particle reset preserve flags keep path scene event and active state" {
+    let ctx_opt: Option<EngineCtx> = make_pool_ctx(13u64)
+    let ctx: EngineCtx = match ctx_opt {
+        .Some(c) => c,
+        .None => return,
+    }
+    let pool_opt: Option<ParticlePool> = ParticlePool.new(["*"].to_vec(), .Some(1u64), .None)
+    let pool: ParticlePool = match pool_opt {
+        .Some(p) => p,
+        .None => { assert false; return },
+    }
+    assert pool.preallocate(mut ctx, 1u64, |mut _c: EngineCtx, _id: u32| -> () {})
+    let p: u32 = pool.particles[0]
+    attach_state(mut ctx, p)
+    let reset = ParticleReset {
+        clear_paths: false,
+        clear_scenes: false,
+        clear_events: false,
+        deactivate_path: false,
+        deactivate_scene: false,
+        reset_appearance: false,
+    }
+    let got: Option<u32> = pool.acquire(
+        mut ctx, .None, reset,
+        |mut _c: EngineCtx, _id: u32| -> () {},
+    )
+    assert_some_eq(got, p)
+    assert ctx.arena[p.to_u64()].motion.paths.len() == 1u64
+    assert ctx.arena[p.to_u64()].animation.scenes.len() == 1u64
+    assert ctx.arena[p.to_u64()].event_handler.registered_events.len() == 1u64
+    assert ctx.arena[p.to_u64()].motion.active_path is .Some("p")
+    assert ctx.arena[p.to_u64()].motion.active_path_slot is .Some(_)
+    assert ctx.arena[p.to_u64()].animation.active_scene is .Some("s")
+    assert ctx.arena[p.to_u64()].animation.active_scene_slot is .Some(_)
+}
+
+test "particle reset clear_scenes and clear_events clear only selected state" {
+    let ctx_opt: Option<EngineCtx> = make_pool_ctx(17u64)
+    let ctx: EngineCtx = match ctx_opt {
+        .Some(c) => c,
+        .None => return,
+    }
+    let pool_opt: Option<ParticlePool> = ParticlePool.new(["*"].to_vec(), .Some(1u64), .None)
+    let pool: ParticlePool = match pool_opt {
+        .Some(p) => p,
+        .None => { assert false; return },
+    }
+    assert pool.preallocate(mut ctx, 1u64, |mut _c: EngineCtx, _id: u32| -> () {})
+    let p: u32 = pool.particles[0]
+    attach_state(mut ctx, p)
+    let reset = ParticleReset {
+        clear_paths: false,
+        clear_scenes: true,
+        clear_events: true,
+        deactivate_path: false,
+        deactivate_scene: false,
+        reset_appearance: false,
+    }
+    let got: Option<u32> = pool.acquire(
+        mut ctx, .None, reset,
+        |mut _c: EngineCtx, _id: u32| -> () {},
+    )
+    assert_some_eq(got, p)
+    assert ctx.arena[p.to_u64()].motion.paths.len() == 1u64
+    assert ctx.arena[p.to_u64()].animation.scenes.len() == 0u64
+    assert ctx.arena[p.to_u64()].event_handler.registered_events.len() == 0u64
+    assert !ctx.arena[p.to_u64()].event_handler.subscribes(Event.SceneComplete)
+    // clear_scenes clears the collection only; deactivation was disabled.
+    assert ctx.arena[p.to_u64()].animation.active_scene is .Some("s")
+    assert ctx.arena[p.to_u64()].animation.active_scene_slot is .Some(_)
+}
+
+test "particle reset_appearance restores input symbol and clears colors" {
+    let ctx_opt: Option<EngineCtx> = make_pool_ctx(19u64)
+    let ctx: EngineCtx = match ctx_opt {
+        .Some(c) => c,
+        .None => return,
+    }
+    let pool_opt: Option<ParticlePool> = ParticlePool.new(["*"].to_vec(), .Some(1u64), .None)
+    let pool: ParticlePool = match pool_opt {
+        .Some(p) => p,
+        .None => { assert false; return },
+    }
+    assert pool.preallocate(mut ctx, 1u64, |mut _c: EngineCtx, _id: u32| -> () {})
+    let p: u32 = pool.particles[0]
+    let red: Color = Color.from_hex("ff0000") ?? Color.from_rgb(255u8, 0u8, 0u8)
+    ctx.set_appearance(
+        p, "*".clone(), false, .Some("X".clone()),
+        .Some(ColorPair.new(.Some(red), .None)),
+    )
+    let before_vis: u32 = ctx.arena[p.to_u64()].animation.current_character_visual
+    assert ctx.visuals.visuals[before_vis.to_u64()].symbol == "X"
+    let reset = ParticleReset {
+        clear_paths: false,
+        clear_scenes: false,
+        clear_events: false,
+        deactivate_path: false,
+        deactivate_scene: false,
+        reset_appearance: true,
+    }
+    let got: Option<u32> = pool.acquire(
+        mut ctx, .None, reset,
+        |mut _c: EngineCtx, _id: u32| -> () {},
+    )
+    assert_some_eq(got, p)
+    let after_vis: u32 = ctx.arena[p.to_u64()].animation.current_character_visual
+    assert ctx.visuals.visuals[after_vis.to_u64()].symbol == "*"
+    assert ctx.arena[p.to_u64()].input_symbol == "*"
+    let colors: ColorPair = ctx.visuals.visuals[after_vis.to_u64()].params.colors ?? ColorPair.default()
+    assert colors == ColorPair.default()
+    assert !ctx.visuals.visuals[after_vis.to_u64()].params.bold
+}
+
+test "particle acquire with symbol updates input symbol and appearance" {
+    let ctx_opt: Option<EngineCtx> = make_pool_ctx(23u64)
+    let ctx: EngineCtx = match ctx_opt {
+        .Some(c) => c,
+        .None => return,
+    }
+    let pool_opt: Option<ParticlePool> = ParticlePool.new(["a"].to_vec(), .Some(3u64), .None)
+    let pool: ParticlePool = match pool_opt {
+        .Some(p) => p,
+        .None => { assert false; return },
+    }
+    assert pool.preallocate(mut ctx, 2u64, |mut _c: EngineCtx, _id: u32| -> () {})
+    let p0: u32 = pool.particles[0]
+    let p1: u32 = pool.particles[1]
+    let a: Option<u32> = pool.acquire(
+        mut ctx, .Some("Z".clone()), ParticleReset.default(),
+        |mut _c: EngineCtx, _id: u32| -> () {},
+    )
+    assert_some_eq(a, p1)
+    assert ctx.arena[p1.to_u64()].input_symbol == "Z"
+    let v1: u32 = ctx.arena[p1.to_u64()].animation.current_character_visual
+    assert ctx.visuals.visuals[v1.to_u64()].symbol == "Z"
+    let b: Option<u32> = pool.acquire(
+        mut ctx, .None, ParticleReset.default(),
+        |mut _c: EngineCtx, _id: u32| -> () {},
+    )
+    assert_some_eq(b, p0)
+    assert ctx.arena[p0.to_u64()].input_symbol == "a"
+    // A newly created particle with an explicit symbol uses it directly.
+    let c: Option<u32> = pool.acquire(
+        mut ctx, .Some("Q".clone()), ParticleReset.default(),
+        |mut _c: EngineCtx, _id: u32| -> () {},
+    )
+    let p2: u32 = match c {
+        .Some(v) => v,
+        .None => { assert false; return },
+    }
+    assert p2 != p0 && p2 != p1
+    assert ctx.arena[p2.to_u64()].input_symbol == "Q"
+    assert pool.len() == 3u64
+}
+
+test "particle emit order acquire position on_emit visibility active" {
+    let ctx_opt: Option<EngineCtx> = make_pool_ctx(29u64)
+    let ctx: EngineCtx = match ctx_opt {
+        .Some(c) => c,
+        .None => return,
+    }
+    let pool_opt: Option<ParticlePool> = ParticlePool.new(["*"].to_vec(), .Some(2u64), .None)
+    let pool: ParticlePool = match pool_opt {
+        .Some(p) => p,
+        .None => { assert false; return },
+    }
+    assert pool.preallocate(mut ctx, 1u64, |mut _c: EngineCtx, _id: u32| -> () {})
+    let p0: u32 = pool.particles[0]
+    ctx.arena[p0.to_u64()].motion.set_coordinate(Coord.new(9i64, 9i64))
+    let origin: Coord = Coord.new(2i64, 3i64)
+    let saw_origin: bool = false
+    let saw_hidden: bool = false
+    let saw_inactive: bool = false
+    let init_called: bool = false
+    let emitted: Option<u32> = pool.emit(
+        mut ctx, origin, .None, true, ParticleReset.default(),
+        |mut _c: EngineCtx, _id: u32| -> () { init_called = true },
+        |mut ctx: EngineCtx, id: u32| -> () {
+            saw_origin = ctx.arena[id.to_u64()].motion.current_coord == origin
+            saw_hidden = !ctx.arena[id.to_u64()].is_visible
+            saw_inactive = !has_id(ctx.active_characters, id)
+            // on_emit is the last coordinate writer; active_remove here is a no-op
+            // because active_insert runs only after on_emit.
+            ctx.arena[id.to_u64()].motion.set_coordinate(Coord.new(7i64, 8i64))
+            ctx.active_remove(id)
+        },
+    )
+    let p: u32 = match emitted {
+        .Some(v) => v,
+        .None => { assert false; return },
+    }
+    assert p == p0
+    assert !init_called
+    assert saw_origin
+    assert saw_hidden
+    assert saw_inactive
+    assert ctx.arena[p.to_u64()].motion.current_coord == Coord.new(7i64, 8i64)
+    assert ctx.arena[p.to_u64()].is_visible
+    assert has_id(ctx.active_characters, p)
+
+    // Second emit creates a new particle. The initializer runs before reset and on_emit;
+    // on_emit also activates a path through a test Effect hooks value.
+    let hooks: ParticleProbeEffect = ParticleProbeEffect {}
+    let origin2: Coord = Coord.new(5i64, 1i64)
+    let saw_layer: bool = false
+    let path_cleared: bool = false
+    let saw_origin2: bool = false
+    let saw_inactive2: bool = false
+    let emitted2: Option<u32> = pool.emit(
+        mut ctx, origin2, .Some("P".clone()), false, ParticleReset.default(),
+        |mut ctx: EngineCtx, id: u32| -> () {
+            ctx.arena[id.to_u64()].layer = 7i64
+            let _ = ctx.arena[id.to_u64()].motion.new_path(
+                1.0, .None, .None, 0i64, false, "init_path",
+            )
+            let pidx: u64 = ctx.arena[id.to_u64()].motion.path_index("init_path") ?? 0u64
+            let _ = ctx.arena[id.to_u64()].motion.paths[pidx].new_waypoint(
+                Coord.new(8i64, 1i64), [], "",
+            )
+        },
+        |mut ctx: EngineCtx, id: u32| -> () {
+            saw_layer = ctx.arena[id.to_u64()].layer == 7i64
+            path_cleared = ctx.arena[id.to_u64()].motion.paths.len() == 0u64
+            saw_origin2 = ctx.arena[id.to_u64()].motion.current_coord == origin2
+            saw_inactive2 = !has_id(ctx.active_characters, id)
+            ctx.set_character_visibility(id, true)
+            let qpath: str = ctx.arena[id.to_u64()].motion.new_path(
+                1.0, .None, .None, 0i64, false, "q",
+            ) ?? "q"
+            let qidx: u64 = ctx.arena[id.to_u64()].motion.path_index(qpath) ?? 0u64
+            let _ = ctx.arena[id.to_u64()].motion.paths[qidx].new_waypoint(
+                Coord.new(9i64, 1i64), [], "",
+            )
+            EngineCtx.activate_path<ParticleProbeEffect>(mut ctx, mut hooks, id, qpath)
+        },
+    )
+    let p2: u32 = match emitted2 {
+        .Some(v) => v,
+        .None => { assert false; return },
+    }
+    assert p2 != p0
+    assert pool.len() == 2u64
+    assert saw_layer
+    assert path_cleared
+    assert saw_origin2
+    assert saw_inactive2
+    // emit's set_visibility(false) runs after on_emit's set_visibility(true).
+    assert !ctx.arena[p2.to_u64()].is_visible
+    assert has_id(ctx.active_characters, p2)
+    assert ctx.arena[p2.to_u64()].input_symbol == "P"
+    assert ctx.arena[p2.to_u64()].motion.active_path is .Some("q")
+    let active_vis: u32 = ctx.arena[p2.to_u64()].animation.current_character_visual
+    assert ctx.visuals.visuals[active_vis.to_u64()].symbol == "P"
+}
+
+test "particle emit returns none at quota and skips on_emit" {
+    let ctx_opt: Option<EngineCtx> = make_pool_ctx(31u64)
+    let ctx: EngineCtx = match ctx_opt {
+        .Some(c) => c,
+        .None => return,
+    }
+    let pool_opt: Option<ParticlePool> = ParticlePool.new(["*"].to_vec(), .Some(1u64), .None)
+    let pool: ParticlePool = match pool_opt {
+        .Some(p) => p,
+        .None => { assert false; return },
+    }
+    let first: Option<u32> = pool.emit(
+        mut ctx, Coord.new(1i64, 1i64), .None, true, ParticleReset.default(),
+        |mut _c: EngineCtx, _id: u32| -> () {},
+        |mut _c: EngineCtx, _id: u32| -> () {},
+    )
+    let p: u32 = match first {
+        .Some(v) => v,
+        .None => { assert false; return },
+    }
+    let on_emit_called: bool = false
+    let second: Option<u32> = pool.emit(
+        mut ctx, Coord.new(1i64, 1i64), .None, true, ParticleReset.default(),
+        |mut _c: EngineCtx, _id: u32| -> () {},
+        |mut _c: EngineCtx, _id: u32| -> () { on_emit_called = true },
+    )
+    assert second is .None
+    assert !on_emit_called
+    assert pool.len() == 1u64
+    assert !has_id(pool.available, p)
+    pool.reclaim(mut ctx, p, true, true)
+    assert pool.available.len() == 1u64
+    let third: Option<u32> = pool.emit(
+        mut ctx, Coord.new(2i64, 2i64), .None, true, ParticleReset.default(),
+        |mut _c: EngineCtx, _id: u32| -> () {},
+        |mut _c: EngineCtx, _id: u32| -> () {},
+    )
+    assert_some_eq(third, p)
+    assert pool.len() == 1u64
+}
+
+test "particle extend adopts external characters without reset or quota" {
+    let ctx_opt: Option<EngineCtx> = make_pool_ctx(37u64)
+    let ctx: EngineCtx = match ctx_opt {
+        .Some(c) => c,
+        .None => return,
+    }
+    let pool_opt: Option<ParticlePool> = ParticlePool.new(["*"].to_vec(), .Some(0u64), .None)
+    let pool: ParticlePool = match pool_opt {
+        .Some(p) => p,
+        .None => { assert false; return },
+    }
+    let ext: u32 = ctx.add_character("E", Coord.new(3i64, 4i64))
+    ctx.arena[ext.to_u64()].layer = 5i64
+    let _ = ctx.arena[ext.to_u64()].motion.new_path(1.0, .None, .None, 0i64, false, "keep")
+    pool.extend([ext].to_vec())
+    assert pool.len() == 1u64
+    assert pool.particles[0] == ext
+    assert pool.available.len() == 1u64
+    assert pool.available[0] == ext
+    let reset = ParticleReset {
+        clear_paths: false,
+        clear_scenes: false,
+        clear_events: false,
+        deactivate_path: false,
+        deactivate_scene: false,
+        reset_appearance: false,
+    }
+    let init_called: bool = false
+    let got: Option<u32> = pool.acquire(
+        mut ctx, .None, reset,
+        |mut _c: EngineCtx, _id: u32| -> () { init_called = true },
+    )
+    assert_some_eq(got, ext)
+    assert !init_called
+    assert ctx.arena[ext.to_u64()].layer == 5i64
+    assert ctx.arena[ext.to_u64()].motion.paths.len() == 1u64
+}

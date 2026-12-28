@@ -1,0 +1,36 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Wave 0C host clock-bridge test.
+namespace ttfx_cli
+
+test "sync_live_clock updates ctx with real elapsed seconds" {
+    provide { std.sys.Clock.Test } {
+        let cfg: ttfx.TerminalConfig = ttfx.TerminalConfig.default()
+        cfg.ignore_terminal_dimensions = true
+        let ctx_opt: Option<ttfx.EngineCtx> = ttfx.EngineCtx.parse(
+            "ab", cfg, 80i64, 24i64, ttfx.Rng.seeded(1u64),
+        )
+        let ctx: ttfx.EngineCtx = match ctx_opt {
+            .Some(c) => c,
+            .None => return,
+        }
+        let start_ns: u64 = std.sys.Clock.now()
+        std.sys.Clock.Test.advance(std.time.nanos(2_000_000u64))
+        sync_live_clock(mut ctx, start_ns)
+        assert ctx.clock_time > 0.001
+        assert ctx.clock_time < 0.003
+        assert ctx.now_wall() == ctx.clock_time
+        assert ctx.now_monotonic() == ctx.clock_time
+        let first: f64 = ctx.clock_time
+        std.sys.Clock.Test.advance(std.time.nanos(1_000_000u64))
+        sync_live_clock(mut ctx, start_ns)
+        assert ctx.clock_time > first
+        assert ctx.clock_time < 0.005
+
+        // Virtual/parity runs keep engine-driven dt; host must not overwrite them.
+        ctx.virtual_clock = true
+        ctx.clock_time = 0.125
+        sync_live_clock(mut ctx, start_ns)
+        assert ctx.clock_time == 0.125
+    }
+}
