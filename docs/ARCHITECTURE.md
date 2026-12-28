@@ -15,6 +15,7 @@ src/
   tests/     core, engine, format, Wave 0 and host-independent tests
 host/
   package.blood, src/   native CLI, run loop, TTY runtime, parsers, host tests
+  screensaver/          native ttfx-screensaver controller package (start/stop/status/log)
 tools/
   parity/    golden cases and differential verification against reference ttfx
   bench/     benchmark harness and recorded results
@@ -31,6 +32,9 @@ docs/        architecture, parity, benchmarks, custom effects, roadmap and media
   entry `ttfx_cli.main`. It owns argv parsing, file/stdio/TTY I/O, the run loop, recording,
   playback, export and screensaver modes. It depends on the core package and never leaks
   host capability into it.
+- **Screensaver controller (`host/screensaver/`)**: package `ttfx-screensaver`, namespace
+  `ttfx_screensaver`, entry `ttfx_screensaver.main`. A capability-gated native CLI for the
+  KDE Plasma Wayland screensaver wrapper (start/stop/status/restart/log).
 - **Tools and docs** live outside package `src` directories, so editor/tooling files and
   the Bloodshot promo source in `docs/media/` are not compiled into the packages.
 
@@ -58,6 +62,7 @@ docs/        architecture, parity, benchmarks, custom effects, roadmap and media
 | Color/gradient/easing/geometry/RNG helpers | `src/core/` |
 | Cartridge format or HTML export | `src/formats/` |
 | CLI behavior / TTY runtime | `host/src/` |
+| Screensaver controller / installer | `host/screensaver/src/main.blood`, `tools/demo/install-screensaver.sh` |
 | Parity cases | `tools/parity/cases.txt` plus oracle-derived hashes; never hash from Blood output |
 | Benchmarks | `tools/bench/bench.py` and `docs/BENCHMARKS.md` generated results |
 | Packaging/docs | root `README.md`, `AGENTS.md`, `docs/` |

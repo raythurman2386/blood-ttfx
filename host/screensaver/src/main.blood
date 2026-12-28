@@ -1,0 +1,569 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Native Blood rewrite of the ttfx screensaver control scripts.
+///
+/// Keeps the same installed paths, config file format, pidfile, log, and
+/// subcommands (`start`/`show`, `stop`, `status`, `restart`, `log`) while
+/// launching `ttfx screensaver` directly from Konsole instead of through
+/// a shell `run-inner` script.
+namespace ttfx_screensaver
+
+const VERSION: str = "ttfx-screensaver 0.3.0 (Blood)"
+const UNIT: str = "ttfx-screensaver.service"
+const USAGE: str = "usage: ttfx-screensaver [start|stop|status|restart|log]"
+
+/// Resolved filesystem locations for the installed screensaver.
+pub struct Paths {
+    pub data: str,
+    pub state: str,
+    pub config: str,
+    pub log: str,
+    pub pidfile: str,
+    pub ttfx: str,
+}
+
+/// Values read from `config.env`.
+pub struct ScreenConfig {
+    pub art: str,
+    pub hold: str,
+    pub speed: str,
+    pub effect: str,
+    pub effect_args: str,
+}
+
+pub fn paths_from(data_home: str, state_home: str, runtime: str) -> Paths {
+    let data = "${data_home}/ttfx-screensaver"
+    let state = "${state_home}/ttfx-screensaver"
+    Paths {
+        data: data,
+        state: state,
+        config: "${data}/config.env",
+        log: "${state}/screensaver.log",
+        pidfile: "${runtime}/ttfx-screensaver.pid",
+        ttfx: "${data}/bin/ttfx",
+    }
+}
+
+priv fn env_or(name: str, fallback: str) -> str needs { std.sys.Env } {
+    match std.sys.Env.var(name) {
+        .Some(v) => if v.len() > 0u64 { v } else { fallback.clone() },
+        .None => fallback.clone(),
+    }
+}
+
+pub fn paths_for_env(home: str, xdg_data_home: str, xdg_state_home: str, runtime: str) -> Paths {
+    let data_home = if xdg_data_home.len() > 0u64 { xdg_data_home } else { "${home}/.local/share" }
+    let state_home = if xdg_state_home.len() > 0u64 { xdg_state_home } else { "${home}/.local/state" }
+    paths_from(data_home.clone(), state_home, runtime)
+}
+
+priv fn paths() -> Paths needs { std.sys.Env } {
+    let home = env_or("HOME", "/home/raymondthurman")
+    let xdg_data_home = env_or("XDG_DATA_HOME", "")
+    let xdg_state_home = env_or("XDG_STATE_HOME", "")
+    let runtime = env_or("XDG_RUNTIME_DIR", "/tmp")
+    paths_for_env(home, xdg_data_home, xdg_state_home, runtime)
+}
+
+/// Trim whitespace and one matching pair of surrounding quotes.
+pub fn unquote(raw: str) -> str {
+    let n = raw.len()
+    if n >= 2u64 {
+        let first = raw.byte(0u64)
+        let last = raw.byte(n - 1u64)
+        if (first == 34u8 && last == 34u8) || (first == 39u8 && last == 39u8) {
+            return raw[1u64..(n - 1u64)].clone()
+        }
+    }
+    raw.clone()
+}
+
+/// Parse the shell-style key/value lines written by the installer.
+pub fn parse_config_text(text: str) -> ScreenConfig {
+    let cfg = ScreenConfig { art: "", hold: "3", speed: "1", effect: "", effect_args: "" }
+    for line in text.lines() {
+        let t = line.trim()
+        if t.len() == 0u64 || t.starts_with("#") {
+            continue
+        }
+        let eq = t.find_byte_in(0u64, t.len(), '=')
+        if eq >= t.len() {
+            continue
+        }
+        let key = t[0u64..eq].trim()
+        let value = unquote(t[(eq + 1u64)..t.len()].trim())
+        if key == "TTFX_ART" {
+            cfg.art = value
+        } else if key == "TTFX_HOLD" {
+            cfg.hold = value
+        } else if key == "TTFX_SPEED" {
+            cfg.speed = value
+        } else if key == "TTFX_EFFECT" {
+            cfg.effect = value
+        } else if key == "TTFX_EFFECT_ARGS" {
+            cfg.effect_args = value
+        }
+    }
+    cfg
+}
+
+/// Split a config value on ASCII whitespace, matching shell word splitting.
+pub fn split_words(text: str) -> Vec<str> {
+    let words: Vec<str> = []
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < text.len() {
+        let b = text.byte(i)
+        let is_space = b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+        if is_space {
+            if i > start {
+                words.push(text[start..i].clone())
+            }
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+    if text.len() > start {
+        words.push(text[start..text.len()].clone())
+    }
+    words
+}
+
+/// Build the argument list passed to the `ttfx` binary.
+pub fn ttfx_argv(cfg: ScreenConfig, default_art: str) -> Vec<str> {
+    let argv: Vec<str> = []
+    argv.push("screensaver")
+    argv.push("--input-file")
+    if cfg.art.len() > 0u64 {
+        argv.push(cfg.art.clone())
+    } else {
+        argv.push(default_art.clone())
+    }
+    argv.push("--hold")
+    argv.push(cfg.hold.clone())
+    argv.push("--speed")
+    argv.push(cfg.speed.clone())
+    if cfg.effect.len() > 0u64 {
+        for word in split_words(cfg.effect) {
+            argv.push(word.clone())
+        }
+        for word in split_words(cfg.effect_args) {
+            argv.push(word.clone())
+        }
+    }
+    argv
+}
+
+/// Build Konsole's arguments, ending with `-e <ttfx> <ttfx args...>`.
+pub fn konsole_argv(ttfx_bin: str, ttfx_args: Vec<str>) -> Vec<str> {
+    let argv: Vec<str> = []
+    argv.push("--separate")
+    argv.push("--builtin-profile")
+    argv.push("--fullscreen")
+    argv.push("--hide-menubar")
+    argv.push("--hide-toolbars")
+    argv.push("--hide-tabbar")
+    argv.push("--notransparency")
+    argv.push("-p")
+    argv.push("ColorScheme=TTFX-Screensaver")
+    argv.push("-p")
+    argv.push("TerminalMargin=0")
+    argv.push("-p")
+    argv.push("ScrollBarPosition=2")
+    argv.push("-p")
+    argv.push("HistoryMode=0")
+    argv.push("-p")
+    argv.push("LineSpacing=0")
+    argv.push("-p")
+    argv.push("BlinkingCursorEnabled=false")
+    argv.push("-p")
+    argv.push("Font=JetBrainsMono Nerd Font Mono,12,-1,5,50,0,0,0,0,0")
+    argv.push("--qwindowtitle")
+    argv.push("TTFX Screensaver")
+    argv.push("-e")
+    argv.push(ttfx_bin.clone())
+    for arg in ttfx_args {
+        argv.push(arg.clone())
+    }
+    argv
+}
+
+/// Keep the trailing `limit` lines of a log file.
+pub fn last_lines(text: str, limit: u64) -> str {
+    let lines = text.lines()
+    if lines.len() <= limit {
+        return text.clone()
+    }
+    let start = lines.len() - limit
+    let out: str = ""
+    for i in start..lines.len() {
+        out.push(lines[i].clone())
+        out.push("\n")
+    }
+    out
+}
+
+priv fn succeeded(status: std.sys.Exit) -> bool {
+    status is std.sys.Exit.Code { code: 0u8 }
+}
+
+priv fn read_pid(path: str) -> Option<u64> needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => return Option.None,
+        std.Malformed { .. } => return Option.None,
+    }
+    let trimmed = text.trim()
+    if trimmed.len() == 0u64 {
+        return Option.None
+    }
+    let pid: u64 = try {
+        std.num.parse_u64(trimmed)?
+    } catch {
+        _ => return Option.None,
+    }
+    if pid == 0u64 {
+        return Option.None
+    }
+    Option.Some(pid)
+}
+
+priv fn is_running(pid: u64) -> bool needs { std.sys.Fs } {
+    if pid == 0u64 {
+        return false
+    }
+    let dir = "/proc/${pid}"
+    let exists: bool = try {
+        std.sys.Fs.exists(dir)?
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !exists {
+        return false
+    }
+    let comm: str = try {
+        std.sys.Fs.read_text("${dir}/comm")?
+    } catch {
+        std.sys.IoError { .. } => return false,
+        std.Malformed { .. } => return false,
+    }
+    comm.trim().starts_with("konsole")
+}
+
+priv fn konsole_path() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    match std.sys.Env.var("TTFX_KONSOLE") {
+        .Some(p) => if p.len() > 0u64 { return Option.Some(p) },
+        .None => {},
+    }
+    let default = "/usr/bin/konsole"
+    let exists: bool = try {
+        std.sys.Fs.exists(default)?
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if exists {
+        return Option.Some(default)
+    }
+    std.sys.which("konsole", std.sys.WhichMode.AllowScripts)
+}
+
+priv fn signal_group(pid: u64, signal: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/kill")
+    std.sys.arg(mut cmd, signal)
+    std.sys.arg(mut cmd, "--")
+    let target = "-${pid}"
+    std.sys.arg(mut cmd, target)
+    let ran: std.sys.Output = try {
+        std.sys.Process.run_status(cmd)?
+    } catch {
+        std.sys.IoError { .. } => return false,
+    }
+    succeeded(ran.status)
+}
+
+priv fn signal_pid(pid: u64, sig: i32) -> bool needs { std.sys.Process } {
+    try { std.sys.Process.kill(pid, sig)? } catch { _ => return false }
+    true
+}
+
+priv fn run_start(p: Paths) -> u8 needs { std.sys.Host } {
+    if read_pid(p.pidfile) is .Some(old) {
+        if is_running(old) {
+            return 0u8
+        }
+    }
+    let cfg_text: str = try {
+        std.sys.Fs.read_text(p.config)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("ttfx-screensaver: cannot read ${p.config}: ${kind.message()}")
+            return 1u8
+        },
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("ttfx-screensaver: invalid UTF-8 in ${p.config}")
+            return 1u8
+        },
+    }
+    let cfg = parse_config_text(cfg_text)
+    let default_art = "${p.data}/art/ravenwood.txt"
+    let ttfx_args = ttfx_argv(cfg, default_art)
+    let konsole: str = match konsole_path() {
+        .Some(k) => k,
+        .None => {
+            std.sys.Stdio.eprintln("ttfx-screensaver: konsole not found")
+            return 1u8
+        },
+    }
+    let args = konsole_argv(p.ttfx.clone(), ttfx_args)
+    try { std.sys.Fs.make_dir_all(p.state)? } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("ttfx-screensaver: cannot create ${p.state}: ${kind.message()}")
+            return 1u8
+        },
+    }
+    try { std.sys.write_text(p.log, "")? } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("ttfx-screensaver: cannot truncate ${p.log}: ${kind.message()}")
+            return 1u8
+        },
+    }
+    let cmd = std.sys.command(konsole)
+    for arg in args {
+        std.sys.arg(mut cmd, arg)
+    }
+    let opts = std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null,
+        stdout: std.sys.Stream.File { path: p.log.clone(), append: true },
+        stderr: std.sys.Stream.File { path: p.log.clone(), append: true },
+        own_group: true,
+        reset_sigpipe: true,
+        detached: true,
+    }
+    let child = try {
+        std.sys.spawn_io(cmd, opts)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("ttfx-screensaver: failed to start konsole: ${kind.message()}")
+            return 1u8
+        },
+    }
+    match std.sys.IoChild.detach(move child) {
+        std.Result.Ok { value: pid } => {
+            try { std.sys.write_text(p.pidfile, "${pid}\n")? } catch {
+                std.sys.IoError { kind, .. } => {
+                    std.sys.Stdio.eprintln("ttfx-screensaver: cannot write ${p.pidfile}: ${kind.message()}")
+                    return 1u8
+                },
+            }
+            0u8
+        },
+        std.Result.Err { error: std.sys.IoDetachError { child: leftover, error: err } } => {
+            std.sys.IoChild.abort(move leftover)
+            std.sys.Stdio.eprintln("ttfx-screensaver: failed to detach konsole: ${err.kind.message()}")
+            1u8
+        },
+    }
+}
+
+priv fn run_stop(p: Paths) -> u8 needs { std.sys.Host } {
+    let exists: bool = try {
+        std.sys.Fs.exists(p.pidfile)?
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !exists {
+        return 0u8
+    }
+    let maybe_pid = read_pid(p.pidfile)
+    try { std.sys.Fs.remove(p.pidfile)? } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("ttfx-screensaver: cannot remove ${p.pidfile}: ${kind.message()}")
+        },
+    }
+    let .Some(pid) = maybe_pid else {
+        return 0u8
+    }
+    if !is_running(pid) {
+        return 0u8
+    }
+    if !signal_group(pid, "-TERM") {
+        let _ = signal_pid(pid, 15)
+    }
+    let gone: bool = false
+    let i: u64 = 0u64
+    while i < 20u64 {
+        if !is_running(pid) {
+            gone = true
+            break
+        }
+        std.sys.Clock.sleep(std.time.millis(50))
+        i += 1u64
+    }
+    if !gone && is_running(pid) {
+        if !signal_group(pid, "-KILL") {
+            let _ = signal_pid(pid, 9)
+        }
+    }
+    0u8
+}
+
+priv fn systemctl_run(verb: str, no_pager: bool) -> u8 needs { std.sys.Host } {
+    let cmd = std.sys.command("systemctl")
+    std.sys.arg(mut cmd, "--user")
+    std.sys.arg(mut cmd, verb)
+    std.sys.arg(mut cmd, UNIT)
+    if no_pager {
+        std.sys.arg(mut cmd, "--no-pager")
+    }
+    cmd.stdout = std.sys.Stream.Inherit
+    cmd.stderr = std.sys.Stream.Inherit
+    let ran: std.sys.Output = try {
+        std.sys.Process.run_status(cmd)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("ttfx-screensaver: systemctl failed: ${kind.message()}")
+            return 1u8
+        },
+    }
+    match ran.status {
+        std.sys.Exit.Code { code } => code,
+        std.sys.Exit.Signal { .. } => 1u8,
+        std.sys.Exit.Unknown => 1u8,
+    }
+}
+
+priv fn run_log(p: Paths) -> u8 needs { std.sys.Host } {
+    let text: str = try {
+        std.sys.Fs.read_text(p.log)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("ttfx-screensaver: cannot read ${p.log}: ${kind.message()}")
+            return 1u8
+        },
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("ttfx-screensaver: invalid UTF-8 in ${p.log}")
+            return 1u8
+        },
+    }
+    let tail = last_lines(text, 80u64)
+    try { std.sys.Stdio.write_out(tail)? } catch {
+        std.sys.IoError { .. } => return 1u8,
+    }
+    0u8
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let argv: Vec<str> = std.os.args()
+    let command: str = if argv.len() > 0u64 { argv[0].clone() } else { "start" }
+    let p = paths()
+    if command == "start" || command == "show" {
+        return run_start(p)
+    }
+    if command == "stop" {
+        return run_stop(p)
+    }
+    if command == "status" {
+        return systemctl_run("status", true)
+    }
+    if command == "restart" {
+        return systemctl_run("restart", false)
+    }
+    if command == "log" {
+        return run_log(p)
+    }
+    if command == "--version" || command == "-v" {
+        try { std.sys.Stdio.write_out("${VERSION}\n")? } catch {
+            std.sys.IoError { .. } => return 1u8,
+        }
+        return 0u8
+    }
+    if command == "--help" || command == "-h" {
+        try { std.sys.Stdio.write_out("${USAGE}\n")? } catch {
+            std.sys.IoError { .. } => return 1u8,
+        }
+        return 0u8
+    }
+    std.sys.Stdio.eprintln(USAGE)
+    2u8
+}
+
+test "paths follow XDG layout" {
+    let p = paths_from("/data", "/state", "/run/user/1000")
+    assert p.data == "/data/ttfx-screensaver"
+    assert p.config == "/data/ttfx-screensaver/config.env"
+    assert p.log == "/state/ttfx-screensaver/screensaver.log"
+    assert p.pidfile == "/run/user/1000/ttfx-screensaver.pid"
+    assert p.ttfx == "/data/ttfx-screensaver/bin/ttfx"
+}
+
+test "default XDG roots derive from HOME" {
+    let p = paths_for_env("/home/ada", "", "", "/run/user/1000")
+    assert p.data == "/home/ada/.local/share/ttfx-screensaver"
+    assert p.log == "/home/ada/.local/state/ttfx-screensaver/screensaver.log"
+}
+
+test "config parser reads quoted values and ignores comments" {
+    let cfg = parse_config_text("# comment\nTTFX_ART=\"/tmp/art.txt\"\nTTFX_HOLD=\"4\"\nTTFX_SPEED='1.5'\nTTFX_EFFECT=pipes\nTTFX_EFFECT_ARGS=\"--count 2\"\n")
+    assert cfg.art == "/tmp/art.txt"
+    assert cfg.hold == "4"
+    assert cfg.speed == "1.5"
+    assert cfg.effect == "pipes"
+    assert cfg.effect_args == "--count 2"
+}
+
+test "config parser keeps defaults for missing keys" {
+    let cfg = parse_config_text("TTFX_ART=\"/tmp/a.txt\"\n")
+    assert cfg.hold == "3"
+    assert cfg.speed == "1"
+    assert cfg.effect.len() == 0u64
+}
+
+test "word splitter splits whitespace and skips runs" {
+    let words = split_words("  waves   --wave-count  2 ")
+    assert words.len() == 3u64
+    assert words[0] == "waves"
+    assert words[1] == "--wave-count"
+    assert words[2] == "2"
+}
+
+test "ttfx args match the legacy run-inner ordering" {
+    let cfg = ScreenConfig { art: "/tmp/art.txt", hold: "3", speed: "1", effect: "waves", effect_args: "--wave-count 2" }
+    let argv = ttfx_argv(cfg, "/default/art.txt")
+    assert argv.len() == 10u64
+    assert argv[0] == "screensaver"
+    assert argv[1] == "--input-file"
+    assert argv[2] == "/tmp/art.txt"
+    assert argv[3] == "--hold"
+    assert argv[4] == "3"
+    assert argv[5] == "--speed"
+    assert argv[6] == "1"
+    assert argv[7] == "waves"
+    assert argv[8] == "--wave-count"
+    assert argv[9] == "2"
+}
+
+test "ttfx args fall back to default art and omit empty effects" {
+    let cfg = ScreenConfig { art: "", hold: "5", speed: "2", effect: "", effect_args: "--ignored 1" }
+    let argv = ttfx_argv(cfg, "/default/art.txt")
+    assert argv.len() == 7u64
+    assert argv[2] == "/default/art.txt"
+}
+
+test "konsole args end with the ttfx command" {
+    let argv = konsole_argv("/data/bin/ttfx", ["screensaver", "--input-file", "/tmp/a.txt"])
+    let n = argv.len()
+    assert n == 28u64
+    assert argv[n - 5u64] == "-e"
+    assert argv[n - 4u64] == "/data/bin/ttfx"
+    assert argv[n - 3u64] == "screensaver"
+    assert argv[n - 1u64] == "/tmp/a.txt"
+    assert argv.contains("ColorScheme=TTFX-Screensaver")
+    assert argv.contains("--fullscreen")
+}
+
+test "log tail keeps at most the requested number of lines" {
+    assert last_lines("a\nb\nc\n", 2u64) == "b\nc\n"
+    assert last_lines("a\nb\n", 5u64) == "a\nb\n"
+    assert last_lines("", 80u64) == ""
+}

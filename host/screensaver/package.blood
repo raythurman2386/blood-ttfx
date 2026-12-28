@@ -1,0 +1,13 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// `ttfx-screensaver`: native Blood control CLI for the KDE Plasma Wayland ttfx
+/// screensaver. Replaces the former `ttfx-screensaver` shell CLI plus the
+/// `start-screensaver.sh`, `stop-screensaver.sh`, and `run-inner` helper scripts.
+Package {
+    name: "ttfx-screensaver"
+    version: "0.3.0"
+    src: "src"
+    entry: "ttfx_screensaver.main"
+    caps: [.Fs, .Net, .Process, .Stdio, .Env, .Clock, .Tty, .Random, .Scheduler]
+    test_caps: [.Fs, .Net, .Process, .Stdio, .Env, .Clock, .Tty, .Random, .Scheduler]
+}

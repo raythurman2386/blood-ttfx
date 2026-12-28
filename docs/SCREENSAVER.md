@@ -9,6 +9,9 @@ It uses:
 - a dedicated **Konsole** fullscreen window with hidden menubar/toolbars/tabbar, no
   transparency and a black `TTFX-Screensaver` color scheme;
 - `ttfx screensaver -i ravenwood.txt` with a different random effect each pass;
+- a native **Blood** control CLI (`ttfx-screensaver`, built from `host/screensaver`) that
+  starts/stops the Konsole window, tails the log, and talks to systemd — no helper shell
+  scripts;
 - a **systemd user service** (`ttfx-screensaver.service`) enabled in `graphical-session.target` (starts after the Plasma Wayland environment is ready, including after reboot).
 
 On idle, the screensaver opens fullscreen. Pressing any key exits ttfx, and mouse/keyboard
@@ -17,7 +20,11 @@ desktop configuration or KDE lock-screen files are changed.
 
 ## Install / update
 
+Build both binaries first (Blood 0.0.25 + Clang 16+):
+
 ```sh
+blood build ttfx_cli.main --release --opt 3 --lto full -o target/ttfx-blood
+blood build ttfx_screensaver.main --release --opt 3 --lto full -o target/ttfx-screensaver
 tools/demo/install-screensaver.sh
 ```
 
@@ -37,8 +44,7 @@ Installed paths:
 
 ```text
 ~/.local/share/ttfx-screensaver/
-  bin/ttfx, bin/swayidle, bin/run-inner
-  bin/start-screensaver.sh, bin/stop-screensaver.sh
+  bin/ttfx, bin/swayidle
   art/ravenwood.txt, config.env, swayidle.conf
 ~/.local/share/konsole/TTFX-Screensaver.colorscheme
 ~/.config/systemd/user/ttfx-screensaver.service

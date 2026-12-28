@@ -25,11 +25,11 @@ Blood implementation.
      `tools/parity/stdout_check.sh` checks it separately.
 
 3. **Blood unit tests** — `blood test .`
-   - **92 tests pass** (`blood test .` reports `passed=92 failed=0`): utilities, input
+   - **101 tests pass** (`blood test .` reports `passed=101 failed=0`): utilities, input
      parser, parsers, engine smoke, custom/original effects (`pulse`, `blooddrip`, `pipes`,
      `aquarium`), particles, spanning trees, Wave 0 infrastructure (clock, `NoopEffect`,
-     duplicate events, geometry), per-effect tests, recording format, HTML export and the
-     host clock bridge. The original effects have no ttfx reference oracle and are covered
+     duplicate events, geometry), per-effect tests, recording format, HTML export, the
+     host clock bridge and the native `ttfx-screensaver` controller CLI (9 tests). The original effects have no ttfx reference oracle and are covered
      by unit and smoke tests rather than the 37-effect reference parity matrix.
 
 4. **Non-parity output** — `tools/parity/stdout_check.sh [BLOOD_BIN] [TTFX_BIN] [CASE_FILTER]`

@@ -27,13 +27,14 @@ Working foundation ported from ttfx's legacy engine (`TTFX_FX=0` reference):
 | Custom effect example | `pulse` (`src/effects/pulse.blood`) wired as `ttfx pulse` |
 | Motion cartridges | `.ttfx` record/play with compression, validation, loop/repeat/hold/speed/alt-screen (`src/formats/recording.blood`) |
 | Screensaver runtime | Native `ttfx screensaver`: alt-screen, raw-mode any-key exit, key/signal cleanup, resize restart, hot reload, hold |
+| Screensaver controller | Native Blood `ttfx-screensaver` CLI (`host/screensaver/`): start/stop/status/restart/log, config parsing, process-group cleanup for the KDE Wayland setup |
 | HTML export | `ttfx export` standalone browser player with inline ANSI SGR renderer (`src/formats/export.blood`) |
 | Motion controls | `--speed`, `--plain` / `--reduced-motion`, `NO_COLOR`, `TERM=dumb`, `TTFX_REDUCED_MOTION` |
-| Blood tests | **92 pass** (`blood test .`) |
+| Blood tests | **101 pass** (`blood test .`) |
 | M0 layout/render parity | **112 / 112** golden cases byte-exact (`tools/parity/m0_check.sh`) |
 | Effect frame parity | **230 cases / 460 golden rows** byte-exact (`tools/parity/check.sh`; identical to both ttfx engines via `tools/parity/compare_ref.sh`) |
 | Non-parity stdout/stderr parity | **164 / 164 cases across all 37 effects** byte-exact stdout, stderr and `frames=N` vs both engines (`tools/parity/stdout_check.sh`) |
-| Lints | `blood lint ttfx` and `blood lint ttfx-cli` clean |
+| Lints | `blood lint ttfx`, `blood lint ttfx-cli` and `blood lint ttfx-screensaver` clean |
 
 All 37 ttfx effects are ported and verified — the initial 11 plus the 26 Wave 1–4 effects
 built on the Wave 0 particle/spanning-tree/clock/event infrastructure — plus original
@@ -149,8 +150,9 @@ tools/verify.sh
 tools/demo/smoke.sh              # non-PTY CLI smoke suite (add SMOKE_PARITY=0 to skip parity)
 ```
 
-`tools/verify.sh` runs `blood check`, `blood test` (92 tests), both lints, the native build,
-the 112-case M0 golden matrix and the 230-case (460 golden rows) effect golden suite.
+`tools/verify.sh` runs `blood check`, `blood test` (101 tests), all three lints, both native
+builds (`ttfx` and `ttfx-screensaver`), the 112-case M0 golden matrix and the 230-case
+(460 golden rows) effect golden suite.
 `tools/parity/stdout_check.sh` additionally compares redirected non-parity stdout (prep
 canvas + full frames + cursor restore), stderr and parity `frames=N` for 164 representative
 cases across all 37 effects against both reference engines. `tools/demo/smoke.sh`
@@ -165,7 +167,7 @@ per ttfx's parity suites.
 ```text
 .
 ├── package.blood, package.lock     Pure core package (`ttfx`, `caps: []`)
-├── workspace.blood                 Workspace: core + native host
+├── workspace.blood                 Workspace: core + native host + screensaver controller
 ├── src/
 │   ├── core/                       Shared pure utilities (types, RNG, geometry, graphics, …)
 │   ├── engine/                     Input parser, engine/model, particles, spanning trees, parsers
@@ -174,7 +176,8 @@ per ttfx's parity suites.
 │   └── tests/                      Core, format, Wave 0 and engine tests
 ├── host/
 │   ├── package.blood               Capability-gated native host package (`ttfx-cli`)
-│   └── src/                        CLI/run loop, TTY runtime, host tests and per-effect parsers
+│   ├── src/                        CLI/run loop, TTY runtime, host tests and per-effect parsers
+│   └── screensaver/                Native `ttfx-screensaver` controller package (`host/screensaver/src/`)
 ├── tools/
 │   ├── parity/                     Golden cases/hashes and differential parity scripts
 │   ├── bench/                      All-37 benchmarks and recorded results
@@ -194,8 +197,9 @@ per ttfx's parity suites.
 | `src/engine/` | `input` ANSI preprocessor; `model` state/visuals/scenes/motion/events; `engine` stepping/render/clock; `parsers` option helpers; `particles` and `spanning_tree` Wave 0 infrastructure |
 | `src/effects/` | `basic.blood` (`highlight`, `wipe`, `colorshift`, `randomsequence`), `motion.blood` (`expand`, `scattered`), `extra.blood` (`waves`, `middleout`, `pour`), `more.blood` (`sweep`, `decrypt`), 26 per-effect files, original `blooddrip.blood`/`pipes.blood`/`aquarium.blood`, and `pulse.blood` (custom-effect example) |
 | `src/formats/` | `recording.blood` (`.ttfx` codec) and `export.blood` (standalone HTML player exporter) |
-| `src/tests/` | Core, engine, format, particle/spanning-tree and Wave 0 tests (plus per-effect tests; 92 total) |
+| `src/tests/` | Core, engine, format, particle/spanning-tree and Wave 0 tests (plus per-effect tests; 92 core/effect tests) |
 | `host/src/` | `main.blood` CLI/dispatch/run loop, `tty_runtime.blood` terminal runtime, `wave0_tests.blood`, and `parsers/<name>.blood` for the 26 per-effect option parsers |
+| `host/screensaver/` | Native Blood `ttfx-screensaver` controller CLI (9 tests; total suite 101 tests) for the KDE Plasma Wayland screensaver setup |
 | `tools/parity/` | Inputs, 230 cases / 460 golden rows, M0 hashes, `check.sh`, `m0_check.sh`, `compare_ref.sh`, `stdout_check.sh` |
 | `tools/bench/` | Benchmark harness (`bench.py`), inputs and `results.json` |
 | `tools/demo/` | Ravenwood screensaver launcher/installer, non-PTY CLI smoke suite (`smoke.sh`), GIF renderer (`make_gif.py`) |

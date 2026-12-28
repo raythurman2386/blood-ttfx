@@ -16,7 +16,9 @@ blood check .
 blood test .
 blood lint ttfx
 blood lint ttfx-cli
+blood lint ttfx-screensaver
 blood build ttfx_cli.main -o target/ttfx-blood
+blood build ttfx_screensaver.main -o target/ttfx-screensaver
 COLUMNS=80 LINES=24 ./tools/parity/m0_check.sh
 COLUMNS=80 LINES=24 ./tools/parity/check.sh
 COLUMNS=80 LINES=24 ./tools/parity/stdout_check.sh
@@ -31,7 +33,7 @@ See `docs/ARCHITECTURE.md` for the full repository layout and data flow.
 - Core types/utilities: `src/core/types.blood`, `src/core/pycompat.blood`, `src/core/rng.blood`, `src/core/geometry.blood`, `src/core/easing.blood`, `src/core/graphics.blood`, `src/core/hexterm.blood`, `src/engine/parsers.blood`; Wave 0 infrastructure: `src/engine/particles.blood`, `src/engine/spanning_tree.blood`.
 - Input parser: `src/engine/input.blood`; engine state: `src/engine/model.blood`; stepping/render/events/frame: `src/engine/engine.blood`.
 - Effects (37/37): `src/effects/basic.blood` (`highlight`, `wipe`, `colorshift`, `randomsequence`), `src/effects/motion.blood` (`expand`, `scattered`), `src/effects/extra.blood` (`waves`, `middleout`, `pour`), `src/effects/more.blood` (`sweep`, `decrypt`), the 26 per-effect `src/effects/<name>.blood` files, `src/effects/pulse.blood` (`pulse`), and the original `src/effects/blooddrip.blood`, `src/effects/pipes.blood`, `src/effects/aquarium.blood` (`blooddrip`, `pipes`, `aquarium`; docs in `docs/BLOODDRIP.md` and `docs/SCREENSAVERS.md`).
-- Host CLI/run loop: `host/src/main.blood` (baseline option parsers). Per-effect option parsers for the 26 new effects live in `host/src/parsers/<name>.blood`; variable-arity value lists stop at any token starting with `-` longer than one byte (a lone `-` is a value, e.g. `--wave-symbols ~ - =`).
+- Host CLI/run loop: `host/src/main.blood` (baseline option parsers). Native screensaver controller: `host/screensaver/src/main.blood` (`ttfx-screensaver`, workspace package `host/screensaver`). Per-effect option parsers for the 26 new effects live in `host/src/parsers/<name>.blood`; variable-arity value lists stop at any token starting with `-` longer than one byte (a lone `-` is a value, e.g. `--wave-symbols ~ - =`).
 - Golden fixtures/scripts: `tools/parity/` (`cases.txt` 230 cases, `golden.tsv` 460 rows, `golden_m0.tsv` 112 cases, `check.sh`, `m0_check.sh`, `compare_ref.sh`, `stdout_check.sh`). Reference source: `/tmp/opencode/ttfx-src`; Blood source/docs: `/tmp/opencode/blood-src`.
 
 ## Current gaps

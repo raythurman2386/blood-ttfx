@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Install a clean, user-level KDE Plasma Wayland screensaver for ttfx.
 #
-# Installs a private copy of ttfx, Ravenwood art and swayidle (ext-idle-notify),
-# writes a fullscreen Konsole profile/theme, registers a systemd user service that
-# watches idle time and launches `ttfx screensaver` fullscreen, and enables it.
+# Installs a private copy of ttfx, the native Blood `ttfx-screensaver` control
+# binary, Ravenwood art and swayidle (ext-idle-notify), writes a fullscreen
+# Konsole profile/theme, registers a systemd user service that watches idle time
+# and launches `ttfx screensaver` fullscreen, and enables it.
 #
 # Usage:
 #   tools/demo/install-screensaver.sh
@@ -11,7 +12,8 @@
 #   SWAYIDLE_BIN=/path/to/swayidle tools/demo/install-screensaver.sh
 #
 # Environment:
-#   TTFX_BIN                 binary to install (default: target/ttfx-blood)
+#   TTFX_BIN                 ttfx binary to install (default: target/ttfx-blood)
+#   TTFX_SCREENSAVER_BIN     screensaver CLI binary (default: target/ttfx-screensaver)
 #   TTFX_IDLE_SECONDS        idle seconds before launch (default: 300)
 #   TTFX_HOLD_SECONDS        screensaver pass hold seconds (default: 3)
 #   TTFX_SPEED               playback speed multiplier (default: 1)
@@ -32,6 +34,7 @@ systemd_dir="$config_dir/systemd/user"
 local_bin="$HOME/.local/bin"
 
 ttfx_bin="${TTFX_BIN:-$repo/target/ttfx-blood}"
+screensaver_bin="${TTFX_SCREENSAVER_BIN:-$repo/target/ttfx-screensaver}"
 art_src="${TTFX_SCREENSAVER_ART:-$repo/docs/media/ravenwood.txt}"
 idle_seconds="${TTFX_IDLE_SECONDS:-300}"
 hold_seconds="${TTFX_HOLD_SECONDS:-3}"
@@ -42,6 +45,11 @@ effect_args="${TTFX_EFFECT_ARGS:-}"
 if [[ ! -x "$ttfx_bin" ]]; then
   echo "error: ttfx binary not found/executable at $ttfx_bin" >&2
   echo "build it with: blood build ttfx_cli.main --release --opt 3 --lto full -o target/ttfx-blood" >&2
+  exit 1
+fi
+if [[ ! -x "$screensaver_bin" ]]; then
+  echo "error: ttfx-screensaver binary not found/executable at $screensaver_bin" >&2
+  echo "build it with: blood build ttfx_screensaver.main --release --opt 3 --lto full -o target/ttfx-screensaver" >&2
   exit 1
 fi
 if [[ ! -f "$art_src" ]]; then
@@ -98,6 +106,7 @@ fi
 
 mkdir -p "$bin" "$art_dir" "$state" "$konsole_dir" "$systemd_dir" "$local_bin"
 if [[ "$ttfx_bin" != "$bin/ttfx" ]]; then install -m 0755 "$ttfx_bin" "$bin/ttfx"; fi
+if [[ "$screensaver_bin" != "$local_bin/ttfx-screensaver" ]]; then install -m 0755 "$screensaver_bin" "$local_bin/ttfx-screensaver"; fi
 if [[ "$swayidle_src" != "$bin/swayidle" ]]; then install -m 0755 "$swayidle_src" "$bin/swayidle"; fi
 if [[ "$art_src" != "$art_dir/ravenwood.txt" ]]; then install -m 0644 "$art_src" "$art_dir/ravenwood.txt"; fi
 
@@ -177,87 +186,14 @@ TTFX_EFFECT="$effect"
 TTFX_EFFECT_ARGS="$effect_args"
 EOF
 
-cat > "$bin/run-inner" <<EOF
-#!/usr/bin/env bash
-set -euo pipefail
-DATA="$data"
-# shellcheck disable=SC1091
-source "\$DATA/config.env"
-args=(screensaver --input-file "\$TTFX_ART" --hold "\$TTFX_HOLD" --speed "\$TTFX_SPEED")
-if [[ -n "\${TTFX_EFFECT:-}" ]]; then
-  # shellcheck disable=SC2206
-  extra=(\${TTFX_EFFECT} \${TTFX_EFFECT_ARGS:-})
-  args+=("\${extra[@]}")
-fi
-export TERM="\${TERM:-xterm-256color}"
-export COLORTERM=truecolor
-exec "\$DATA/bin/ttfx" "\${args[@]}"
-EOF
-chmod 0755 "$bin/run-inner"
-
-cat > "$bin/start-screensaver.sh" <<EOF
-#!/usr/bin/env bash
-set -euo pipefail
-DATA="$data"
-RUNTIME="\${XDG_RUNTIME_DIR:-/tmp}"
-PIDFILE="\$RUNTIME/ttfx-screensaver.pid"
-LOG="$state/screensaver.log"
-mkdir -p "$state"
-if [[ -f "\$PIDFILE" ]]; then
-  old="\$(cat "\$PIDFILE" 2>/dev/null || true)"
-  if [[ "\$old" =~ ^[0-9]+$ ]] && [[ -d "/proc/\$old" ]] && [[ "\$(cat "/proc/\$old/comm" 2>/dev/null || true)" == konsole* ]]; then
-    exit 0
-  fi
-fi
-: > "\$LOG"
-setsid /usr/bin/konsole \\
-  --separate \\
-  --builtin-profile \\
-  --fullscreen \\
-  --hide-menubar \\
-  --hide-toolbars \\
-  --hide-tabbar \\
-  --notransparency \\
-  -p ColorScheme=TTFX-Screensaver \\
-  -p TerminalMargin=0 \\
-  -p ScrollBarPosition=2 \\
-  -p HistoryMode=0 \\
-  -p LineSpacing=0 \\
-  -p BlinkingCursorEnabled=false \\
-  -p "Font=JetBrainsMono Nerd Font Mono,12,-1,5,50,0,0,0,0,0" \\
-  --qwindowtitle "TTFX Screensaver" \\
-  -e "\$DATA/bin/run-inner" >>"\$LOG" 2>&1 &
-pid=\$!
-echo "\$pid" > "\$PIDFILE"
-disown || true
-EOF
-chmod 0755 "$bin/start-screensaver.sh"
-
-cat > "$bin/stop-screensaver.sh" <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-RUNTIME="${XDG_RUNTIME_DIR:-/tmp}"
-PIDFILE="$RUNTIME/ttfx-screensaver.pid"
-if [[ ! -f "$PIDFILE" ]]; then exit 0; fi
-pid="$(cat "$PIDFILE" 2>/dev/null || true)"
-rm -f "$PIDFILE"
-if [[ ! "$pid" =~ ^[0-9]+$ ]] || [[ ! -d "/proc/$pid" ]]; then exit 0; fi
-comm="$(cat "/proc/$pid/comm" 2>/dev/null || true)"
-if [[ "$comm" != konsole* ]]; then exit 0; fi
-kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
-for _ in {1..20}; do
-  if ! kill -0 "$pid" 2>/dev/null; then exit 0; fi
-  sleep 0.05
-done
-kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
-EOF
-chmod 0755 "$bin/stop-screensaver.sh"
+# Remove helper scripts left by earlier installer versions; the Blood CLI replaces them.
+rm -f "$bin/run-inner" "$bin/start-screensaver.sh" "$bin/stop-screensaver.sh"
 
 cat > "$data/swayidle.conf" <<EOF
-timeout $idle_seconds $bin/start-screensaver.sh resume $bin/stop-screensaver.sh
-lock $bin/stop-screensaver.sh
-before-sleep $bin/stop-screensaver.sh
-after-resume $bin/stop-screensaver.sh
+timeout $idle_seconds $local_bin/ttfx-screensaver start resume $local_bin/ttfx-screensaver stop
+lock $local_bin/ttfx-screensaver stop
+before-sleep $local_bin/ttfx-screensaver stop
+after-resume $local_bin/ttfx-screensaver stop
 EOF
 
 cat > "$systemd_dir/ttfx-screensaver.service" <<EOF
@@ -269,7 +205,7 @@ After=graphical-session.target
 [Service]
 Type=simple
 ExecStart=$bin/swayidle -C $data/swayidle.conf
-ExecStop=$bin/stop-screensaver.sh
+ExecStop=$local_bin/ttfx-screensaver stop
 Restart=on-failure
 RestartSec=2
 KillMode=process
@@ -277,33 +213,6 @@ KillMode=process
 [Install]
 WantedBy=graphical-session.target
 EOF
-
-cat > "$local_bin/ttfx-screensaver" <<EOF
-#!/usr/bin/env bash
-set -euo pipefail
-case "\${1:-start}" in
-  start|show)
-    "$bin/start-screensaver.sh"
-    ;;
-  stop)
-    "$bin/stop-screensaver.sh"
-    ;;
-  status)
-    systemctl --user status ttfx-screensaver.service --no-pager
-    ;;
-  restart)
-    systemctl --user restart ttfx-screensaver.service
-    ;;
-  log)
-    tail -n 80 "$state/screensaver.log"
-    ;;
-  *)
-    echo "usage: ttfx-screensaver [start|stop|status|restart|log]" >&2
-    exit 2
-    ;;
-esac
-EOF
-chmod 0755 "$local_bin/ttfx-screensaver"
 
 systemctl --user daemon-reload
 systemctl --user reenable ttfx-screensaver.service >/dev/null 2>&1 || true

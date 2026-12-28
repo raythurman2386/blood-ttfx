@@ -4,5 +4,6 @@ Workspace {
     members: [
         ".",
         "host",
+        "host/screensaver",
     ]
 }

@@ -25,8 +25,10 @@ blood check .
 blood test .
 blood lint ttfx
 blood lint ttfx-cli
+blood lint ttfx-screensaver
 mkdir -p target
 blood build ttfx_cli.main --release --opt 3 --lto full -o target/ttfx-blood
+blood build ttfx_screensaver.main --release --opt 3 --lto full -o target/ttfx-screensaver
 ./tools/parity/m0_check.sh target/ttfx-blood
 ./tools/parity/check.sh target/ttfx-blood
 echo "verify: all checks passed"

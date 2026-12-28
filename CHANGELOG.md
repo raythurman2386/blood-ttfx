@@ -2,9 +2,16 @@
 
 ## Unreleased — 2026-12-28
 
+- Rewrote the KDE Plasma Wayland screensaver controller as a native Blood workspace
+  member (`host/screensaver/`, package `ttfx-screensaver`, entry
+  `ttfx_screensaver.main`) replacing the installed shell scripts. It preserves
+  `start`/`show`/`stop`/`status`/`restart`/`log`, config parsing, PID/log handling and
+  process-group cleanup, adds 9 unit tests (101 total), a third lint in `tools/verify.sh`
+  and builds `target/ttfx-screensaver`; the installer now deploys the native binary and
+  removes legacy helper scripts.
 - Upgraded the pinned Blood toolchain and `verify` test_dep to **Blood 0.0.25**
   (`package.lock` ref/commit/blake3 refreshed via `blood pkg update`). No source or
-  API migrations were needed; check, 92 tests, lints, release build, M0/effect parity,
+  API migrations were needed; check, 101 tests, lints, release build, M0/effect parity,
   stdout/stderr checks and smoke suite pass under 0.0.25.
 - Added original **`blooddrip`**, **`pipes`** and **`aquarium`** effects:
   - `blooddrip` (`src/effects/blooddrip.blood`, `host/src/parsers/blooddrip.blood`):
@@ -18,7 +25,7 @@
     homage to the classic Microsoft/SereneScreen marine aquarium with bobbing fish sprites,
     rising wobbling bubbles, swaying kelp, caustic water dots and duration/palette controls.
   - Docs (`docs/BLOODDRIP.md`, `docs/SCREENSAVERS.md`), help/random-effect wiring and
-    unit/smoke coverage (92 tests).
+    unit/smoke coverage (92 core/effect tests; 101 total with screensaver CLI).
 - Second optimization pass (Blood 0.0.25, byte-exact parity unchanged):
   - Host: streamed parity/non-TTY output through bounded reusable buffers, reusable TTY
     CRLF buffers and persistent key poller, reduced CLI/parser token clones; big highlight
@@ -32,11 +39,11 @@
     optimized `blooddrip`/`pipes`/`aquarium` with byte-identical baseline snapshots.
   - Benchmark after pass: all 37 effects at or faster than legacy on all inputs; Blood/legacy
     geomeans **0.52×** basic, **0.57×** paragraph, **0.39×** big; Blood/fx **0.66×**, **1.20×**,
-    **2.14×**; startup 0.47 ms vs 0.97 ms; 92 tests, 112 M0, 460 effect parity, 164 stdout
+    **2.14×**; startup 0.47 ms vs 0.97 ms; 101 tests, 112 M0, 460 effect parity, 164 stdout
     checks and 137 smoke checks pass.
 - Broad performance pass across all 37 benchmarked effects while preserving byte-exact
   parity (460/460 effect rows vs both ttfx engines, 112/112 M0, 164/164 stdout/stderr/frame
-  checks, 92/92 tests, clean lints):
+  checks, 92/92 core/effect tests, clean lints):
   - Effect-local hot paths: cached gradient spectra/visual templates, dense ID-indexed
     coord/color/state tables, direct path/scene/event construction, lazy per-character
     setup where parity-safe, batched sorted active-set merges, head cursors and in-place
