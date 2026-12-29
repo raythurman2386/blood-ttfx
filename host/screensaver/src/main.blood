@@ -60,7 +60,7 @@ pub fn paths_for_env(home: str, xdg_data_home: str, xdg_state_home: str, runtime
 }
 
 priv fn paths() -> Paths needs { std.sys.Env } {
-    let home = env_or("HOME", "/home/raymondthurman")
+    let home = env_or("HOME", "/tmp")
     let xdg_data_home = env_or("XDG_DATA_HOME", "")
     let xdg_state_home = env_or("XDG_STATE_HOME", "")
     let runtime = env_or("XDG_RUNTIME_DIR", "/tmp")
@@ -657,7 +657,7 @@ test "paths follow XDG layout" {
 }
 
 test "media detection parses MPRIS players and playback status" {
-    let listing = ":1.1 10 systemd raymondthurman :1.1 user@1000.service - -\norg.mpris.MediaPlayer2.chromium.instance3576 3576 chrome raymondthurman :1.79 user@1000.service - -\norg.mpris.MediaPlayer2.vlc 123 vlc raymondthurman :1.80 user@1000.service - -\n"
+    let listing = ":1.1 10 systemd user :1.1 user@1000.service - -\norg.mpris.MediaPlayer2.chromium.instance3576 3576 chrome user :1.79 user@1000.service - -\norg.mpris.MediaPlayer2.vlc 123 vlc user :1.80 user@1000.service - -\n"
     let names = mpris_players(listing)
     assert names.len() == 2u64
     assert names[0] == "org.mpris.MediaPlayer2.chromium.instance3576"

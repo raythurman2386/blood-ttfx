@@ -88,3 +88,76 @@ systemctl --user daemon-reload
 
 This is a screensaver, not a lock screen. Configure KDE's own screen locking separately if
 you want authentication after idle; the service stops its Konsole window on lock/suspend.
+
+---
+
+# Linux Mint Cinnamon (X11) screensaver setup
+
+`tools/demo/install-cinnamon-screensaver.sh` installs a user-level fullscreen ttfx
+screensaver on Cinnamon (X11) without touching system files or needing sudo.
+
+It uses:
+
+- `org.cinnamon.Muffin.IdleMonitor.GetIdletime` (via `gdbus`) to watch real X11 idle time;
+- a dedicated pure-black `TTFX-Screensaver` **gnome-terminal** profile (no scrollbar, no
+  cursor blink, no audible bell, black `#000000` background);
+- `ttfx screensaver` with `tools/demo/art/triple-moon.txt` by default (override via
+  `TTFX_SCREENSAVER_ART`) and a different random effect each pass;
+- a Python controller at `~/.local/bin/ttfx-screensaver` (`start`, `stop`, `status`,
+  `restart`, `log`, `daemon`);
+- a **systemd user service** (`ttfx-screensaver.service`) enabled in `default.target`.
+
+Pressing any key or moving/clicking the mouse exits `ttfx` immediately (via SGR mouse
+reporting), and the daemon also stops the terminal on activity. Before launching, the
+daemon checks `org.gnome.SessionManager.IsInhibited(8)` (idle inhibit),
+`org.cinnamon.ScreenSaver.GetActive` (lock screen), active MPRIS players
+(`PlaybackStatus == Playing`), and uncorked PipeWire/PulseAudio playback streams
+(`pactl list sink-inputs`) so it will not interrupt videos, calls, or games.
+
+## Install / update (Cinnamon)
+
+Build the `ttfx` binary first (Blood 0.0.25 + Clang 16+):
+
+```sh
+blood build ttfx_cli.main --release --opt 3 --lto full -o target/ttfx-blood
+tools/demo/install-cinnamon-screensaver.sh
+```
+
+Defaults: 300 s idle trigger, 3 s hold, speed 1, random effect each pass,
+`tools/demo/art/triple-moon.txt`. Override at install time:
+
+```sh
+TTFX_IDLE_SECONDS=180 TTFX_HOLD_SECONDS=2 TTFX_EFFECT=waves tools/demo/install-cinnamon-screensaver.sh
+TTFX_SCREENSAVER_ART=docs/media/ravenwood.txt tools/demo/install-cinnamon-screensaver.sh
+```
+
+Installed paths:
+
+```text
+~/.local/share/ttfx-screensaver/
+  bin/ttfx
+  art/<art-filename>, config.env
+~/.config/systemd/user/ttfx-screensaver.service
+~/.local/bin/ttfx-screensaver
+~/.local/state/ttfx-screensaver/screensaver.log
+```
+
+## Commands (Cinnamon)
+
+```sh
+ttfx-screensaver start     # show the screensaver now
+ttfx-screensaver stop      # close it if running
+ttfx-screensaver status    # systemd user service status
+ttfx-screensaver restart   # reload daemon after editing config.env
+ttfx-screensaver log       # tail the screensaver log
+```
+
+## Uninstall (Cinnamon)
+
+```sh
+systemctl --user disable --now ttfx-screensaver.service
+rm -f ~/.config/systemd/user/ttfx-screensaver.service \
+      ~/.local/bin/ttfx-screensaver
+rm -rf ~/.local/share/ttfx-screensaver ~/.local/state/ttfx-screensaver
+systemctl --user daemon-reload
+```
