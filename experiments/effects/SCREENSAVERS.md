@@ -1,7 +1,7 @@
 # `pipes` and `aquarium` — classic screensaver homages
 
-Both effects are original to blood-ttfx (outside the 37-effect ttfx reference parity
-matrix) and are built to stay cheap: preallocated added characters, cached interned
+Both effects were early blood-ttfx prototypes (now parked under `experiments/effects/`
+and no longer registered in the CLI or built by the package) and are built to stay cheap: preallocated added characters, cached interned
 visual ids, fixed-size grid/state arrays and no per-frame allocation in the simulation loop.
 
 ## Research notes
@@ -79,6 +79,6 @@ when they leave the top; kelp height is capped at 8 rows. Deterministic from `--
 
 ## Verification
 
-`src/effects/pipes.blood` and `src/effects/aquarium.blood` each include a deterministic
+the parked `experiments/effects/pipes/effect.blood` and `experiments/effects/aquarium/effect.blood` each include a deterministic
 unit test; `tools/demo/smoke.sh` exercises CLI output, frame reporting and invalid-option
 errors. Neither effect is in the ttfx reference parity matrix.

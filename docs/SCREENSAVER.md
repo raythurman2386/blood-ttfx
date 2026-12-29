@@ -32,7 +32,7 @@ Defaults: 300 s idle trigger, 3 s hold, speed 1, random effect each pass, Ravenw
 art. Override at install time:
 
 ```sh
-TTFX_IDLE_SECONDS=180 TTFX_HOLD_SECONDS=2 TTFX_EFFECT=aquarium tools/demo/install-screensaver.sh
+TTFX_IDLE_SECONDS=180 TTFX_HOLD_SECONDS=2 TTFX_EFFECT=waves tools/demo/install-screensaver.sh
 TTFX_EFFECT=waves TTFX_EFFECT_ARGS='--wave-count 2' tools/demo/install-screensaver.sh
 ```
 

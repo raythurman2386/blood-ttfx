@@ -32,12 +32,11 @@ the input text. Its CLI parser lives in `host/src/parsers/blooddrip.blood`. See
 ## Other original effects
 
 - `blooddrip` — viscous blood-drop simulation ([BLOODDRIP.md](BLOODDRIP.md)).
-- `pipes` — terminal 3D Pipes screensaver homage with elbow/tee/cross joints and a
-  mixed-mode teapot easter egg.
-- `aquarium` — terminal marine aquarium with fish, bubbles, swaying kelp and a
-  subtle caustic backdrop.
 
-See [SCREENSAVERS.md](SCREENSAVERS.md) for research notes, options and examples.
+Earlier `pipes` and `aquarium` screensaver homages were removed from the active effect set
+after early prototypes were judged not good enough; their source, parsers and research
+notes are parked in [`experiments/effects/`](../experiments/effects/README.md) for a future
+redesign.
 
 ## Worked example: `pulse`
 

@@ -50,7 +50,7 @@ Terminal options:
   -h, --help                       Show help
   -v, --version                    Show version
 
-Supported effects: highlight, wipe, colorshift, randomsequence, expand, scattered, waves, middleout, pour, sweep, decrypt, beams, rain, bouncyballs, overflow, slice, slide, spray, spotlights, binarypath, bubbles, blackhole, errorcorrect, fireworks, unstable, synthgrid, rings, crumble, vhstape, burn, smoke, print, orbittingvolley, matrix, laseretch, swarm, thunderstorm, blooddrip, pipes, aquarium (original screensaver homages), pulse (custom example)
+Supported effects: highlight, wipe, colorshift, randomsequence, expand, scattered, waves, middleout, pour, sweep, decrypt, beams, rain, bouncyballs, overflow, slice, slide, spray, spotlights, binarypath, bubbles, blackhole, errorcorrect, fireworks, unstable, synthgrid, rings, crumble, vhstape, burn, smoke, print, orbittingvolley, matrix, laseretch, swarm, thunderstorm, blooddrip, pulse (custom example)
 "
 
 pub struct Cli {
@@ -1497,22 +1497,12 @@ pub fn dispatch_effect(
         let eff = ttfx.BloodDrip.new(cfg)
         return run_effect<ttfx.BloodDrip>(mut eff, mut ctx, flags)
     }
-    if effect_name == "pipes" {
-        let cfg = match ttfx_cli.parse_pipes_args(effect_args) { .Some(c) => c, .None => { err_line("Error: bad pipes options"); return 1u8 } }
-        let eff = ttfx.Pipes.new(cfg)
-        return run_effect<ttfx.Pipes>(mut eff, mut ctx, flags)
-    }
-    if effect_name == "aquarium" {
-        let cfg = match ttfx_cli.parse_aquarium_args(effect_args) { .Some(c) => c, .None => { err_line("Error: bad aquarium options"); return 1u8 } }
-        let eff = ttfx.Aquarium.new(cfg)
-        return run_effect<ttfx.Aquarium>(mut eff, mut ctx, flags)
-    }
     if effect_name == "pulse" {
         let cfg = match parse_pulse_args(effect_args) { .Some(c) => c, .None => { err_line("Error: bad pulse options"); return 1u8 } }
         let eff = ttfx.Pulse.new(cfg)
         return run_effect<ttfx.Pulse>(mut eff, mut ctx, flags)
     }
-    err_line("Error: unknown effect: $effect_name (this port currently has: highlight, wipe, colorshift, randomsequence, expand, scattered, waves, middleout, pour, sweep, decrypt, beams, rain, bouncyballs, overflow, slice, slide, spray, spotlights, binarypath, bubbles, blackhole, errorcorrect, fireworks, unstable, synthgrid, rings, crumble, vhstape, burn, smoke, print, orbittingvolley, matrix, laseretch, swarm, thunderstorm, blooddrip, pipes, aquarium, pulse)")
+    err_line("Error: unknown effect: $effect_name (this port currently has: highlight, wipe, colorshift, randomsequence, expand, scattered, waves, middleout, pour, sweep, decrypt, beams, rain, bouncyballs, overflow, slice, slide, spray, spotlights, binarypath, bubbles, blackhole, errorcorrect, fireworks, unstable, synthgrid, rings, crumble, vhstape, burn, smoke, print, orbittingvolley, matrix, laseretch, swarm, thunderstorm, blooddrip, pulse)")
     1u8
 }
 
@@ -1574,7 +1564,7 @@ fn run_screensaver(cli_in: Cli, input_data: str) -> u8 needs { std.sys.Host } {
     let status: u8 = 0u8
     let pass: i64 = 0i64
     let names: Vec<str> = if cli_in.effect_name.len() == 0u64 {
-        ["highlight", "wipe", "colorshift", "randomsequence", "expand", "scattered", "waves", "middleout", "pour", "sweep", "decrypt", "beams", "rain", "bouncyballs", "overflow", "slice", "slide", "spray", "spotlights", "binarypath", "bubbles", "blackhole", "errorcorrect", "fireworks", "unstable", "synthgrid", "rings", "crumble", "vhstape", "burn", "smoke", "print", "orbittingvolley", "matrix", "laseretch", "swarm", "thunderstorm", "blooddrip", "pipes", "aquarium"].to_vec()
+        ["highlight", "wipe", "colorshift", "randomsequence", "expand", "scattered", "waves", "middleout", "pour", "sweep", "decrypt", "beams", "rain", "bouncyballs", "overflow", "slice", "slide", "spray", "spotlights", "binarypath", "bubbles", "blackhole", "errorcorrect", "fireworks", "unstable", "synthgrid", "rings", "crumble", "vhstape", "burn", "smoke", "print", "orbittingvolley", "matrix", "laseretch", "swarm", "thunderstorm", "blooddrip"].to_vec()
     } else {
         []
     }
@@ -1743,7 +1733,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
             err_line("Error: an effect name is required (try `ttfx --help`)")
             return 1u8
         }
-        let names: Vec<str> = ["highlight", "wipe", "colorshift", "randomsequence", "expand", "scattered", "waves", "middleout", "pour", "sweep", "decrypt", "beams", "rain", "bouncyballs", "overflow", "slice", "slide", "spray", "spotlights", "binarypath", "bubbles", "blackhole", "errorcorrect", "fireworks", "unstable", "synthgrid", "rings", "crumble", "vhstape", "burn", "smoke", "print", "orbittingvolley", "matrix", "laseretch", "swarm", "thunderstorm", "blooddrip", "pipes", "aquarium"].to_vec()
+        let names: Vec<str> = ["highlight", "wipe", "colorshift", "randomsequence", "expand", "scattered", "waves", "middleout", "pour", "sweep", "decrypt", "beams", "rain", "bouncyballs", "overflow", "slice", "slide", "spray", "spotlights", "binarypath", "bubbles", "blackhole", "errorcorrect", "fireworks", "unstable", "synthgrid", "rings", "crumble", "vhstape", "burn", "smoke", "print", "orbittingvolley", "matrix", "laseretch", "swarm", "thunderstorm", "blooddrip"].to_vec()
         let idx: u64 = ctx.rng.choice_index(names.len())
         if idx < names.len() { effect_name = names[idx].clone() } else { effect_name = names[0].clone() }
     }

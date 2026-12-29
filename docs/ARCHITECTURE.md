@@ -10,12 +10,14 @@ only the host can touch files, stdio, terminals, clocks or processes.
 src/
   core/      low-level pure utilities (types, RNG, geometry, easing, graphics, hexterm)
   engine/    input preprocessing, model/state, stepping/rendering, parsers, particles/trees
-  effects/   all 37 ttfx effects + original `blooddrip`/`pipes`/`aquarium` + `pulse` example
+  effects/   all 37 ttfx effects + original `blooddrip` + `pulse` example
   formats/   `.ttfx` motion-cartridge codec and standalone HTML exporter
   tests/     core, engine, format, Wave 0 and host-independent tests
 host/
   package.blood, src/   native CLI, run loop, TTY runtime, parsers, host tests
   screensaver/          native ttfx-screensaver controller package (start/stop/status/log)
+experiments/
+  effects/   parked `pipes`/`aquarium` prototypes (not compiled or CLI-registered)
 tools/
   parity/    golden cases and differential verification against reference ttfx
   bench/     benchmark harness and recorded results
@@ -56,7 +58,7 @@ docs/        architecture, parity, benchmarks, custom effects, roadmap and media
 
 | Task | Primary location |
 | --- | --- |
-| New effect | `src/effects/<name>.blood` (`namespace ttfx`, implement `Effect`), optional parser in `host/src/parsers/<name>.blood`, dispatch/help in `host/src/main.blood`; see `blooddrip`, `pipes`, `aquarium` and `pulse` examples |
+| New effect | `src/effects/<name>.blood` (`namespace ttfx`, implement `Effect`), optional parser in `host/src/parsers/<name>.blood`, dispatch/help in `host/src/main.blood`; see `blooddrip` and `pulse` examples; `pipes`/`aquarium` prototypes are parked in `experiments/effects/` |
 | Shared visual/motion/path/scene behavior | `src/engine/model.blood`, `src/engine/engine.blood` |
 | Input preprocessing/layout | `src/engine/input.blood` |
 | Color/gradient/easing/geometry/RNG helpers | `src/core/` |
