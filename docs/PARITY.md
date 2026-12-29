@@ -25,11 +25,11 @@ Blood implementation.
      `tools/parity/stdout_check.sh` checks it separately.
 
 3. **Blood unit tests** — `blood test .`
-   - **99 tests pass** (`blood test .` reports `passed=99 failed=0`): utilities, input
+   - **101 tests pass** (`blood test .` reports `passed=101 failed=0`): utilities, input
      parser, parsers, engine smoke, custom/original effects (`pulse`, `blooddrip`), particles,
      spanning trees, Wave 0 infrastructure (clock, `NoopEffect`, duplicate events, geometry),
      per-effect tests, recording format, HTML export, the host clock bridge and the native
-     `ttfx-screensaver` controller CLI (9 tests). The original `blooddrip` effect has no ttfx
+     `ttfx-screensaver` controller CLI (11 tests). The original `blooddrip` effect has no ttfx
      reference oracle and is covered by unit and smoke tests rather than the 37-effect
      reference parity matrix. Parked `pipes`/`aquarium` prototypes under `experiments/effects/`
      are intentionally outside the build and test suite.

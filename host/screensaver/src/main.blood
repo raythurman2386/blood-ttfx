@@ -19,6 +19,7 @@ pub struct Paths {
     pub config: str,
     pub log: str,
     pub pidfile: str,
+    pub waitpid: str,
     pub ttfx: str,
 }
 
@@ -40,6 +41,7 @@ pub fn paths_from(data_home: str, state_home: str, runtime: str) -> Paths {
         config: "${data}/config.env",
         log: "${state}/screensaver.log",
         pidfile: "${runtime}/ttfx-screensaver.pid",
+        waitpid: "${runtime}/ttfx-screensaver.wait.pid",
         ttfx: "${data}/bin/ttfx",
     }
 }
@@ -203,6 +205,90 @@ pub fn last_lines(text: str, limit: u64) -> str {
     out
 }
 
+/// Extract MPRIS player bus names from `busctl --user list --no-legend` output.
+pub fn mpris_players(listing: str) -> Vec<str> {
+    let names: Vec<str> = []
+    for line in listing.lines() {
+        let text = line.trim()
+        if text.starts_with("org.mpris.MediaPlayer2.") {
+            let end: u64 = 0u64
+            while end < text.len() {
+                let b = text.byte(end)
+                if b == 32u8 || b == 9u8 || b == 10u8 { break }
+                end += 1u64
+            }
+            if end > 0u64 {
+                names.push(text[0u64..end].clone())
+            }
+        }
+    }
+    names
+}
+
+/// Whether a `org.mpris.MediaPlayer2.Player.PlaybackStatus` response is Playing.
+pub fn playback_is_playing(status: str) -> bool {
+    status.contains("Playing")
+}
+
+/// Any active sink-input line from `pactl list short sink-inputs` means audio is playing.
+pub fn has_audio_streams(output: str) -> bool {
+    output.trim().len() > 0u64
+}
+
+/// KDE PowerDevil active inhibition entries include `(type, app, reason, mode, pid)`.
+pub fn has_idle_inhibitor(output: str) -> bool {
+    output.contains("\"idle\"")
+}
+
+priv fn run_capture(program: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let cmd: std.sys.Command = std.sys.command(program)
+    for arg in args {
+        std.sys.arg(mut cmd, arg)
+    }
+    let out: std.sys.Output = try {
+        std.sys.Process.run_status(cmd)?
+    } catch {
+        std.sys.IoError { .. } => return Option.None,
+    }
+    match out.status {
+        std.sys.Exit.Code { code } => if code == 0u8 { Option.Some(out.stdout.clone()) } else { Option.None },
+        std.sys.Exit.Signal { .. } => Option.None,
+        std.sys.Exit.Unknown => Option.None,
+    }
+}
+
+priv fn media_playing() -> bool needs { std.sys.Process } {
+    match run_capture("busctl", ["--user", "list", "--no-legend"].to_vec()) {
+        .Some(listing) => {
+            for name in mpris_players(listing) {
+                let args = [
+                    "--user", "get-property", name.clone(), "/org/mpris/MediaPlayer2",
+                    "org.mpris.MediaPlayer2.Player", "PlaybackStatus",
+                ].to_vec()
+                match run_capture("busctl", args) {
+                    .Some(status) => if playback_is_playing(status) { return true },
+                    .None => {},
+                }
+            }
+        },
+        .None => {},
+    }
+    match run_capture("pactl", ["list", "short", "sink-inputs"].to_vec()) {
+        .Some(streams) => if has_audio_streams(streams) { return true },
+        .None => {},
+    }
+    let inhib_args = [
+        "--user", "get-property", "org.kde.Solid.PowerManagement.PolicyAgent",
+        "/org/kde/Solid/PowerManagement/PolicyAgent",
+        "org.kde.Solid.PowerManagement.PolicyAgent", "ActiveInhibitions",
+    ].to_vec()
+    match run_capture("busctl", inhib_args) {
+        .Some(inhibitions) => if has_idle_inhibitor(inhibitions) { return true },
+        .None => {},
+    }
+    false
+}
+
 priv fn succeeded(status: std.sys.Exit) -> bool {
     status is std.sys.Exit.Code { code: 0u8 }
 }
@@ -251,6 +337,24 @@ priv fn is_running(pid: u64) -> bool needs { std.sys.Fs } {
     comm.trim().starts_with("konsole")
 }
 
+priv fn is_waiter_running(pid: u64) -> bool needs { std.sys.Fs } {
+    if pid == 0u64 { return false }
+    let dir = "/proc/${pid}"
+    let exists: bool = try {
+        std.sys.Fs.exists(dir)?
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !exists { return false }
+    let comm: str = try {
+        std.sys.Fs.read_text("${dir}/comm")?
+    } catch {
+        std.sys.IoError { .. } => return false,
+        std.Malformed { .. } => return false,
+    }
+    comm.trim().starts_with("ttfx-screensav")
+}
+
 priv fn konsole_path() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     match std.sys.Env.var("TTFX_KONSOLE") {
         .Some(p) => if p.len() > 0u64 { return Option.Some(p) },
@@ -291,6 +395,40 @@ priv fn run_start(p: Paths) -> u8 needs { std.sys.Host } {
     if read_pid(p.pidfile) is .Some(old) {
         if is_running(old) {
             return 0u8
+        }
+    }
+    if media_playing() {
+        if read_pid(p.waitpid) is .Some(old_wait) {
+            if is_waiter_running(old_wait) {
+                return 0u8
+            }
+        }
+        let own_pid: u64 = std.sys.Process.pid().to_u64()
+        try { std.sys.write_text(p.waitpid, "${own_pid}\n")? } catch {
+            std.sys.IoError { kind, .. } => {
+                std.sys.Stdio.eprintln("ttfx-screensaver: cannot write ${p.waitpid}: ${kind.message()}")
+                return 1u8
+            },
+        }
+        std.sys.Stdio.eprintln("ttfx-screensaver: media is playing; delaying start")
+        let quiet_checks: i64 = 0i64
+        while quiet_checks < 3i64 {
+            std.sys.Clock.sleep(std.time.millis(10_000i64))
+            let still_ours: bool = false
+            if read_pid(p.waitpid) is .Some(cur) {
+                if cur == own_pid { still_ours = true }
+            }
+            if !still_ours { return 0u8 }
+            if media_playing() {
+                quiet_checks = 0i64
+            } else {
+                quiet_checks += 1i64
+            }
+        }
+        try { std.sys.Fs.remove(p.waitpid)? } catch {
+            std.sys.IoError { kind, .. } => {
+                std.sys.Stdio.eprintln("ttfx-screensaver: cannot remove ${p.waitpid}: ${kind.message()}")
+            },
         }
     }
     let cfg_text: str = try {
@@ -367,6 +505,26 @@ priv fn run_start(p: Paths) -> u8 needs { std.sys.Host } {
 }
 
 priv fn run_stop(p: Paths) -> u8 needs { std.sys.Host } {
+    if read_pid(p.waitpid) is .Some(wpid) {
+        if is_waiter_running(wpid) {
+            let _ = signal_pid(wpid, 15);
+            let gone_wait: bool = false
+            let wi: u64 = 0u64
+            while wi < 20u64 {
+                if !is_waiter_running(wpid) { gone_wait = true; break }
+                std.sys.Clock.sleep(std.time.millis(25))
+                wi += 1u64
+            }
+            if !gone_wait && is_waiter_running(wpid) {
+                let _ = signal_pid(wpid, 9);
+            }
+        }
+        try { std.sys.Fs.remove(p.waitpid)? } catch {
+            std.sys.IoError { kind, .. } => {
+                std.sys.Stdio.eprintln("ttfx-screensaver: cannot remove ${p.waitpid}: ${kind.message()}")
+            },
+        }
+    }
     let exists: bool = try {
         std.sys.Fs.exists(p.pidfile)?
     } catch {
@@ -494,7 +652,26 @@ test "paths follow XDG layout" {
     assert p.config == "/data/ttfx-screensaver/config.env"
     assert p.log == "/state/ttfx-screensaver/screensaver.log"
     assert p.pidfile == "/run/user/1000/ttfx-screensaver.pid"
+    assert p.waitpid == "/run/user/1000/ttfx-screensaver.wait.pid"
     assert p.ttfx == "/data/ttfx-screensaver/bin/ttfx"
+}
+
+test "media detection parses MPRIS players and playback status" {
+    let listing = ":1.1 10 systemd raymondthurman :1.1 user@1000.service - -\norg.mpris.MediaPlayer2.chromium.instance3576 3576 chrome raymondthurman :1.79 user@1000.service - -\norg.mpris.MediaPlayer2.vlc 123 vlc raymondthurman :1.80 user@1000.service - -\n"
+    let names = mpris_players(listing)
+    assert names.len() == 2u64
+    assert names[0] == "org.mpris.MediaPlayer2.chromium.instance3576"
+    assert names[1] == "org.mpris.MediaPlayer2.vlc"
+    assert playback_is_playing("s \"Playing\"")
+    assert !playback_is_playing("s \"Paused\"")
+    assert !playback_is_playing("s \"Stopped\"")
+}
+
+test "media detection recognizes audio streams and idle inhibition" {
+    assert has_audio_streams("1549\t53\t1548\tPipeWire\ts16le 1ch 8000Hz\n")
+    assert !has_audio_streams(" \n")
+    assert has_idle_inhibitor("a(ssssu) 1 \"idle\" \"org.mozilla.firefox\" \"video\" \"block\" 42")
+    assert !has_idle_inhibitor("a(ssssu) 1 \"sleep\" \"ai.opencode.desktop\" \"OpenCode\" \"block\" 3")
 }
 
 test "default XDG roots derive from HOME" {

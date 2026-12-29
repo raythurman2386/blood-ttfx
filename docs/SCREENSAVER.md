@@ -14,9 +14,18 @@ It uses:
   scripts;
 - a **systemd user service** (`ttfx-screensaver.service`) enabled in `graphical-session.target` (starts after the Plasma Wayland environment is ready, including after reboot).
 
-On idle, the screensaver opens fullscreen. Pressing any key exits ttfx, and mouse/keyboard
-activity or a lock/suspend event stops the Konsole process and removes it cleanly. No
-desktop configuration or KDE lock-screen files are changed.
+On idle, the screensaver opens fullscreen. Pressing any key exits ttfx; mouse movement or
+clicks dismiss it too via SGR mouse reporting (`\x1b[?1003h\x1b[?1006h`), with mouse modes
+disabled and stale input drained on exit. A lock/suspend event or `ttfx-screensaver stop`
+also stops the Konsole process cleanly. No desktop configuration or KDE lock-screen files
+are changed.
+
+Media playback awareness: before launching, `ttfx-screensaver start` checks session MPRIS
+players (`PlaybackStatus == Playing`), active PipeWire/Pulse sink-inputs (`pactl list short
+sink-inputs`), and KDE PowerDevil idle inhibitors. If media is playing it delays, rechecks
+every 10 seconds, and launches only after about 30 seconds of quiet (cancelled by user
+activity/`stop`). This keeps browser video sites such as YouTube and Netflix from being
+covered while playing.
 
 ## Install / update
 

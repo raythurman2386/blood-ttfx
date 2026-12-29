@@ -31,7 +31,7 @@ Working foundation ported from ttfx's legacy engine (`TTFX_FX=0` reference):
 | Screensaver controller | Native Blood `ttfx-screensaver` CLI (`host/screensaver/`): start/stop/status/restart/log, config parsing, process-group cleanup for the KDE Wayland setup |
 | HTML export | `ttfx export` standalone browser player with inline ANSI SGR renderer (`src/formats/export.blood`) |
 | Motion controls | `--speed`, `--plain` / `--reduced-motion`, `NO_COLOR`, `TERM=dumb`, `TTFX_REDUCED_MOTION` |
-| Blood tests | **99 pass** (`blood test .`) |
+| Blood tests | **101 pass** (`blood test .`) |
 | M0 layout/render parity | **112 / 112** golden cases byte-exact (`tools/parity/m0_check.sh`) |
 | Effect frame parity | **230 cases / 460 golden rows** byte-exact (`tools/parity/check.sh`; identical to both ttfx engines via `tools/parity/compare_ref.sh`) |
 | Non-parity stdout/stderr parity | **164 / 164 cases across all 37 effects** byte-exact stdout, stderr and `frames=N` vs both engines (`tools/parity/stdout_check.sh`) |
@@ -147,7 +147,7 @@ tools/verify.sh
 tools/demo/smoke.sh              # non-PTY CLI smoke suite (add SMOKE_PARITY=0 to skip parity)
 ```
 
-`tools/verify.sh` runs `blood check`, `blood test` (99 tests), all three lints, both native
+`tools/verify.sh` runs `blood check`, `blood test` (101 tests), all three lints, both native
 builds (`ttfx` and `ttfx-screensaver`), the 112-case M0 golden matrix and the 230-case
 (460 golden rows) effect golden suite.
 `tools/parity/stdout_check.sh` additionally compares redirected non-parity stdout (prep
@@ -198,7 +198,7 @@ per ttfx's parity suites.
 | `src/formats/` | `recording.blood` (`.ttfx` codec) and `export.blood` (standalone HTML player exporter) |
 | `src/tests/` | Core, engine, format, particle/spanning-tree and Wave 0 tests (plus per-effect tests; 90 core/effect tests) |
 | `host/src/` | `main.blood` CLI/dispatch/run loop, `tty_runtime.blood` terminal runtime, `wave0_tests.blood`, and `parsers/<name>.blood` for the 26 per-effect option parsers |
-| `host/screensaver/` | Native Blood `ttfx-screensaver` controller CLI (9 tests; total suite 99 tests) for the KDE Plasma Wayland screensaver setup |
+| `host/screensaver/` | Native Blood `ttfx-screensaver` controller CLI (11 tests; total suite 101 tests) for the KDE Plasma Wayland screensaver setup |
 | `experiments/effects/` | Parked `pipes`/`aquarium` prototypes, parsers and research notes for future redesign; excluded from packages/tests |
 | `tools/parity/` | Inputs, 230 cases / 460 golden rows, M0 hashes, `check.sh`, `m0_check.sh`, `compare_ref.sh`, `stdout_check.sh` |
 | `tools/bench/` | Benchmark harness (`bench.py`), inputs and `results.json` |

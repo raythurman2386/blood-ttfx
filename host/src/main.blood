@@ -1558,9 +1558,11 @@ fn run_screensaver(cli_in: Cli, input_data: str) -> u8 needs { std.sys.Host } {
     }
     defer { ttfx_cli.signals_close(move outer_sig) }
     let raw_session: Option<ttfx_cli.RawSession> = ttfx_cli.raw_enter()
-    let use_alt: bool = !cli_in.no_alt_screen && std.sys.Stdio.is_tty(1i32)
+    let tty_out: bool = std.sys.Stdio.is_tty(1i32)
+    let use_alt: bool = !cli_in.no_alt_screen && tty_out
     if use_alt { let _ = write_out(ttfx_cli.alt_screen_enter()) }
     let _ = ttfx_cli.drain_input()
+    if tty_out { let _ = write_out(ttfx_cli.mouse_capture_enter()) }
     let status: u8 = 0u8
     let pass: i64 = 0i64
     let names: Vec<str> = if cli_in.effect_name.len() == 0u64 {
@@ -1623,6 +1625,10 @@ fn run_screensaver(cli_in: Cli, input_data: str) -> u8 needs { std.sys.Host } {
         if cli_in.hold_secs > 0.0 {
             if !screensaver_wait(cli_in.hold_secs, mut outer_sig) { break }
         }
+    }
+    if tty_out {
+        let _ = write_out(ttfx_cli.mouse_capture_leave())
+        let _ = ttfx_cli.drain_input()
     }
     if use_alt { let _ = write_out(ttfx_cli.alt_screen_leave()) } else { let _ = write_out("\x1b[0m\x1b[?25h\r\n") }
     match raw_session {

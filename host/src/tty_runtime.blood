@@ -18,6 +18,17 @@ pub fn alt_screen_leave() -> str {
     "\x1b[0m\x1b[?25h\x1b[?1049l"
 }
 
+/// Enable any-event SGR mouse reporting. The screensaver's key-exit loop treats
+/// mouse motion/button reports as activity bytes, so moving the mouse dismisses it.
+pub fn mouse_capture_enter() -> str {
+    "\x1b[?1003h\x1b[?1006h"
+}
+
+/// Disable any-event SGR mouse reporting; paired with [[mouse_capture_enter]].
+pub fn mouse_capture_leave() -> str {
+    "\x1b[?1006l\x1b[?1003l"
+}
+
 /// Clear the screen and move the cursor to the top-left cell.
 pub fn clear_home() -> str {
     "\x1b[2J\x1b[H"
