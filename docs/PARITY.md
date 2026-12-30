@@ -51,7 +51,7 @@ Blood implementation.
 ## Reproduction
 
 ```sh
-# Requires Blood 0.0.26 and Clang on PATH (set BLOOD_CC if needed)
+# Requires Blood 0.0.28 and Clang on PATH (set BLOOD_CC if needed)
 blood pkg fetch
 blood build ttfx_cli.main -o target/ttfx-blood
 blood test .

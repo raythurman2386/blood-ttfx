@@ -29,7 +29,7 @@ covered while playing.
 
 ## Install / update
 
-Build both binaries first (Blood 0.0.26 + Clang 16+):
+Build both binaries first (Blood 0.0.28 + Clang 16+):
 
 ```sh
 blood build ttfx_cli.main --release --opt 3 --lto full -o target/ttfx-blood
@@ -116,7 +116,7 @@ daemon checks `org.gnome.SessionManager.IsInhibited(8)` (idle inhibit),
 
 ## Install / update (Cinnamon)
 
-Build the `ttfx` binary first (Blood 0.0.26 + Clang 16+):
+Build the `ttfx` binary first (Blood 0.0.28 + Clang 16+):
 
 ```sh
 blood build ttfx_cli.main --release --opt 3 --lto full -o target/ttfx-blood
