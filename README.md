@@ -49,7 +49,7 @@ record and [docs/EFFECTS_PLAN.md](docs/EFFECTS_PLAN.md) for the completed roadma
 
 ## Quick start
 
-Requirements: Blood 0.0.26 (Linux/macOS), Clang 16+.
+Requirements: Blood 0.0.28 (Linux/macOS), Clang 16+.
 
 ```sh
 blood pkg fetch
