@@ -568,16 +568,28 @@ export function resolveEmbedUrl(fragment, baseUrl) {
   }
 }
 
-/** Build a copy-paste iframe embed snippet for a recipe. Async (encodes the fragment). */
+/**
+ * Build a copy-paste iframe embed snippet for a recipe. Async (encodes the fragment).
+ * Chrome (title/header/footer) is disabled by default (`?chrome=0`) so the
+ * terminal stage gets the full iframe height and stays readable at 640×384.
+ * Pass `{ chrome: true }` to keep the embed chrome.
+ */
 export async function embedSnippet(input, opts = {}) {
   const r = normalizeRecipe(input);
   const fragment = await encodeRecipe(r);
-  const url = resolveEmbedUrl(fragment, opts.baseUrl);
+  const baseUrl = resolveEmbedUrl(fragment, opts.baseUrl);
+  const hashAt = baseUrl.indexOf('#');
+  const beforeHash = hashAt >= 0 ? baseUrl.slice(0, hashAt) : baseUrl;
+  const hash = hashAt >= 0 ? baseUrl.slice(hashAt) : fragment;
+  const url = opts.chrome === true
+    ? beforeHash + hash
+    : beforeHash + (beforeHash.includes('?') ? '&' : '?') + 'chrome=0' + hash;
   const width = Number.isInteger(opts.width) && opts.width >= 200 ? opts.width : 640;
   const natural = Math.round((width * (r.rows * 1.2)) / (r.cols * 0.6));
+  const minDefaultHeight = opts.chrome === true ? 140 : 420;
   const height = Number.isInteger(opts.height) && opts.height >= 100
     ? opts.height
-    : Math.max(140, Math.min(900, natural));
+    : Math.max(minDefaultHeight, Math.min(900, natural));
   const title = sanitizeTitle(r.title || r.effect) || 'ttfx effect';
   return `<iframe src="${htmlAttr(url)}" title="${htmlAttr(title)}" width="${width}" height="${height}" loading="lazy" allow="fullscreen" style="border:0;max-width:100%"></iframe>`;
 }

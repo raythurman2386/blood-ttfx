@@ -9,7 +9,7 @@ test "escape_html escapes markup and preserves utf8" {
     assert escape_html("") == ""
 }
 
-test "frames blob has deterministic length-prefixed base64" {
+test "legacy frames blob has deterministic length-prefixed base64" {
     // 2-byte little-endian prefix 02 00 00 00 followed by "hi" -> "AgAAAGhp".
     let one: Vec<str> = ["hi"].to_vec()
     assert encode_frames_blob(one) == "AgAAAGhp"
@@ -17,7 +17,7 @@ test "frames blob has deterministic length-prefixed base64" {
     assert encode_frames_blob(empty.clone()) == ""
 }
 
-test "frames blob round trips empty, unicode, nul and ansi content" {
+test "legacy frames blob round trips empty, unicode, nul and ansi content" {
     let frames: Vec<str> = [
         "",
         "plain text\nsecond line",
@@ -50,6 +50,70 @@ test "frames blob round trips empty, unicode, nul and ansi content" {
     assert decode_frames_blob("AgAAAGhpAA==") is .None
 }
 
+test "compressed frames blob round trips with TTFXZ1 marker and shrinks data" {
+    let frames: Vec<str> = [
+        "",
+        "plain text\nsecond line",
+        "\x1b[38;2;255;144;72mhi\x1b[0m",
+        "λ 漢字 🚀",
+        "a\x00b",
+    ].to_vec()
+    let packed: str = encode_frames_blob_compressed(frames.clone())
+    // Base64 of the 6-byte marker "TTFXZ1" (bytes 54 54 46 58 5a 31) is "VFRGWFox".
+    assert packed.starts_with("VFRGWFox")
+    assert packed == encode_frames_blob_compressed(frames.clone())
+    match decode_frames_blob_compressed(packed) {
+        .Some(out) => {
+            assert out.len() == frames.len()
+            let i: u64 = 0u64
+            while i < frames.len() {
+                assert out[i] == frames[i]
+                i += 1u64
+            }
+        }
+        .None => assert false,
+    }
+    // Empty frame list round trips through the compressed format too.
+    let empty: Vec<str> = []
+    let empty_packed: str = encode_frames_blob_compressed(empty.clone())
+    assert empty_packed.starts_with("VFRGWFox")
+    match decode_frames_blob_compressed(empty_packed) {
+        .Some(out) => assert out.len() == 0u64,
+        .None => assert false,
+    }
+    // Standard RFC 1950 zlib stream for empty bytes: marker + 78 9c 03 00 00 00 00 01.
+    match decode_frames_blob_compressed("VFRGWFoxeJwDAAAAAAE=") {
+        .Some(out) => assert out.len() == 0u64,
+        .None => assert false,
+    }
+    // Repetitive frames compress dramatically smaller than the raw legacy blob.
+    let repeated: Vec<str> = []
+    let i: u64 = 0u64
+    while i < 24u64 {
+        repeated.push("\x1b[38;2;76;194;255mblood-ttfx frame payload repeated line 0123456789abcdef\x1b[0m\n".clone())
+        i += 1u64
+    }
+    let raw_blob: str = encode_frames_blob(repeated.clone())
+    let compressed_blob: str = encode_frames_blob_compressed(repeated.clone())
+    assert compressed_blob.len() * 2u64 < raw_blob.len()
+    match decode_frames_blob_compressed(compressed_blob) {
+        .Some(out) => {
+            assert out.len() == repeated.len()
+            assert out[0] == repeated[0]
+            assert out[out.len() - 1u64] == repeated[out.len() - 1u64]
+        }
+        .None => assert false,
+    }
+    // Malformed base64, legacy raw blobs, wrong markers, bad checksums, truncation and trailing
+    // garbage are rejected.
+    assert decode_frames_blob_compressed("!!!not-base64!!!") is .None
+    assert decode_frames_blob_compressed("") is .None
+    assert decode_frames_blob_compressed(encode_frames_blob(["hi"].to_vec())) is .None
+    assert decode_frames_blob_compressed("VFRGWFoxeJwDAAAAAAI=") is .None
+    assert decode_frames_blob_compressed("VFRGWFoxeJwDAAAAAAFB") is .None
+    assert decode_frames_blob_compressed("VFRGWFoxeJwD") is .None
+}
+
 test "export html is standalone and escapes title" {
     let frames: Vec<str> = ["\x1b[31mred\x1b[0m", "plain-frame-marker"].to_vec()
     let html: str = export_html("Demo <&> \"clip\" 'q'", 30i64, 80i64, 24i64, frames.clone())
@@ -66,10 +130,24 @@ test "export html is standalone and escapes title" {
     assert html.contains("id=\"ttfx-data\" type=\"application/octet-stream\"")
     assert html.contains("TextDecoder")
     assert html.contains("atob")
+    assert html.contains("DecompressionStream")
+    assert html.contains("new DecompressionStream(\"deflate\")")
+    assert html.contains("decodeFramesAsync")
     // Frame bytes only appear base64-encoded, never raw.
     assert !html.contains("plain-frame-marker")
     assert !html.contains("\x1b[31mred")
-    assert html.contains(encode_frames_blob(frames))
+    let compressed_blob: str = encode_frames_blob_compressed(frames.clone())
+    assert compressed_blob.starts_with("VFRGWFox")
+    assert html.contains(compressed_blob)
+    assert !html.contains(encode_frames_blob(frames))
+    match decode_frames_blob_compressed(compressed_blob) {
+        .Some(out) => {
+            assert out.len() == 2u64
+            assert out[0] == "\x1b[31mred\x1b[0m"
+            assert out[1] == "plain-frame-marker"
+        }
+        .None => assert false,
+    }
     // No external resources: no src/href/url()/import/@font-face.
     assert !html.contains("<link")
     assert !html.contains("src=\"http")
@@ -88,10 +166,27 @@ test "export html does not inject frame or title payloads as html" {
     // Only the exporter's own script tags exist.
     assert std.text.count(html, "<script") == 2u64
     assert std.text.count(html, "</script>") == 2u64
-    // Frame content is embedded strictly as base64 of the packed blob.
-    let blob: str = encode_frames_blob(["</script><script>alert(1)</script><img src=x onerror=alert(2)>"].to_vec())
+    // Frame content is embedded strictly as base64 of the compressed packed blob.
+    let blob: str = encode_frames_blob_compressed(["</script><script>alert(1)</script><img src=x onerror=alert(2)>"].to_vec())
+    assert blob.starts_with("VFRGWFox")
     let needle: str = "<script id=\"ttfx-data\" type=\"application/octet-stream\">$blob</script>"
     assert html.contains(needle)
+    assert decode_frames_blob_compressed(blob).is_some()
+}
+
+test "export html compresses repeated frames payload" {
+    let frames: Vec<str> = []
+    let i: u64 = 0u64
+    while i < 256u64 {
+        frames.push("row 001  \x1b[38;2;255;144;72mcompressed-frame-content\x1b[0m  repeated payload\n".clone())
+        i += 1u64
+    }
+    let html: str = export_html("Compressed", 60i64, 80i64, 24i64, frames.clone())
+    let raw_blob: str = encode_frames_blob(frames.clone())
+    let compressed_blob: str = encode_frames_blob_compressed(frames)
+    assert html.contains(compressed_blob)
+    assert !html.contains(raw_blob)
+    assert html.len() < raw_blob.len()
 }
 
 test "export html handles bad fps and dimensions and empty frames" {
@@ -100,7 +195,10 @@ test "export html handles bad fps and dimensions and empty frames" {
     assert html.contains("data-fps=\"60\" data-width=\"80\" data-height=\"24\"")
     assert html.contains("60 FPS")
     assert html.contains("80 × 24")
-    assert html.contains("<script id=\"ttfx-data\" type=\"application/octet-stream\"></script>")
+    let empty_blob: str = encode_frames_blob_compressed(empty.clone())
+    assert empty_blob.starts_with("VFRGWFox")
+    assert html.contains("<script id=\"ttfx-data\" type=\"application/octet-stream\">$empty_blob</script>")
+    assert decode_frames_blob_compressed(empty_blob).is_some()
     assert !html.contains("data-fps=\"undefined\"")
     assert !html.contains("NaN FPS")
     let negative_fps: str = export_html("Neg", -30i64, 120i64, 40i64, empty.clone())

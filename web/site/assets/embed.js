@@ -10,11 +10,13 @@ import {
 } from './player.js';
 import { loadEngine } from './engine.js';
 import {
-  $, cleanLabel, watchReducedMotion, copyText, downloadBlob, downloadText, basenameForFile,
+  $, cleanLabel, loadJson, watchReducedMotion, copyText, downloadBlob, downloadText, basenameForFile,
 } from './ui.js';
 
 // A recipe lives in the URL fragment: changing it in the same tab is a new embed.
-window.addEventListener('hashchange', () => { window.location.reload(); });
+window.addEventListener('hashchange', () => {
+  if (location.hash && location.hash.indexOf('#r=') === 0) window.location.reload();
+});
 
 const els = {};
 
@@ -27,11 +29,11 @@ function cache() {
   ]) els[id] = document.getElementById(id);
 }
 
-function showFatal(message) {
+function showFatal(message, title = 'ttfx embed — invalid recipe') {
   if (els['embed-error-msg']) els['embed-error-msg'].textContent = message;
   if (els['embed-error']) els['embed-error'].hidden = false;
   if (els['embed-player']) els['embed-player'].hidden = true;
-  document.title = 'ttfx embed — invalid recipe';
+  document.title = title;
 }
 
 function setStatus(text) {
@@ -54,7 +56,10 @@ async function main() {
   cache();
   const params = new URLSearchParams(location.search);
   if (params.get('chrome') === '0') document.body.classList.add('no-chrome');
-  if (params.get('bg') === 'transparent') document.body.classList.add('bg-transparent');
+  if (params.get('bg') === 'transparent') {
+    document.documentElement.classList.add('bg-transparent');
+    document.body.classList.add('bg-transparent');
+  }
 
   const loopParam = params.get('loop') === '1';
   const autoplayParam = params.get('autoplay') !== '0';
@@ -78,6 +83,22 @@ async function main() {
     return;
   }
 
+  let knownEffects = null;
+  try {
+    const manifest = await loadJson('data/effects.json');
+    const list = Array.isArray(manifest && manifest.effects) ? manifest.effects : [];
+    knownEffects = new Set(list.map((fx) => fx && fx.id).filter((id) => typeof id === 'string'));
+  } catch {
+    knownEffects = null; // fall back to the engine's own validation if the manifest is unavailable
+  }
+  if (knownEffects && !knownEffects.has(recipe.effect)) {
+    showFatal(
+      `unknown effect “${cleanLabel(recipe.effect, 40)}” — this recipe references an effect that is not available in this build.`,
+      'ttfx embed — unknown effect',
+    );
+    return;
+  }
+
   const title = cleanLabel(recipe.title || recipe.effect, 120);
   const effect = cleanLabel(recipe.effect, 40);
   document.title = `${title} — ttfx embed`;
@@ -91,7 +112,7 @@ async function main() {
   pill.className = 'pill pill-origin';
   pill.textContent = effect;
   meta.appendChild(pill);
-  meta.appendChild(document.createTextNode(`seed ${recipe.seed} · ${recipe.cols} × ${recipe.rows} · ${recipe.fps} fps`));
+  meta.appendChild(document.createTextNode(` seed ${recipe.seed} · ${recipe.cols} × ${recipe.rows} · ${recipe.fps} fps`));
 
   const screen = els['embed-screen'];
   const term = els['embed-term'];
@@ -137,21 +158,48 @@ async function main() {
     onState(stateName) {
       const total = player.total;
       const playing = stateName === 'playing';
-      els['embed-play'].disabled = total === 0;
-      els['embed-restart'].disabled = total === 0;
-      els['embed-play'].textContent = playing ? 'pause' : 'play';
+      const single = total === 1;
+      els['embed-play'].disabled = total === 0 || single;
+      els['embed-restart'].disabled = total <= 1;
+      els['embed-play'].textContent = playing ? 'pause' : (single ? 'still' : 'play');
       els['embed-play'].setAttribute('aria-pressed', playing ? 'true' : 'false');
       if (stateName === 'playing') setStatus(`playing · ${total} frames`);
       else if (stateName === 'done') setStatus(`played to the end · ${total} frames — press play to replay`);
       else if (stateName === 'paused') setStatus(`paused at frame ${player.index + 1} / ${total}`);
-      else if (stateName === 'still') setStatus('1 frame');
+      else if (stateName === 'still') setStatus('1 frame · still');
       else setStatus('no frames');
     },
   });
 
+  function updateFullscreenUi() {
+    const btn = els['embed-fullscreen'];
+    if (!btn) return;
+    const supported = typeof document.documentElement.requestFullscreen === 'function' && document.fullscreenEnabled !== false;
+    if (!supported) {
+      btn.disabled = true;
+      btn.setAttribute('aria-pressed', 'false');
+      btn.title = 'fullscreen is not available in this browser';
+      return;
+    }
+    const active = document.fullscreenElement === els['embed-root'];
+    btn.disabled = false;
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    btn.textContent = active ? 'exit fullscreen' : 'fullscreen';
+    btn.title = active ? 'exit fullscreen (f)' : 'toggle fullscreen (f)';
+  }
+
+  async function toggleEmbedFullscreen() {
+    await toggleFullscreen(els['embed-root']);
+    updateFullscreenUi();
+  }
+
+  updateFullscreenUi();
+  document.addEventListener('fullscreenchange', updateFullscreenUi);
+  document.addEventListener('fullscreenerror', updateFullscreenUi);
+
   bindPlayerShortcuts(player, {
     scope: els['embed-root'],
-    fullscreen: () => toggleFullscreen(els['embed-root']),
+    fullscreen: () => { void toggleEmbedFullscreen(); },
   });
   observeVisibility(screen, (isVisible) => {
     visible = isVisible;
@@ -159,7 +207,7 @@ async function main() {
   });
 
   els['embed-play'].addEventListener('click', () => {
-    if (player.total === 0) return;
+    if (player.total <= 1) return;
     player.toggle();
   });
   els['embed-restart'].addEventListener('click', () => {
@@ -171,7 +219,7 @@ async function main() {
     const s = parseFloat(els['embed-speed'].value);
     player.setSpeed(Number.isFinite(s) && s > 0 ? s : 1);
   });
-  els['embed-fullscreen'].addEventListener('click', () => toggleFullscreen(els['embed-root']));
+  els['embed-fullscreen'].addEventListener('click', () => { void toggleEmbedFullscreen(); });
 
   async function ensureEngine() {
     engine = engine || await loadEngine();
@@ -240,7 +288,9 @@ async function main() {
       startAt: motionOk ? 'first' : 'last',
       autoplay,
     });
-    if (!motionOk) {
+    if (frames.length === 1) {
+      setStatus('1 frame · still');
+    } else if (!motionOk) {
       setStatus(`final frame of ${frames.length} — press play to animate`);
     } else if (!autoplay) {
       setStatus(`ready · ${frames.length} frames — press play`);

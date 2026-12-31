@@ -208,15 +208,16 @@ async function main() {
     onState(stateName) {
       const total = player.total;
       const playing = stateName === 'playing';
-      playBtn.disabled = total === 0;
       const hasFrames = total > 0 && renderedKey === recipeKey(sampleRecipe);
-      playBtn.textContent = playing ? 'pause' : (hasFrames ? 'play' : 'play sample');
+      const single = hasFrames && total === 1;
+      playBtn.disabled = total === 0 || single;
+      playBtn.textContent = playing ? 'pause' : (single ? 'still' : (hasFrames ? 'play' : 'play sample'));
       playBtn.setAttribute('aria-pressed', playing ? 'true' : 'false');
-      restartBtn.disabled = total === 0;
+      restartBtn.disabled = total <= 1;
       if (stateName === 'playing') setStatus(`playing · ${total} frames`);
       else if (stateName === 'done') setStatus(`played to the end · ${total} frames — press play to replay`);
       else if (stateName === 'paused') setStatus(`paused at frame ${player.index + 1} / ${total}`);
-      else if (stateName === 'still') setStatus('1 frame');
+      else if (stateName === 'still') setStatus('1 frame · still');
       else if (stateName === 'empty') setStatus('source preview · press play sample to render');
     },
   });
@@ -230,6 +231,10 @@ async function main() {
 
   function setStatus(text) {
     statusEl.textContent = text;
+  }
+
+  function finalStatus(total) {
+    return total === 1 ? '1 frame · still' : `final frame of ${total} — press play to animate`;
   }
 
   function setSampleError(msg) {
@@ -308,13 +313,17 @@ async function main() {
       if (opts.mode === 'final') {
         player.setFrames(frames, { fps: recipe.fps, startAt: 'last', autoplay: false });
         player.showFinal();
-        setStatus(`final frame of ${frames.length} — press play to animate`);
-        playBtn.textContent = 'play';
+        setStatus(finalStatus(frames.length));
+        if (frames.length > 1) playBtn.textContent = 'play';
       } else {
         player.setFrames(frames, { fps: recipe.fps, startAt: 'first', autoplay: true });
         if (!player.playing) {
-          player.showFinal();
-          setStatus(`final frame of ${frames.length} — press play to animate`);
+          if (frames.length === 1) {
+            setStatus('1 frame · still');
+          } else {
+            player.showFinal();
+            setStatus(finalStatus(frames.length));
+          }
         }
       }
     } catch (err) {
@@ -342,7 +351,7 @@ async function main() {
     const key = recipeKey(sampleRecipe);
     if (renderedKey === key && player.total > 0) {
       player.showFinal();
-      setStatus(`final frame of ${player.total} — press play to animate`);
+      setStatus(finalStatus(player.total));
       return;
     }
     await renderAndMaybePlay(sampleRecipe, { mode: 'final' });

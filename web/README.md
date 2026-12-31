@@ -65,7 +65,7 @@ secure context.
 | --- | --- |
 | `index.html` | **Explore** — brand hero, featured Ravenwood × ttfx showcase (text poster, click-to-play once), curated gallery (15 items from `data/gallery.json`) with search + effect/tag filters and a single live card at a time, 39-effect catalog, how-it-works/credits. |
 | `play.html` | **Generate / playground** — studio header, gallery quick looks + surprise me, effect picker grouped by origin, richer preset cards, text/title/seed/run controls, shell-like extra flags, ASCII-art banner toolbar (`auto`/`block`/`classic`/`compact`/`mini`, `bannerize`, auto-art-on-paste, provenance status), live wasm terminal preview (play/pause/restart/loop/speed/scrub/frame counter), fullscreen expand, live `#r=` permalink, CLI strip, embed snippet, downloads (`.ttfx`, `.html`, recipe `.json`), validation and render errors. Supports `?effect=<id>` and `#r=<recipe>`. |
-| `embed.html` | **View / Share** — chrome-free player reading `#r=<recipe>` (or `?r=<payload>`). Query flags: `chrome=0` (hide title/footer chrome), `autoplay=0`, `loop=1`, `speed=0.5\|1\|2`, `bg=transparent`. Controls: play/pause, restart, loop, speed, fullscreen, copy final text, `.ttfx`/`.html` downloads, open in playground. Invalid/missing recipes show a friendly error card. |
+| `embed.html` | **View / Share** — chrome-free player reading `#r=<recipe>` (or `?r=<payload>`). Query flags: `chrome=0` (hide title/footer chrome; default embed snippets now use `chrome=0` with 640×420 for readable type), `autoplay=0`, `loop=1`, `speed=0.5\|1\|2`, `bg=transparent` (truly transparent root/frame/screen). Controls: play/pause, restart, loop, speed, fullscreen (stateful `aria-pressed`), copy final text, `.ttfx`/`.html` downloads, open in playground. Invalid/missing/unknown-effect recipes show the fatal error card. |
 | `effect.html?id=<effect>` | **Docs / demo** for one of the 39 effects: blurb, tags, origin, flags table, default run settings, presets (play in the sample panel, copy CLI, remix in playground), and an on-demand wasm sample (never autoplays on load). Missing `id` falls back to `highlight`; unknown ids warn and fall back. |
 | `data/effects.json` | Manifest: 39 effects (37 ttfx parity ports + `blooddrip` + `pulse`), defaults, 84 presets, flag hints; examples carry fitted banner art + `art: {source, style}` provenance. |
 | `data/gallery.json` | Featured Ravenwood (curated character art) + 15 curated gallery items with generated banner art + `art` metadata. |
@@ -114,8 +114,9 @@ banner_render(text, style, max_cols, max_rows) -> BannerResult {
   byte buffer); JS adapter `engine.banner(text, { style, maxCols, maxRows })`.
 - Data/example regeneration: `node tools/webgen/bannerize_examples.mjs` (add `--check`) uses
   the real WASM generator with caps `76×12`; 39 defaults + 84 presets + 15 gallery items are
-  generated (113 `block`, 2 `compact`, 23 `mini`, max 76×11), while featured Ravenwood stays
-  curated. Font tables regenerate with `python3 tools/webgen/gen_banner_fonts.py` (`--check`).
+  generated as unique **block** art (138/138, max 75×11, 138 unique sources/texts), while
+  featured Ravenwood stays curated. Font tables regenerate with
+  `python3 tools/webgen/gen_banner_fonts.py` (`--check`).
 - Recipe schema v1 optional `art: {source, style}` stores provenance while `text` stays the
   engine input (so CLI/embed/frames stay deterministic and backward compatible; recipes
   without `art` encode byte-identically). Playground banner toolbar: bannerize button,
@@ -124,7 +125,19 @@ banner_render(text, style, max_cols, max_rows) -> BannerResult {
   visual lines for plain/curated art, ≤120 for generated art; native scroll only beyond).
 - Validator/CI: `validate_manifest.py` checks `art` shape/presence; `verify_web.sh` and CI
   check font freshness, example idempotence, 139-case WASM/native parity, recipe
-  round-trips/sizes (max fragment 785 chars), and site tests.
+  round-trips/sizes (generated max 637 chars, featured 785), and site tests.
+
+### Standalone HTML export compression
+
+`ttfx export` / `engine.exportHtml` packs frames, zlib-compresses them, prefixes the
+`TTFXZ1` marker and embeds standard base64 in the non-executing octet-stream script. The
+inline player decodes asynchronously with `DecompressionStream("deflate")` (Chrome/Firefox/
+Safari 16.4+), retains legacy raw-blob playback, caps inflate at 128 MiB and shows a readable
+fallback on corrupt data or missing support. Across all 139 examples total HTML size dropped
+~95% (median 3.69 MB → 158 KB; `matrix/default` 42.9 MB → 2.57 MB; max 4.42 MB);
+`.ttfx` output is byte-identical. New core helpers:
+`encode_frames_blob_compressed` / `decode_frames_blob_compressed`; old
+`encode_frames_blob` / `decode_frames_blob` retain their contract.
 
 ## Pure Blood core / thin JS boundary
 
@@ -196,7 +209,7 @@ printf %s 'hello\nworld' | ttfx --seed 42 --canvas-width 80 --canvas-height 24 -
 ### Embed snippet
 
 ```html
-<iframe src="https://host/path/embed.html#r=1z.…" title="Ravenwood × ttfx" width="640" height="384" loading="lazy" allow="fullscreen" style="border:0;max-width:100%"></iframe>
+<iframe src="https://host/path/embed.html?chrome=0#r=1z.…" title="Ravenwood × ttfx" width="640" height="420" loading="lazy" allow="fullscreen" style="border:0;max-width:100%"></iframe>
 ```
 
 The snippet's `embed.html` URL is resolved relative to the playground URL, the title is
@@ -218,10 +231,15 @@ HTML-attribute escaped, and the height follows the canvas cell aspect ratio.
   frame), `role="alert"` validation errors with `aria-invalid` on the offending field, the
   animation `<pre>` is `aria-hidden` while a hidden semantic final-text region carries the
   readable output, and `<noscript>` fallbacks point at data/manifest.
-- **Visual:** visible 2 px focus rings, AA-contrast palette, terminal text fits the preview
-  pane by container-query scaling (no inner scrollbars; ~5.4 px floor for 80 columns at
-  320 px), 320 px reflow without page-level horizontal scroll, dark-only `color-scheme` with
-  `prefers-contrast` and `forced-colors` overrides, print rules.
+- **Visual:** visible 2 px focus rings, AA-contrast palette (metadata/placeholders/footer ≥
+  4.5:1), terminal text fits the preview pane by container-query scaling with no artificial
+  font floor (no clipping/scrollbars at 20–240 cols × 320–1440 px; 80 cols ≈ 6.8 px @390 /
+  5.4 px @320), 320 px reflow without page-level horizontal scroll, dark-only `color-scheme`
+  with `prefers-contrast` and `forced-colors` overrides, print rules, coarse-pointer 44 px
+  touch targets. Direct `?effect=`/`#r=` playground loads hide quick looks on phones so the
+  preview stays near the top; terminal `bg=transparent` is honored for embeds; fullscreen
+  state is reflected with `aria-pressed`; single-frame `pulse` cards/buttons report `1 frame
+  · still`; Explore retry/offscreen pause states are handled safely.
 - **XSS/ANSI:** user text/options/titles/frames are data only. No `innerHTML`, `outerHTML`,
   `insertAdjacentHTML`, `document.write`, `eval`, `new Function` or storage APIs in site JS.
   Frames are parsed by `sgr.js` (SGR subset only; OSC 8/52, DCS, APC, PM, other CSI, C0/C1 and
@@ -256,11 +274,10 @@ HTML-attribute escaped, and the height follows the canvas cell aspect ratio.
 - optional real wasm bridge smoke test when `assets/ttfx_web.wasm` + `ttfx-bridge.js` exist
   (`REQUIRE_BRIDGE=1` makes failures fatal).
 
-Suite sizes: **127 Blood tests**, **12 bridge/Node tests**, **28 site tests**, **139/139**
+Suite sizes: **129 Blood tests**, **12 bridge/Node tests**, **29 site tests**, **139/139**
 manifest WASM-vs-native parity cases, **139/139** validator `--run` cases. Font tables must
 match `gen_banner_fonts.py --check`; example JSON must match
-`bannerize_examples.mjs --check`. WASM: 1,993,016 B raw / 680,692 B gzip, zero imports
-(+74,575 B raw / +17,232 B gzip for the banner export).
+`bannerize_examples.mjs --check`. WASM: 1,997,681 B raw / 682,023 B gzip, zero imports.
 
 `tools/web/serve.py` is a stdlib-only threaded static server bound to `127.0.0.1` with
 `application/wasm`, JS/JSON/CSS MIME types, `Cache-Control: no-store`, `nosniff`, and

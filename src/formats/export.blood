@@ -4,10 +4,12 @@
 ///
 /// The output is a single self-contained UTF-8 HTML document: no external CSS, JS, fonts or
 /// network requests. Frames are packed as length-prefixed UTF-8 (4-byte little-endian length
-/// followed by the frame's UTF-8 bytes) and embedded as RFC 4648 base64 inside a non-executing
+/// followed by the frame's UTF-8 bytes), compressed as an RFC 1950 zlib stream prefixed by the
+/// 6-byte marker `TTFXZ1`, and embedded as RFC 4648 base64 inside a non-executing
 /// `application/octet-stream` script element, so frame contents can never be parsed as HTML.
-/// The inline player decodes the blob with `atob` + `TextDecoder`, parses the ANSI SGR subset
-/// used by ttfx frames and renders runs into a `<pre>` using text nodes only.
+/// The inline player decodes the blob with `atob`, `DecompressionStream("deflate")` and
+/// `TextDecoder` (falling back to the legacy uncompressed blob format), parses the ANSI SGR
+/// subset used by ttfx frames and renders runs into a `<pre>` using text nodes only.
 namespace ttfx
 
 /// Escape text for HTML text and double/single-quoted attribute contexts.
@@ -43,33 +45,24 @@ pub fn escape_html(s: str) -> str {
 }
 
 /// Pack `frames` into length-prefixed UTF-8 bytes (u32 little-endian length + frame bytes per
-/// frame) and return the standard padded base64 of that blob.
-pub fn encode_frames_blob(frames: Vec<str>) -> str {
-    let blob: buf<u8> = std.buf.new<u8>()
+/// frame).
+priv fn pack_frames_bytes(frames: Vec<str>) -> Vec<u8> {
+    let blob: Vec<u8> = []
     let i: u64 = 0u64
     while i < frames.len() {
         let frame: str = frames[i].clone()
-        std.buf.push_le(mut blob, frame.len(), 4u64)
-        std.buf.push_str(mut blob, frame)
+        let frame_bytes: [u8] = frame
+        blob.push_u32_le(frame_bytes.len.to_u32())
+        blob.push_bytes(frame_bytes)
         i += 1u64
     }
-    let n: u64 = std.buf.len(blob)
-    let bytes: [u8] = std.buf.slice_u8(blob, 0u64, n)
-    std.enc.base64_str(bytes, std.enc.Base64.Standard)
+    blob
 }
 
-/// Inverse of [[encode_frames_blob]]: strict base64 decode, length-prefix walk and strict UTF-8
-/// validation. Returns `.None` for malformed base64, truncated/corrupt length prefixes or
-/// invalid UTF-8.
-pub fn decode_frames_blob(encoded: str) -> Option<Vec<str>> {
-    let raw_input: [u8] = encoded
-    let decoded: Vec<u8> = try {
-        std.enc.base64_decode_vec(raw_input, std.enc.Base64.Standard)?
-    } catch {
-        _ => return .None
-    }
-    let raw: [u8] = decoded
-    let total: u64 = decoded.len()
+/// Unpack the length-prefixed UTF-8 frame table produced by [[pack_frames_bytes]]. Strict UTF-8
+/// validation and bounds checks; returns `.None` for truncated/corrupt prefixes or invalid UTF-8.
+priv fn unpack_frames_bytes(raw: [u8]) -> Option<Vec<str>> {
+    let total: u64 = raw.len
     let out: Vec<str> = []
     let p: u64 = 0u64
     while p + 4u64 <= total {
@@ -89,6 +82,84 @@ pub fn decode_frames_blob(encoded: str) -> Option<Vec<str>> {
     }
     if p != total { return .None }
     .Some(out)
+}
+
+const FRAMES_COMPRESSED_MAGIC: str = "TTFXZ1"
+const FRAMES_COMPRESSED_HEADER_BYTES: u64 = 6u64
+/// Upper bound on inflated frame-table bytes when decoding a compressed HTML blob (128 MiB, the
+/// same decoded-payload cap as `.ttfx` recordings).
+const MAX_FRAMES_BLOB_DECODED_BYTES: u64 = 134_217_728u64
+
+/// Pack `frames` into length-prefixed UTF-8 bytes (u32 little-endian length + frame bytes per
+/// frame) and return the standard padded base64 of that uncompressed legacy blob.
+pub fn encode_frames_blob(frames: Vec<str>) -> str {
+    let blob: Vec<u8> = pack_frames_bytes(frames)
+    let bytes: [u8] = blob.view_of()
+    std.enc.base64_str(bytes, std.enc.Base64.Standard)
+}
+
+/// Inverse of [[encode_frames_blob]]: strict base64 decode, length-prefix walk and strict UTF-8
+/// validation. Returns `.None` for malformed base64, truncated/corrupt length prefixes or
+/// invalid UTF-8.
+pub fn decode_frames_blob(encoded: str) -> Option<Vec<str>> {
+    let raw_input: [u8] = encoded
+    let decoded: Vec<u8> = try {
+        std.enc.base64_decode_vec(raw_input, std.enc.Base64.Standard)?
+    } catch {
+        _ => return .None
+    }
+    let raw: [u8] = decoded
+    unpack_frames_bytes(raw)
+}
+
+/// Pack and compress `frames`: the length-prefixed UTF-8 frame table is deflated as an RFC 1950
+/// zlib stream, prefixed with the 6-byte marker `TTFXZ1`, and returned as standard padded base64.
+/// Deterministic for identical frames; the marker distinguishes it from the legacy uncompressed
+/// [[encode_frames_blob]] payload.
+pub fn encode_frames_blob_compressed(frames: Vec<str>) -> str {
+    let raw: Vec<u8> = pack_frames_bytes(frames)
+    let payload: Vec<u8> = std.compress.deflate.deflate_zlib(raw.view_of())
+    let out: Vec<u8> = []
+    let magic: [u8] = FRAMES_COMPRESSED_MAGIC
+    out.push_bytes(magic)
+    out.push_bytes(payload.view_of())
+    let bytes: [u8] = out.view_of()
+    std.enc.base64_str(bytes, std.enc.Base64.Standard)
+}
+
+/// Inverse of [[encode_frames_blob_compressed]]: strict base64 decode, `TTFXZ1` marker check,
+/// capped RFC 1950 inflate (128 MiB output cap) and length-prefixed strict UTF-8 frame walk.
+/// Returns `.None` for malformed base64, a missing/wrong marker, corrupt/truncated/oversized
+/// zlib data, trailing garbage, bad length prefixes or invalid UTF-8.
+pub fn decode_frames_blob_compressed(encoded: str) -> Option<Vec<str>> {
+    let raw_input: [u8] = encoded
+    let decoded: Vec<u8> = try {
+        std.enc.base64_decode_vec(raw_input, std.enc.Base64.Standard)?
+    } catch {
+        _ => return .None
+    }
+    let raw: [u8] = decoded
+    let total: u64 = decoded.len()
+    if total < FRAMES_COMPRESSED_HEADER_BYTES { return .None }
+    if raw[0u64] != 0x54u8 || raw[1u64] != 0x54u8 || raw[2u64] != 0x46u8
+        || raw[3u64] != 0x58u8 || raw[4u64] != 0x5au8 || raw[5u64] != 0x31u8
+    {
+        return .None
+    }
+    let opts: std.compress.deflate.Options = std.compress.deflate.Options {
+        max_out: MAX_FRAMES_BLOB_DECODED_BYTES,
+    }
+    let inflated: Result<Vec<u8>, std.compress.deflate.Error> = try {
+        .Ok(std.compress.deflate.inflate_zlib(raw[FRAMES_COMPRESSED_HEADER_BYTES..total], opts)?)
+    } catch {
+        err => .Err(err)
+    }
+    let raw_frames: Vec<u8> = match inflated {
+        .Ok(v) => v,
+        .Err(_) => return .None,
+    }
+    let frame_bytes: [u8] = raw_frames.view_of()
+    unpack_frames_bytes(frame_bytes)
 }
 
 const HTML_DOC_TOP: str = r##"<!doctype html>
@@ -257,6 +328,8 @@ const PLAYER_SCRIPT: str = r##"(function () {
     "#000000", "#800000", "#008000", "#808000", "#000080", "#800080", "#008080", "#c0c0c0",
     "#808080", "#ff0000", "#00ff00", "#ffff00", "#0000ff", "#ff00ff", "#00ffff", "#ffffff"
   ];
+  var FRAMES_MAGIC = [0x54, 0x54, 0x46, 0x58, 0x5a, 0x31];
+  var MAX_FRAMES_BYTES = 134217728;
 
   function clampByte(v) {
     v = Number(v);
@@ -457,29 +530,125 @@ const PLAYER_SCRIPT: str = r##"(function () {
     return runs;
   }
 
-  function decodeFrames(b64) {
+  function decodeBase64(b64) {
     var bin;
     try {
       bin = atob(String(b64 || "").replace(/\s+/g, ""));
     } catch (e) {
-      return [];
+      return null;
     }
     var bytes = new Uint8Array(bin.length);
     for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+
+  function parsePackedFrames(bytes, strict) {
     var dec = new TextDecoder("utf-8");
     var frames = [];
     var p = 0;
     while (p + 4 <= bytes.length) {
       var len = (bytes[p] | (bytes[p + 1] << 8) | (bytes[p + 2] << 16) | (bytes[p + 3] << 24)) >>> 0;
       p += 4;
-      if (len > bytes.length - p) break;
+      if (len > bytes.length - p) {
+        if (strict) throw new Error("truncated frame length prefix");
+        break;
+      }
       frames.push(dec.decode(bytes.subarray(p, p + len)));
       p += len;
     }
+    if (strict && p !== bytes.length) throw new Error("trailing frame data");
     return frames;
   }
 
-  function init() {
+  function hasCompressedMagic(bytes) {
+    if (bytes.length < FRAMES_MAGIC.length) return false;
+    for (var i = 0; i < FRAMES_MAGIC.length; i++) {
+      if (bytes[i] !== FRAMES_MAGIC[i]) return false;
+    }
+    return true;
+  }
+
+  // Legacy uncompressed (raw length-prefixed) blob decoder, kept for API compatibility.
+  function decodeFrames(b64) {
+    var bytes = decodeBase64(b64);
+    if (!bytes) return [];
+    return parsePackedFrames(bytes, false);
+  }
+
+  async function inflateZlibCapped(bytes) {
+    if (typeof DecompressionStream !== "function") {
+      var unsupported = new Error("DecompressionStream is not supported by this browser");
+      unsupported.code = "unsupported";
+      throw unsupported;
+    }
+    var ds;
+    try {
+      ds = new DecompressionStream("deflate");
+    } catch (e) {
+      var unsupported2 = new Error("zlib decompression is not supported by this browser");
+      unsupported2.code = "unsupported";
+      throw unsupported2;
+    }
+    var writer = ds.writable.getWriter();
+    var writePromise = (async function () {
+      try {
+        await writer.write(bytes);
+        await writer.close();
+      } catch (e) {
+        // The read side surfaces malformed-stream errors.
+      }
+    })();
+    var reader = ds.readable.getReader();
+    var chunks = [];
+    var total = 0;
+    try {
+      for (;;) {
+        var part = await reader.read();
+        if (part.done) break;
+        var value = part.value;
+        total += value.length;
+        if (total > MAX_FRAMES_BYTES) {
+          try { await reader.cancel(); } catch (e) { /* ignore */ }
+          var tooBig = new Error("compressed recording expands beyond the size limit");
+          tooBig.code = "corrupt";
+          throw tooBig;
+        }
+        chunks.push(value);
+      }
+    } catch (err) {
+      if (err && err.code === "corrupt") throw err;
+      var corrupt = new Error("compressed recording data is corrupt");
+      corrupt.code = "corrupt";
+      throw corrupt;
+    } finally {
+      await writePromise;
+    }
+    var out = new Uint8Array(total);
+    var offset = 0;
+    for (var i = 0; i < chunks.length; i++) {
+      out.set(chunks[i], offset);
+      offset += chunks[i].length;
+    }
+    return out;
+  }
+
+  // Decode either the compressed `TTFXZ1` zlib blob or the legacy raw blob.
+  async function decodeFramesAsync(b64) {
+    var bytes = decodeBase64(b64);
+    if (!bytes) {
+      var bad = new Error("recording data is not valid base64");
+      bad.code = "corrupt";
+      throw bad;
+    }
+    if (hasCompressedMagic(bytes)) {
+      var payload = bytes.subarray(FRAMES_MAGIC.length);
+      var raw = await inflateZlibCapped(payload);
+      return parsePackedFrames(raw, true);
+    }
+    return parsePackedFrames(bytes, false);
+  }
+
+  async function init() {
     var root = document.getElementById("player");
     var term = document.getElementById("term");
     if (!root || !term) return;
@@ -500,7 +669,24 @@ const PLAYER_SCRIPT: str = r##"(function () {
     root.style.setProperty("--cols", String(cols));
     if (fpsInfo) fpsInfo.textContent = fps + " FPS";
     if (sizeInfo) sizeInfo.textContent = cols + " × " + rows;
-    var frames = decodeFrames(dataEl ? dataEl.textContent : "");
+    if (frameInfo) frameInfo.textContent = "Loading…";
+    if (playBtn) playBtn.disabled = true;
+    if (restartBtn) restartBtn.disabled = true;
+    term.textContent = "Loading recording…";
+    var frames;
+    try {
+      frames = await decodeFramesAsync(dataEl ? dataEl.textContent : "");
+    } catch (err) {
+      var message = "Could not load this recording (corrupt or unsupported data).";
+      if (err && err.code === "unsupported") {
+        message = "This browser cannot decompress this recording. Please use a newer browser with DecompressionStream support.";
+      }
+      if (frameInfo) frameInfo.textContent = "Unable to load recording";
+      term.textContent = message;
+      return;
+    }
+    if (playBtn) playBtn.disabled = false;
+    if (restartBtn) restartBtn.disabled = false;
     var total = frames.length;
     var cache = new Array(total);
     var idx = 0;
@@ -647,6 +833,7 @@ const PLAYER_SCRIPT: str = r##"(function () {
 
   var api = {
     decodeFrames: decodeFrames,
+    decodeFramesAsync: decodeFramesAsync,
     parseAnsi: parseAnsi,
     applySgr: applySgr,
     cssFor: cssFor,
@@ -654,14 +841,21 @@ const PLAYER_SCRIPT: str = r##"(function () {
   };
   if (typeof window !== "undefined") window.TTFXPlayer = api;
   if (typeof document === "undefined") return;
-  init();
+  init().catch(function () {
+    var term = document.getElementById("term");
+    var frameInfo = document.getElementById("frameInfo");
+    if (term) term.textContent = "Could not load this recording.";
+    if (frameInfo) frameInfo.textContent = "Unable to load recording";
+  });
 })();
 "##
 
 /// Export recorded ANSI terminal frames as a complete self-contained HTML player document.
 ///
 /// `fps <= 0` is treated as 60 FPS; non-positive `canvas_width`/`canvas_height` fall back to
-/// 80x24 for layout metadata. `title` is HTML-escaped; frames are embedded only as base64.
+/// 80x24 for layout metadata. `title` is HTML-escaped; frames are embedded only as base64 of the
+/// compressed (`TTFXZ1` + RFC 1950 zlib) frame table, never as raw HTML. The inline player
+/// inflates with `DecompressionStream("deflate")` and also accepts the legacy uncompressed blob.
 pub fn export_html(
     title: str,
     fps: i64,
@@ -673,7 +867,7 @@ pub fn export_html(
     let eff_w: i64 = if canvas_width > 0i64 { canvas_width } else { 80i64 }
     let eff_h: i64 = if canvas_height > 0i64 { canvas_height } else { 24i64 }
     let safe_title: str = escape_html(title)
-    let blob: str = encode_frames_blob(frames)
+    let blob: str = encode_frames_blob_compressed(frames)
     let out: str = ""
     out.push(HTML_DOC_TOP)
     out.push(safe_title)

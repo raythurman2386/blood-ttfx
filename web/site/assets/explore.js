@@ -139,6 +139,7 @@ export function setupFeatured(featured, reduced) {
     if (state === 'playing') statusEl.textContent = `playing once · ${player ? player.total : 0} frames`;
     else if (state === 'done') statusEl.textContent = 'played once — press play to replay';
     else if (state === 'paused' && !reduced.matches()) statusEl.textContent = 'paused';
+    else if (state === 'still') statusEl.textContent = '1 frame · still';
   }
 
   function showPoster() {
@@ -182,8 +183,19 @@ export function setupFeatured(featured, reduced) {
       });
       player.setVisible(visible);
       if (!motionOk) {
-        statusEl.textContent = `final frame of ${frames.length} — press play to animate`;
-        playBtn.textContent = 'play';
+        if (frames.length === 1) {
+          statusEl.textContent = '1 frame · still';
+          playBtn.textContent = 'still';
+          playBtn.disabled = true;
+        } else {
+          statusEl.textContent = `final frame of ${frames.length} — press play to animate`;
+          playBtn.textContent = 'play';
+        }
+        playBtn.setAttribute('aria-pressed', 'false');
+      } else if (frames.length === 1) {
+        statusEl.textContent = '1 frame · still';
+        playBtn.textContent = 'still';
+        playBtn.disabled = true;
         playBtn.setAttribute('aria-pressed', 'false');
       } else {
         statusEl.textContent = `rendered ${frames.length} frames — press play`;
@@ -283,10 +295,12 @@ export function setupGallery(items, reduced) {
     if (!active) return;
     const a = active;
     active = null;
+    if (a.token) a.token.cancelled = true;
     if (a.stopObserve) a.stopObserve();
     if (a.player) a.player.destroy();
     a.card.dataset.playing = 'false';
     a.screen.classList.remove('is-live');
+    a.btn.disabled = false;
     a.btn.textContent = 'play';
     a.btn.setAttribute('aria-pressed', 'false');
     a.btn.setAttribute('aria-label', `play preview: ${a.recipe.title}`);
@@ -405,14 +419,20 @@ export function setupGallery(items, reduced) {
   function updateCardButton(a, playing, label) {
     a.btn.textContent = label || (playing ? 'pause' : 'play');
     a.btn.setAttribute('aria-pressed', playing ? 'true' : 'false');
-    a.btn.setAttribute('aria-label', `${playing || label === 'pause' ? 'pause' : 'play'} preview: ${a.recipe.title}`);
+    const action = playing || label === 'pause' ? 'pause'
+      : label === 'replay' ? 'replay'
+        : label === 'retry' ? 'retry' : 'play';
+    a.btn.setAttribute('aria-label', `${action} preview: ${a.recipe.title}`);
   }
 
   async function toggleCard(item, recipe, nodes) {
-    // Clicking the active card toggles play/pause.
+    // Clicking the active card toggles play/pause; a failed active card retries cleanly.
     if (active && active.card === nodes.card) {
-      active.player.toggle();
-      return;
+      if (active.player) {
+        active.player.toggle();
+        return;
+      }
+      stopActive(true);
     }
     stopActive(true);
     const a = {
@@ -425,6 +445,8 @@ export function setupGallery(items, reduced) {
       player: null,
       frames: null,
       stopObserve: null,
+      offscreenPaused: false,
+      offscreenResume: false,
     };
     active = a;
     nodes.card.dataset.playing = 'true';
@@ -451,15 +473,31 @@ export function setupGallery(items, reduced) {
           if (player.playing) nodes.statusEl.textContent = `playing · frame ${idx + 1} / ${total}`;
         },
         onState: (state) => {
+          if (active !== a) return;
           if (state === 'playing') {
+            nodes.card.dataset.playing = 'true';
             updateCardButton(a, true);
             nodes.statusEl.textContent = `playing · ${frames.length} frames`;
           } else if (state === 'done') {
+            nodes.card.dataset.playing = 'false';
             updateCardButton(a, false, 'replay');
             nodes.statusEl.textContent = `played once · press play to replay`;
           } else if (state === 'paused') {
+            nodes.card.dataset.playing = 'false';
             updateCardButton(a, false);
-            if (!reduced.matches()) nodes.statusEl.textContent = `paused · frame ${player.index + 1} / ${frames.length}`;
+            if (!a.offscreenPaused) {
+              nodes.statusEl.textContent = reduced.matches()
+                ? 'final frame · press play to animate'
+                : `paused · frame ${player.index + 1} / ${frames.length}`;
+            }
+          } else if (state === 'still') {
+            nodes.card.dataset.playing = 'false';
+            updateCardButton(a, false);
+            nodes.statusEl.textContent = '1 frame · still';
+          } else if (state === 'empty') {
+            nodes.card.dataset.playing = 'false';
+            updateCardButton(a, false);
+            nodes.statusEl.textContent = '';
           }
         },
       });
@@ -474,21 +512,51 @@ export function setupGallery(items, reduced) {
       });
       if (!motionOk) {
         updateCardButton(a, false);
-        nodes.statusEl.textContent = 'final frame · press play to animate';
+        nodes.statusEl.textContent = frames.length === 1
+          ? '1 frame · still'
+          : 'final frame · press play to animate';
       }
       a.stopObserve = observeVisibility(nodes.screen, (visible) => {
-        if (!visible && a.player) {
+        if (!a.player) return;
+        if (!visible) {
           a.player.setVisible(false);
           if (a.player.playing) {
+            a.offscreenPaused = true;
+            a.offscreenResume = true;
             a.player.pause();
+            nodes.card.dataset.playing = 'false';
+            updateCardButton(a, false);
             nodes.statusEl.textContent = 'paused (offscreen)';
           }
-        } else if (visible && a.player) {
+        } else {
           a.player.setVisible(true);
+          if (a.offscreenPaused) {
+            a.offscreenPaused = false;
+            const shouldResume = a.offscreenResume && !reduced.matches();
+            a.offscreenResume = false;
+            if (shouldResume) {
+              a.player.play();
+            } else {
+              updateCardButton(a, false);
+              nodes.statusEl.textContent = reduced.matches()
+                ? 'final frame · press play to animate'
+                : `paused · frame ${a.player.index + 1} / ${frames.length}`;
+            }
+          }
         }
       });
     } catch (err) {
       if (token.cancelled || active !== a) return;
+      if (a.stopObserve) {
+        a.stopObserve();
+        a.stopObserve = null;
+      }
+      active = null;
+      nodes.pre.classList.add('term-thumb');
+      nodes.pre.classList.remove('term-poster');
+      nodes.pre.textContent = recipe.text;
+      nodes.pre.style.setProperty('--cols', String(recipe.cols));
+      nodes.pre.style.setProperty('--rows', String(recipe.rows));
       nodes.btn.disabled = false;
       updateCardButton(a, false, 'retry');
       nodes.statusEl.textContent = 'engine unavailable: ' + (err && err.message ? err.message : String(err));
@@ -525,8 +593,12 @@ export function setupGallery(items, reduced) {
   return {
     onReducedMotionChange(matches) {
       if (matches && active && active.player && active.player.playing) {
+        active.offscreenPaused = false;
+        active.offscreenResume = false;
         active.player.pause();
         active.player.showFinal();
+        active.card.dataset.playing = 'false';
+        updateCardButton(active, false);
         active.statusEl.textContent = `reduced motion enabled — final frame · ${active.frames.length} frames`;
       }
     },

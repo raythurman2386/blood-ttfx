@@ -13,25 +13,26 @@
     `standard`/`small`/`mini` (BSD-3-Clause). Font sources, licenses and `NOTICE` attribution
     live under `tools/webgen/fonts/`; regenerate tables with
     `python3 tools/webgen/gen_banner_fonts.py` (`--check`). ANSI Shadow is not vendored.
-  - 8 new Blood banner tests (**127 total**): golden outputs, wrapping/caps matrix,
-    scaling, unsupported chars, already-art, empty/invalid inputs, JSON round-trip.
+  - 8 new Blood banner tests (plus 2 compressed-export tests; **129 total**): golden outputs,
+    wrapping/caps matrix, scaling, unsupported chars, already-art, empty/invalid inputs,
+    JSON round-trip.
   - WASM bridge export `ttfx_web_banner` (`BannerRequest` JSON → `BannerResult` JSON, two-phase
     byte buffer) and JS adapter `engine.banner(text, {style, maxCols, maxRows})` (defaults
-    style `auto`, 76×12); zero-import wasm now 1,993,016 B raw / 680,692 B gzip (+74,575 raw /
-    +17,232 gzip). 3 new bridge tests (12 total).
+    style `auto`, 76×12); zero-import wasm currently 1,997,681 B raw / 682,023 B gzip. 3 new
+    bridge tests (12 total).
   - Recipe schema v1 optional `art: {source, style}` provenance metadata (canonical order
     after `flags`, byte-identical encoding when absent; source validation; `recipeToRequest`
     and CLI still use generated `text`). Playground ASCII-art toolbar: style picker
     (`auto`/`block`/`classic`/`compact`/`mini`), `bannerize` button, `auto-art on paste` for
     short single-line plain input, metadata loading/editing/status, automatic refit when
     cols/rows change while art metadata is intact, auto-growing textarea (no inner scroll up
-    to 64 visual lines plain / 120 generated), scaled-style status. 28 site tests.
+    to 64 visual lines plain / 120 generated), scaled-style status. 29 site tests.
   - Regenerated 39 defaults + 84 presets + 15 gallery items (138 total) via
-    `tools/webgen/bannerize_examples.mjs` (`--check` idempotent): 113 `block`, 2 `compact`,
-    23 `mini`, max 76×11; curated Ravenwood preserved; old ANSI Shadow Colorshift banner
-    replaced with vetted block `BLOOD` art; curated source overrides for decorative lines.
-    `validate_manifest.py` validates `art` schema/presence; recipe fragments remain ≤785
-    chars (avg ~504, max encoded <2 KB target); WASM corpus audit 139/139 render, total
+    `tools/webgen/bannerize_examples.mjs` (`--check` idempotent): **138/138 unique block
+    art**, max 75×11, 138 unique sources/texts, 66 deterministic curated overrides; curated
+    Ravenwood preserved; old ANSI Shadow Colorshift banner replaced with vetted block art.
+    `validate_manifest.py` validates `art` schema/presence; generated recipe fragments max
+    637 chars (featured 785; all under 2 KB target); WASM corpus audit 139/139 render, total
     1.68 s, worst 60.8 ms, max RSS 171 MB; 139/139 manifest/native parity.
   - Playground/gallery/effect recipes preserve art metadata and center generated art; gallery
     cards, quick looks, effect docs and embeds now show block/compact/mini art instead of
@@ -39,6 +40,39 @@
 - CI: updated workflow actions to Node 24 majors (`checkout@v7`, `setup-node@v7`,
   `upload-pages-artifact@v5`, `deploy-pages@v5`) after the initial PR merge; added a fast
   `web` and full `blood` CI job on GitHub-hosted `ubuntu-latest` runners.
+- Full-site audit fixes (shipped via review swarm):
+  - **Art/examples**: all 138 manifest/gallery examples are now bold block art with unique
+    curated source phrases (quick looks/gallery: `WAKE UP NEO`, `BLOOD MACHINE`, `STORM
+    FRONT`, `ACCESS GRANTED`, etc.); capped sources max 75×11; 66 deterministic curated
+    source/option overrides in `bannerize_examples.mjs`.
+  - **Fixed broken presets**: `laseretch/scanline` now uses `--etch-pattern algorithm`
+    (97 animated frames instead of 1 blank frame; flag hint clarified). `swarm` default/
+    red-swarm/ember tuned via `--swarm-size`/area ranges to complete naturally under the
+    3000-frame cap (1463 / 2097 / 1957 frames) with intact final art instead of corrupt
+    mid-assembly truncation.
+  - **Compressed HTML export**: standalone `ttfx export` / `exportHtml` now zlib-compresses
+    frames (`TTFXZ1` marker, base64 in octet-stream script); inline player decompresses via
+    `DecompressionStream("deflate")` asynchronously, keeps legacy raw-blob support, 128 MiB
+    inflate cap and readable fallback. Total export bytes dropped ~95% (median 3.69 MB →
+    158 KB; matrix/default 42.9 MB → 2.57 MB; max 4.42 MB); `.ttfx` unchanged. New helpers
+    `encode_frames_blob_compressed` / `decode_frames_blob_compressed`; 2 new export tests.
+  - **Explore**: single-frame `pulse` card no longer stuck on loading (`still` state
+    handled, status `1 frame · still`); failed-engine retry no longer throws; offscreen pause
+    auto-resumes on return (unless manually paused/reduced motion); reduced-motion copy fixed;
+    featured 320px clipping fixed by removing terminal font floor.
+  - **Playground**: autoplay intent separated from player state (loading pulse/done then a
+    quick look no longer stays paused); paste auto-art only when empty/whole selection;
+    art status deduped; copy-status cleared on valid edits; direct `?effect=`/`#r=` loads hide
+    quick looks on phones so preview is near top (`y371@390`, `y392@320`); fullscreen/preview
+    behavior kept; single-frame copy corrected.
+  - **Embed**: `?bg=transparent` truly transparent for html/body/frame/screen/bar/transport;
+    fullscreen button reflects `aria-pressed`/label and `fullscreenchange`; unknown-effect
+    recipes show fatal error card; default copied embed snippet uses `?chrome=0` at 640×420
+    (~10.5 px readable); single-frame copy fixed; coarse-pointer targets ≥44px.
+  - **Shared UI/a11y**: AA contrast fixed for `.ecard-meta`, `.preset-card-meta`,
+    `.foot-meta`, placeholders (6.16–6.40:1); terminal fit formula supports 20–240 cols at
+    320–1440 with no clipping/scrollbars; added missing `#presets-note`; coarse touch targets;
+    skip links focusable targets; contrast/touch audit items addressed. 29 site tests.
 
 ## Unreleased — 2026-12-30
 

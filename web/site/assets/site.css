@@ -268,7 +268,7 @@ textarea {
   font-size: .85rem;
   line-height: 1.45;
 }
-input::placeholder, textarea::placeholder { color: #6b6a65; opacity: 1; }
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 input:hover, select:hover, textarea:hover { border-color: #56544f; }
 input:focus-visible, select:focus-visible, textarea:focus-visible {
   outline: 2px solid var(--focus);
@@ -507,7 +507,7 @@ select { appearance: auto; }
 }
 @supports (font-size: 1cqw) {
   .term {
-    font-size: clamp(5px, calc(100cqw / (var(--cols, 80) * 0.62)), 17px);
+    font-size: min(calc(100cqw / (var(--cols, 80) * 0.62)), 17px);
   }
 }
 .term span[hidden] { display: none; }
@@ -803,7 +803,7 @@ select { appearance: auto; }
 .ecard-name { font-weight: 700; font-size: .95rem; letter-spacing: -0.005em; }
 .ecard-origin { font-size: .73rem; color: var(--muted); white-space: nowrap; }
 .ecard-blurb { color: var(--muted); font-size: .81rem; line-height: 1.5; overflow-wrap: anywhere; }
-.ecard-meta { color: #77756f; font-size: .73rem; margin-top: 2px; }
+.ecard-meta { color: var(--muted); font-size: .73rem; margin-top: 2px; }
 
 /* ---------- playground ---------- */
 
@@ -1125,7 +1125,7 @@ select { appearance: auto; }
 .preset-card-name { font-size: .78rem; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
 .preset-card[aria-pressed="true"] .preset-card-name { color: var(--red-text); }
 .preset-card-blurb { font-size: .69rem; color: var(--muted); line-height: 1.38; overflow-wrap: anywhere; }
-.preset-card-meta { font-size: .64rem; color: #77756f; letter-spacing: .04em; text-transform: uppercase; }
+.preset-card-meta { font-size: .64rem; color: var(--muted); letter-spacing: .04em; text-transform: uppercase; }
 .preset-card:focus-visible { outline-color: var(--focus); }
 
 .share-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
@@ -1191,8 +1191,14 @@ details[open] summary { margin-bottom: 10px; }
 /* ---------- embed ---------- */
 
 body.embed-body { background: var(--ink); min-height: 100vh; }
-body.embed-body.bg-transparent { background: transparent; }
 body.embed-body::before { display: none; }
+html.bg-transparent { background: transparent; }
+body.embed-body.bg-transparent { background: transparent; }
+html.bg-transparent .embed-root,
+html.bg-transparent .term-frame,
+html.bg-transparent .screen,
+html.bg-transparent .term-bar,
+html.bg-transparent .transport { background: transparent; }
 .embed-root {
   height: 100vh;
   height: 100dvh;
@@ -1334,6 +1340,7 @@ table.plain.flags-table td code { font-size: .95em; }
 code, .code-inline { font-family: var(--mono); font-size: .94em; }
 td code, .code-inline { color: #ffb3bd; overflow-wrap: anywhere; }
 
+.presets-note { color: var(--muted); font-size: .8rem; margin: 0 0 14px; }
 .preset-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
@@ -1392,7 +1399,7 @@ td code, .code-inline { color: #ffb3bd; overflow-wrap: anywhere; }
 }
 .foot-col { max-width: 60ch; min-width: 0; }
 .foot-col p { margin-bottom: .55em; overflow-wrap: anywhere; }
-.foot-meta { color: #77756f; font-size: .76rem; margin-top: 12px; }
+.foot-meta { color: var(--muted); font-size: .76rem; margin-top: 12px; }
 
 /* ---------- responsive ---------- */
 
@@ -1428,6 +1435,10 @@ td code, .code-inline { color: #ffb3bd; overflow-wrap: anywhere; }
   .foot-grid { grid-template-columns: minmax(0, 1fr); gap: 18px; }
   .play-head { display: block; }
   .play-head .lead { margin-top: 6px; }
+}
+
+@media (max-width: 700px) {
+  body.direct-load .quick-looks { display: none; }
 }
 
 @media (max-width: 640px) {
@@ -1554,8 +1565,13 @@ td code, .code-inline { color: #ffb3bd; overflow-wrap: anywhere; }
   .nav a { min-height: 44px; }
   .check, .inline-label { min-height: 44px; }
   input[type="text"], input[type="number"], input[type="search"], select { min-height: 44px; }
+  .inline-label select, .art-toolbar .inline-label select { min-height: 44px; }
+  input[type="range"], .transport input[type="range"] { height: 44px; }
   summary { min-height: 44px; }
-  .embed-foot .btn { min-height: 40px; }
+  .embed-root .transport .btn { min-height: 44px; }
+  .embed-foot .btn { min-height: 44px; }
+  .gcard-title a { display: inline-flex; align-items: center; min-height: 44px; }
+  .gcard-head > .pill { min-height: 44px; padding-inline: 12px; }
 }
 
 /* ---------- motion / contrast / forced colors / print ---------- */

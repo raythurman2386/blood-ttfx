@@ -29,11 +29,11 @@ Working foundation ported from ttfx's legacy engine (`TTFX_FX=0` reference):
 | Motion cartridges | `.ttfx` record/play with compression, validation, loop/repeat/hold/speed/alt-screen (`src/formats/recording.blood`) |
 | Screensaver runtime | Native `ttfx screensaver`: alt-screen, raw-mode any-key exit, key/signal cleanup, resize restart, hot reload, hold |
 | Screensaver controller | Native Blood `ttfx-screensaver` CLI (`host/screensaver/`): start/stop/status/restart/log, config parsing, process-group cleanup for the KDE Wayland setup |
-| HTML export | `ttfx export` standalone browser player with inline ANSI SGR renderer (`src/formats/export.blood`) |
+| HTML export | `ttfx export` standalone browser player with inline ANSI SGR renderer, compressed `TTFXZ1` frames (`DecompressionStream`) and legacy raw support (`src/formats/export.blood`) |
 | Web platform | Static Explore / Generate / Embed / effect-docs site over the pure-Blood WASM engine (`web/session/`, `web/wasm/`, `web/site/`): 39 effects, 84 presets, Ravenwood showcase, `#r=` recipe permalinks, `.ttfx`/HTML downloads, safe SGR renderer, no framework/CDN/accounts |
-| ASCII-art banners | Pure-Blood FIGlet-style banner generator (`src/formats/banner.blood`, vetted ANSI Regular/standard/small/mini glyph tables): auto-fit ladder, word wrap, short-input 2× scale, live playground `engine.banner` + `art` recipe metadata; all 138 gallery/preset/default examples regenerated as fitted art |
+| ASCII-art banners | Pure-Blood FIGlet-style banner generator (`src/formats/banner.blood`, vetted ANSI Regular/standard/small/mini glyph tables): auto-fit ladder, word wrap, short-input 2× scale, live playground `engine.banner` + `art` recipe metadata; all 138 gallery/preset/default examples are unique fitted **block** art |
 | Motion controls | `--speed`, `--plain` / `--reduced-motion`, `NO_COLOR`, `TERM=dumb`, `TTFX_REDUCED_MOTION` |
-| Blood tests | **127 pass** (`blood test .`; core/effects, banner, host, screensaver, web session and bridge) |
+| Blood tests | **129 pass** (`blood test .`; core/effects, banner, export, host, screensaver, web session and bridge) |
 | M0 layout/render parity | **112 / 112** golden cases byte-exact (`tools/parity/m0_check.sh`) |
 | Effect frame parity | **230 cases / 460 golden rows** byte-exact (`tools/parity/check.sh`; identical to both ttfx engines via `tools/parity/compare_ref.sh`) |
 | Non-parity stdout/stderr parity | **164 / 164 cases across all 37 effects** byte-exact stdout, stderr and `frames=N` vs both engines (`tools/parity/stdout_check.sh`) |
