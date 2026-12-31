@@ -63,6 +63,11 @@ Installed paths:
 
 ## Commands
 
+`ttfx-screensaver` is only the service controller. To run a single effect or the native
+terminal screensaver directly, use the effect CLI (`ttfx <effect> ...` or
+`ttfx screensaver -i FILE ...`); the repo build is `./target/ttfx-blood`, and
+`./tools/install-cli.sh` installs it as `ttfx` on PATH.
+
 ```sh
 ttfx-screensaver start     # show the screensaver now
 ttfx-screensaver stop      # close it if running

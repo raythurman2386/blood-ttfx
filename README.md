@@ -61,6 +61,10 @@ blood lint ttfx
 blood lint ttfx-cli
 blood build ttfx_cli.main --release --opt 3 --lto full -o target/ttfx-blood
 
+# Optional: install the effect CLI as `ttfx` on PATH (~/.local/bin/ttfx), so commands copied
+# from the web playground/effect pages work as-is (`--build` rebuilds it first):
+./tools/install-cli.sh
+
 printf 'Hello, World!\n' | ./target/ttfx-blood --seed 42 highlight
 printf 'Hello, World!\n' | ./target/ttfx-blood --seed 42 waves --wave-count 1
 ./target/ttfx-blood --help
@@ -75,6 +79,9 @@ printf 'Blood in the machine\n' | ./target/ttfx-blood --canvas-height 14 --ancho
 
 # Native full-screen screensaver (centered, hot-reloads -i file, any key exits)
 ./target/ttfx-blood screensaver -i logo.txt --hold 2
+# Note: `ttfx-screensaver start|stop|status|restart|log` is the KDE/Wayland *controller*
+# service CLI, not the effect runner. Use `ttfx <effect> ...` or `ttfx screensaver ...` for
+# terminal effects/screensaver; see docs/SCREENSAVER.md.
 
 # Browser platform: pure-Blood WASM engine + static Blood-ink site (see web/README.md)
 bash tools/web/build_wasm.sh             # rebuild web/site/assets/ttfx_web.wasm
