@@ -11,7 +11,7 @@ src/
   core/      low-level pure utilities (types, RNG, geometry, easing, graphics, hexterm)
   engine/    input preprocessing, model/state, stepping/rendering, parsers, particles/trees
   effects/   all 37 ttfx effects + original `blooddrip` + `pulse` example
-  formats/   `.ttfx` motion-cartridge codec, standalone HTML exporter, ASCII-art banner renderer + glyph tables
+  formats/   `.ttfx` codec, compressed standalone HTML exporter (TTFXZ1 + DecompressionStream), ASCII banner renderer + tables
   tests/     core, engine, format, Wave 0 and host-independent tests
 host/
   package.blood, src/   native CLI, run loop, TTY runtime, parsers, host tests

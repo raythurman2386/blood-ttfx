@@ -43,7 +43,7 @@
   </div>
 </header>
 
-<main id="main" class="wrap">
+<main id="main" class="wrap" tabindex="-1">
   <noscript>
     <p class="notice">javascript is required for the live wasm previews and the curated gallery. the raw effect manifest is at <a href="data/effects.json">data/effects.json</a>.</p>
   </noscript>
@@ -84,7 +84,7 @@
           <span class="frame-read" id="featured-frame">poster</span>
           <span class="status-line" id="featured-status" role="status" aria-live="polite"></span>
         </div>
-        <p class="post-fallback" id="featured-note">static source poster · play renders the real engine frames once (paused under reduced motion)</p>
+        <p class="post-fallback" id="featured-note">static poster · play renders real frames once; reduced motion starts on the final frame</p>
       </div>
       <pre class="sr-only" id="featured-semantic" aria-live="off"></pre>
       <div class="featured-foot">

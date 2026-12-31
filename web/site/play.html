@@ -34,7 +34,7 @@
   </div>
 </header>
 
-<main id="main" class="wrap">
+<main id="main" class="wrap" tabindex="-1">
   <div class="play-head">
     <p class="eyebrow"><b>$</b> ttfx --web</p>
     <h1>playground</h1>
@@ -151,7 +151,7 @@
           </div>
           <p class="hint art-status-line"><span id="art-status" role="status" aria-live="polite">plain text · bannerize to make ASCII art</span></p>
           <p class="hint" id="text-hint">plain text or ASCII art, preserved exactly. max 8192 UTF-8 bytes. existing ANSI colors are preserved by the engine.</p>
-          <p class="hint" id="art-hint">short single-line input can be bannerized; paste with auto-art converts immediately and loaded art refits when cols/rows change.</p>
+          <p class="hint" id="art-hint">short single-line input can be bannerized; auto-art on paste converts when the text area is empty or fully selected, and loaded art refits when cols/rows change.</p>
         </div>
         <div class="field">
           <label for="title-input">title <span class="muted">(optional)</span></label>

@@ -43,7 +43,7 @@
   </div>
 </header>
 
-<main id="main" class="wrap">
+<main id="main" class="wrap" tabindex="-1">
   <noscript>
     <p class="notice">javascript is required for the live wasm sample and preset links. the raw effect manifest is at <a href="data/effects.json">data/effects.json</a>.</p>
   </noscript>
@@ -126,6 +126,7 @@
         <p>curated recipes from the manifest. play one in the sample above, copy its CLI command, or open it in the playground.</p>
       </div>
     </div>
+    <p class="presets-note" id="presets-note"></p>
     <div id="preset-list" class="preset-grid"></div>
     <div class="alert" id="preset-error" role="alert" hidden></div>
   </section>

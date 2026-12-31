@@ -17,7 +17,7 @@
 </head>
 <body class="embed-body">
 <a class="skip-link" href="#embed-root">skip to player</a>
-<main class="embed-root" id="embed-root">
+<main class="embed-root" id="embed-root" tabindex="-1">
   <noscript>
     <p class="alert embed-error-card">javascript is required to play this embedded terminal text effect.</p>
   </noscript>
@@ -49,7 +49,7 @@
           </select>
         </label>
         <span class="frame-read" id="embed-frame">frame 0 / 0</span>
-        <button class="btn btn-sm" id="embed-fullscreen" type="button">fullscreen</button>
+        <button class="btn btn-sm" id="embed-fullscreen" type="button" aria-pressed="false" title="toggle fullscreen (f)">fullscreen</button>
       </div>
       <div class="transport" role="group" aria-label="player status">
         <span class="status-line" id="embed-status" role="status" aria-live="polite">loading…</span>

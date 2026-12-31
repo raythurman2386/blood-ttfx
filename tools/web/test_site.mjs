@@ -376,22 +376,26 @@ await test('tokenizeShell: shell-like quoting and errors', () => {
   assert.throws(() => tokenizeShell("--x 'trail\\"), (e) => e.code === 'flags');
 });
 
-await test('embedSnippet: URL resolution, size, escaping', async () => {
+await test('embedSnippet: URL resolution, size, chrome=0 default, escaping', async () => {
   const evilTitle = '"><script>alert(1)</script>&';
   const snippet = await embedSnippet({ ...base, title: evilTitle }, { baseUrl: 'https://example.org/app/play.html' });
   assert.ok(snippet.startsWith('<iframe '));
-  assert.ok(snippet.includes('src="https://example.org/app/embed.html#r='));
+  assert.ok(snippet.includes('src="https://example.org/app/embed.html?chrome=0#r='));
   assert.ok(snippet.includes('title="'));
   assert.equal(snippet.includes('<script>'), false);
   assert.ok(snippet.includes('&lt;script&gt;'));
   assert.ok(snippet.includes('width="640"'));
-  assert.ok(snippet.includes('height="384"'));
+  assert.ok(snippet.includes('height="420"'));
   assert.ok(snippet.includes('loading="lazy"'));
   assert.ok(snippet.includes('allow="fullscreen"'));
   const rel = await embedSnippet(base);
-  assert.ok(rel.includes('src="embed.html#r='));
+  assert.ok(rel.includes('src="embed.html?chrome=0#r='));
+  const chromed = await embedSnippet(base, { chrome: true });
+  assert.ok(chromed.includes('src="embed.html#r='));
+  assert.equal(chromed.includes('chrome=0'), false);
+  assert.ok(chromed.includes('height="384"'));
   const custom = await embedSnippet(base, { baseUrl: 'https://example.org/app/', width: 480, height: 200 });
-  assert.ok(custom.includes('src="https://example.org/app/embed.html#r='));
+  assert.ok(custom.includes('src="https://example.org/app/embed.html?chrome=0#r='));
   assert.ok(custom.includes('width="480"'));
   assert.ok(custom.includes('height="200"'));
 });
@@ -635,7 +639,7 @@ await test('static: data examples carry fitted art metadata and cap fit', () => 
   assert.equal(featured.id, 'ravenwood');
   assert.equal('art' in featured, false, 'curated featured keeps no generated art metadata');
   const colorshift = gallery.items.find((it) => it.id === 'colorshift-banner');
-  assert.ok(colorshift && colorshift.art && colorshift.art.source === 'BLOOD' && colorshift.art.style === 'block');
+  assert.ok(colorshift && colorshift.art && typeof colorshift.art.source === 'string' && colorshift.art.source.length > 0 && colorshift.art.style === 'block', 'Colorshift keeps block art metadata');
   assert.ok(colorshift.text.includes('██████'), 'Colorshift block art');
   assert.equal(/[╗╔╝╚║═]/.test(colorshift.text), false, 'Colorshift old ANSI Shadow art replaced');
 });
@@ -720,7 +724,7 @@ await test('static: HTML ids used by page scripts exist', () => {
   const scriptIds = {
     'assets/play.js': ['play-btn', 'restart-btn', 'frame-range', 'effect-sel', 'text-input', 'seed-input', 'copy-link', 'copy-cli', 'copy-embed', 'dl-ttfx', 'dl-html', 'dl-json', 'cli-out', 'embed-out', 'render-error', 'global-alert', 'art-style', 'art-apply', 'art-auto', 'art-status'],
     'assets/embed.js': ['embed-root', 'embed-play', 'embed-restart', 'embed-loop', 'embed-speed', 'embed-fullscreen', 'embed-copy-text', 'embed-dl-ttfx', 'embed-dl-html', 'embed-open', 'embed-error', 'embed-player', 'embed-term', 'embed-semantic'],
-    'assets/effect.js': ['effect-title', 'effect-blurb', 'effect-tags', 'flags-body', 'default-body', 'preset-list', 'sample-term', 'sample-play', 'sample-final', 'sample-restart', 'sample-screen', 'open-playground'],
+    'assets/effect.js': ['effect-title', 'effect-blurb', 'effect-tags', 'flags-body', 'default-body', 'preset-list', 'presets-note', 'sample-term', 'sample-play', 'sample-final', 'sample-restart', 'sample-screen', 'open-playground'],
   };
   const pages = { 'assets/play.js': 'play.html', 'assets/embed.js': 'embed.html', 'assets/effect.js': 'effect.html' };
   for (const [script, htmlFile] of Object.entries(pages)) {
@@ -810,6 +814,63 @@ await test('static: recipe CLI/download/embed wiring in play.js and reduced-moti
   const explore = read('assets/explore.js');
   assert.ok(explore.includes('toggleCard'));
   assert.ok(explore.includes('stopActive'));
+});
+
+await test('static: UX polish wiring (pulse still, retry, offscreen resume, autoplay intent, transparent, fullscreen, paste, contrast, touch)', () => {
+  const explore = read('assets/explore.js');
+  const play = read('assets/play.js');
+  const embed = read('assets/embed.js');
+  const effect = read('assets/effect.js');
+  const css = read('assets/site.css');
+  const indexHtml = read('index.html');
+  const effectHtml = read('effect.html');
+  const embedHtml = read('embed.html');
+  const playHtml = read('play.html');
+
+  // Explore: single-frame still state, retry guard/reset, offscreen auto-resume.
+  assert.ok(explore.includes("state === 'still'"), 'gallery handles still state');
+  assert.ok(explore.includes("'1 frame · still'"), 'single-frame status copy');
+  assert.ok(explore.includes('offscreenPaused') && explore.includes('shouldResume'), 'offscreen pause tracks resume');
+  assert.ok(explore.includes('if (active.player) {') && explore.includes('active = null;'), 'failed active card retry is guarded');
+  assert.ok(indexHtml.includes('reduced motion starts on the final frame'), 'featured reduced-motion note is accurate');
+  assert.equal(indexHtml.includes('paused under reduced motion'), false);
+  assert.ok(indexHtml.includes('<main id="main" class="wrap" tabindex="-1">'), 'skip-link target focusable on index');
+  assert.ok(playHtml.includes('tabindex="-1"') && effectHtml.includes('tabindex="-1"') && embedHtml.includes('tabindex="-1"'), 'skip-link targets focusable');
+
+  // Effect docs: presets note element + single-frame grammar.
+  assert.ok(effectHtml.includes('id="presets-note"'), 'effect.html has #presets-note');
+  assert.ok(effect.includes("'1 frame · still'") && effect.includes('finalStatus'), 'effect.js handles single frame copy');
+
+  // Playground: autoplay intent is not latched off by still/done, direct loads hide quick looks, paste guard, status dedupe, stale copy status.
+  assert.equal(play.includes('state.wantPlaying = playing'), false, 'onPlayerState must not latch wantPlaying from playback states');
+  assert.ok(play.includes('state.wantPlaying = true') && play.includes('state.wantPlaying = false'), 'explicit play/pause intent tracking');
+  assert.ok(play.includes("body.classList.add('direct-load')"), 'direct effect/hash loads mark body');
+  assert.ok(css.includes('body.direct-load .quick-looks'), 'quick looks collapse on direct mobile loads');
+  assert.ok(play.includes('coversAll'), 'paste auto-art uses selection guard');
+  assert.equal(play.includes('ev.shiftKey'), false, 'paste auto-art has no dead modifier check');
+  assert.ok(play.includes('selectionStart') && play.includes('selectionEnd'), 'paste guard checks selection');
+  assert.ok(play.includes('split(/;\\s*/)'), 'art status dedupes message bits');
+  assert.ok(play.includes('cannot continue:') && play.includes("refs['copy-status'].textContent = ''"), 'stale copy status clears');
+
+  // Embed: transparent mode on html, fullscreen state, known-effect validation, single-frame copy.
+  assert.ok(embed.includes("document.documentElement.classList.add('bg-transparent')"), 'transparent bg applies to html');
+  assert.ok(css.includes('html.bg-transparent') && css.includes('html.bg-transparent .term-frame') && css.includes('html.bg-transparent .screen'), 'transparent CSS overrides html/frame/screen');
+  assert.ok(embed.includes("addEventListener('fullscreenchange'") && embed.includes("btn.textContent = active ? 'exit fullscreen' : 'fullscreen'"), 'embed fullscreen state reflected');
+  assert.ok(embed.includes("loadJson('data/effects.json')") && embed.includes('knownEffects'), 'embed validates effect ids against manifest');
+  assert.ok(embed.includes("'1 frame · still'") && embed.includes('single ?'), 'embed single-frame copy/controls');
+
+  // CSS: no terminal floor clipping, contrast tokens, coarse touch targets.
+  assert.equal(/clamp\(5px/.test(css), false, 'no 5px terminal font floor');
+  assert.ok(css.includes('font-size: min(calc(100cqw / (var(--cols, 80) * 0.62)), 17px)'), 'terminal font scales down exactly');
+  assert.equal(/#77756f|#6b6a65/.test(css), false, 'failing muted contrast colors removed');
+  assert.ok(/\.ecard-meta\s*\{[^}]*color:\s*var\(--muted\)/.test(css), 'ecard-meta uses muted token');
+  assert.ok(/\.preset-card-meta\s*\{[^}]*color:\s*var\(--muted\)/.test(css), 'preset-card-meta uses muted token');
+  assert.ok(/\.foot-meta\s*\{[^}]*color:\s*var\(--muted\)/.test(css), 'foot-meta uses muted token');
+  assert.ok(/input::placeholder[^}]*color:\s*var\(--muted\)/.test(css), 'placeholder uses muted token');
+  assert.ok(css.includes('.embed-root .transport .btn { min-height: 44px; }'), 'embed transport coarse target');
+  assert.ok(css.includes('.inline-label select, .art-toolbar .inline-label select { min-height: 44px; }'), 'select coarse target');
+  assert.ok(css.includes('input[type="range"], .transport input[type="range"] { height: 44px; }'), 'range coarse target');
+  assert.ok(css.includes('.gcard-title a { display: inline-flex; align-items: center; min-height: 44px; }'), 'gallery title link coarse target');
 });
 
 // ---------------------------------------------------------------------------

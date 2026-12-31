@@ -11,7 +11,10 @@
 // The featured gallery entry (Ravenwood) is curated character art and is left
 // untouched.  Every other default, preset and gallery item is rendered from a
 // plain source phrase with `engine.banner(source, { style, maxCols, maxRows })`
-// (caps 76x12) and stores provenance as `art: { source, style }`.
+// (caps 76x12) and stores provenance as `art: { source, style }`.  Curated
+// source overrides below are authoritative (they win over stored provenance so
+// reruns apply revisions deterministically), and curated option overrides are
+// reapplied on every run.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,22 +32,137 @@ const MAX_ROWS = 12;
 const REQUEST_STYLES = ['auto', 'block', 'classic', 'compact', 'mini'];
 const ACTUAL_STYLES = ['block', 'classic', 'compact', 'mini'];
 
-// Small curated override map for decorative or awkward original strings.
-// Keys are stable case labels: "<effect>/default", "<effect>/<preset>",
-// "gallery/<item-id>".
+// Curated source overrides.  Keys are stable case labels:
+// "<effect>/default", "<effect>/<preset>", "gallery/<item-id>".  Every entry
+// here is chosen to fit bold `block` art within 76x12 and to keep the corpus
+// distinct: short semantic phrases replace weak mini/compact art, awkward
+// decorative strings, and preset/gallery repeats of their default phrase.
+// Curated sources are authoritative over existing `art.source` so reruns stay
+// deterministic and idempotent.
 const CURATED_SOURCES = new Map([
-  ['waves/default', 'BLOOD TIDE'],
-  ['waves/tide', 'BLOOD TIDE'],
-  ['waves/undertow', 'UNDERTOW'],
-  ['waves/diamond', 'DIAMOND'],
-  ['middleout/default', 'MIDDLE OUT'],
-  ['middleout/horizontal', 'MIDDLE OUT'],
-  ['gallery/decrypt-access', 'ACCESS GRANTED'],
-  // Replaces the old ANSI Shadow example with generated block art.
-  ['gallery/colorshift-banner', 'BLOOD'],
+  // highlight / wipe
+  ['highlight/default', 'HIGHLIGHT'],
+  ['highlight/artery', 'ARTERY'],
+  ['highlight/scan', 'LIGHT SCAN'],
+  ['wipe/default', 'ONE LINE'],
+  ['wipe/curtain', 'CURTAIN CALL'],
+  // colorshift
+  ['colorshift/default', 'RED SHIFT'],
+  ['colorshift/blood-red', 'BLOOD RED'],
+  ['colorshift/aurora', 'AURORA NIGHT'],
+  // randomsequence / expand / scattered / waves / middleout / pour / sweep
+  ['randomsequence/fast-static', 'FAST STATIC'],
+  ['expand/default', 'EXPAND'],
+  ['expand/slow-bloom', 'SLOW BLOOM'],
+  ['scattered/drift', 'DRIFT APART'],
+  ['waves/tide', 'HIGH TIDE'],
+  ['middleout/horizontal', 'WIDE OPEN'],
+  ['pour/down', 'DOWNPOUR'],
+  ['sweep/double-pass', 'DOUBLE SWEEP'],
+  // decrypt / pulse / beams / binarypath / blackhole
+  ['decrypt/default', 'DECRYPT'],
+  ['decrypt/green-code', 'GREEN CIPHER'],
+  ['decrypt/red-alert', 'RED ALERT'],
+  ['pulse/arterial', 'ARTERIAL'],
+  ['beams/scanlines', 'SCAN LINES'],
+  ['binarypath/green-bits', 'GREEN BITS'],
+  ['blackhole/event-horizon', 'BLACK HOLE'],
+  // blooddrip / bouncyballs / bubbles / burn / crumble / errorcorrect
+  ['blooddrip/default', 'BLOOD IN'],
+  ['blooddrip/slow-bleed', 'SLOW BLEED'],
+  ['blooddrip/stigmata', 'STIGMATA'],
+  ['bouncyballs/rubber', 'RUBBER BOUNCE'],
+  ['bubbles/soda', 'SODA POP'],
+  ['burn/ember', 'EMBER GLOW'],
+  ['crumble/dust', 'FALL TO DUST'],
+  ['errorcorrect/default', 'ERROR CORRECT'],
+  ['errorcorrect/parity', 'PARITY CHECK'],
+  // fireworks / laseretch / matrix / orbittingvolley / overflow / print / rain
+  ['fireworks/finale', 'FIREWORKS FINALE'],
+  ['laseretch/red-laser', 'RED LASER'],
+  ['matrix/default', 'MATRIX'],
+  ['matrix/green-code', 'WHITE RABBIT'],
+  ['orbittingvolley/four-corners', 'FOUR CORNERS'],
+  ['overflow/spill', 'SPILL OUT'],
+  ['print/dot-matrix', 'DOT MATRIX'],
+  ['rain/blue-rain', 'BLUE RAIN'],
+  // rings / slice / slide / spray / spotlights / swarm
+  ['rings/slow-spin', 'SLOW SPIN'],
+  ['slice/diagonal', 'DIAGONAL SLICE'],
+  ['slide/rows', 'ROW SLIDE'],
+  ['spray/from-west', 'FROM THE WEST'],
+  ['spotlights/trio', 'THREE BEAMS'],
+  ['swarm/red-swarm', 'RED SWARM'],
+  // synthgrid / thunderstorm / unstable / vhstape / smoke
+  ['synthgrid/neon-grid', 'NEON GRID'],
+  ['synthgrid/red-grid', 'RED GRID'],
+  ['thunderstorm/default', 'THUNDER'],
+  ['thunderstorm/night-storm', 'NIGHT STORM'],
+  ['thunderstorm/blood-storm', 'BLOOD STORM'],
+  ['unstable/default', 'UNSTABLE'],
+  ['unstable/red-shift', 'BREAK APART'],
+  ['vhstape/default', 'TRACKING'],
+  ['vhstape/tracking', 'TRACKING ERROR'],
+  ['smoke/rising', 'RISING SMOKE'],
+  // gallery
+  ['gallery/colorshift-banner', 'COLOR SHIFT'],
+  ['gallery/matrix-rain', 'WAKE UP NEO'],
+  ['gallery/blooddrip-machine', 'BLOOD MACHINE'],
+  ['gallery/laseretch-sigil', 'LASER SIGIL'],
+  ['gallery/synthgrid-horizon', 'SYNTH HORIZON'],
+  ['gallery/rain-fall', 'COLD RAIN'],
+  ['gallery/fireworks-finale', 'GRAND FINALE'],
+  ['gallery/smoke-rising', 'SMOKE RISING'],
+  ['gallery/spotlights-stage', 'STAGE LIGHT'],
+  ['gallery/pulse-arterial', 'PULSE ARTERIAL'],
 ]);
+
+// Curated requested styles.  Any label in CURATED_SOURCES defaults to `block`;
+// use this map only when a curated source should request another style.
 const CURATED_STYLES = new Map([
   ['gallery/colorshift-banner', 'block'],
+]);
+
+// Curated deterministic option overrides.  Full token arrays replace the
+// manifest value on every run; non-listed examples keep their stored options.
+const CURATED_OPTIONS = new Map([
+  // `algorithm` is the only etch pattern that animates; the upstream group
+  // branch (`row_top_to_bottom`) emits a single blank frame.
+  ['laseretch/scanline', [
+    '--etch-pattern', 'algorithm',
+    '--etch-speed', '4',
+    '--etch-delay', '0',
+    '--cool-gradient-stops', '2dd4bf', 'e8d5b7',
+    '--laser-gradient-stops', '4ade80', 'f8c86c',
+    '--spark-gradient-stops', 'ffffff', '4ade80',
+    '--spark-cooling-frames', '6',
+    '--final-gradient-stops', '4ade80', '2dd4bf',
+    '--final-gradient-direction', 'horizontal',
+  ]],
+  // Swarm examples complete naturally well under the recipe/WASM 3000-frame
+  // cap while keeping their palettes and coordination/structure.
+  ['swarm/default', [
+    '--swarm-size', '0.22',
+  ]],
+  ['swarm/red-swarm', [
+    '--base-color', '31a0d4', 'e8d5b7',
+    '--flash-color', 'f2ea79',
+    '--swarm-size', '0.16',
+    '--swarm-coordination', '0.85',
+    '--swarm-area-count-range', '2-4',
+    '--final-gradient-stops', 'dc1f3a', 'ff9048', 'e8d5b7',
+    '--final-gradient-steps', '12',
+    '--final-gradient-direction', 'horizontal',
+  ]],
+  ['swarm/ember', [
+    '--base-color', 'ff4258', 'ff9048',
+    '--flash-color', 'ffffff',
+    '--swarm-size', '0.12',
+    '--swarm-coordination', '0.65',
+    '--swarm-area-count-range', '1-3',
+    '--final-gradient-stops', 'ff4258', 'e8d5b7',
+    '--final-gradient-direction', 'radial',
+  ]],
 ]);
 
 const CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
@@ -142,8 +260,18 @@ async function generateCase(engine, label, spec, kind, errors, stats) {
     }
   }
 
-  const source = prevArt ? prevArt.source : (CURATED_SOURCES.get(label) ?? deriveSource(spec.text));
-  const requestedStyle = prevArt ? prevArt.style : (CURATED_STYLES.get(label) ?? 'auto');
+  const curatedOptions = CURATED_OPTIONS.get(label);
+  if (curatedOptions) {
+    if (!Array.isArray(spec.options) || JSON.stringify(spec.options) !== JSON.stringify(curatedOptions)) {
+      spec.options = curatedOptions.slice();
+      stats.optionsChanged += 1;
+    }
+  }
+
+  const curatedSource = CURATED_SOURCES.get(label);
+  const source = curatedSource ?? (prevArt ? prevArt.source : deriveSource(spec.text));
+  const requestedStyle = CURATED_STYLES.get(label) ??
+    (curatedSource !== undefined ? 'block' : (prevArt ? prevArt.style : 'auto'));
   validateSource(errors, label, source, requestedStyle);
   if (!source || typeof source !== 'string' || !source.trim() || !REQUEST_STYLES.includes(requestedStyle)) {
     return;
@@ -156,8 +284,9 @@ async function generateCase(engine, label, spec, kind, errors, stats) {
   if (errors.length > errorsBefore) return;
 
   let storedStyle;
-  if (prevArt) {
-    // Existing provenance keeps its style so reruns stay idempotent.
+  const pinnedByCurated = curatedSource !== undefined || CURATED_STYLES.has(label);
+  if (prevArt && !pinnedByCurated) {
+    // Existing non-curated provenance keeps its style so reruns stay idempotent.
     storedStyle = prevArt.style;
   } else if (res.style === requestedStyle) {
     storedStyle = requestedStyle;
@@ -226,6 +355,7 @@ async function main() {
     maxHeight: 0,
     textChanged: 0,
     artChanged: 0,
+    optionsChanged: 0,
   };
 
   if (!manifest || !Array.isArray(manifest.effects)) {

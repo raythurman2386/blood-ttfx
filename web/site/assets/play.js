@@ -196,7 +196,16 @@ function artResultStatus(result, requestedStyle) {
   const parts = [`art: ${style}`, `${height} rows × ${width} cols`];
   if (Number(result.scaled) > 1) parts.push(`scaled ${result.scaled}× to fit`);
   if (result.wrapped) parts.push('wrapped');
-  if (result.message) parts.push(cleanLabel(result.message, 100));
+  if (result.message) {
+    const bits = cleanLabel(result.message, 100).split(/;\s*/).map((bit) => bit.trim()).filter(Boolean);
+    for (const bit of bits) {
+      const lower = bit.toLowerCase();
+      if (/^wrapped\b/.test(lower)) continue;
+      if (/^scaled\s+[0-9.]+x?\b/.test(lower)) continue;
+      if (parts.some((p) => p.toLowerCase() === lower)) continue;
+      parts.push(bit);
+    }
+  }
   return parts.join(' · ');
 }
 
@@ -348,11 +357,17 @@ function isBannerCandidate(text) {
 function onTextPaste(ev) {
   const auto = refs['art-auto'];
   if (!auto || !auto.checked) return;
-  if (ev.altKey || ev.shiftKey) return; // keep paste-as-plain (and alt-modified paste) native
+  const ta = refs['text-input'];
+  if (!ta) return;
   const cd = ev.clipboardData;
   if (!cd || typeof cd.getData !== 'function') return;
   const pasted = cd.getData('text');
   if (!isBannerCandidate(pasted)) return;
+  const current = ta.value || '';
+  const selStart = Number.isInteger(ta.selectionStart) ? ta.selectionStart : current.length;
+  const selEnd = Number.isInteger(ta.selectionEnd) ? ta.selectionEnd : selStart;
+  const coversAll = current === '' || (selStart === 0 && selEnd === current.length);
+  if (!coversAll) return; // partial paste stays native and the input handler clears art metadata
   if (state.engine && typeof state.engine.banner !== 'function') {
     setArtStatus('art unavailable: engine.banner is not available in this build', 'error');
     return;
@@ -600,6 +615,9 @@ function fillForm(recipe, presetKey = null) {
   try {
     const fx = state.byId.get(recipe.effect);
     if (!fx) throw new Error(`unknown effect "${recipe.effect}"`);
+    state.wantPlaying = true;
+    if (refs['copy-status'] && refs['copy-status'].textContent) refs['copy-status'].textContent = '';
+    if (refs['preview-copy-status'] && refs['preview-copy-status'].textContent) refs['preview-copy-status'].textContent = '';
     if (state.artRefitTimer) {
       clearTimeout(state.artRefitTimer);
       state.artRefitTimer = 0;
@@ -947,9 +965,11 @@ function applyRenderResult(recipe, result, ms) {
     loop: refs['loop-chk'].checked,
   });
   if (!motionOk) {
-    setStatus(`final frame of ${frames.length} — press play to animate (rendered in ${ms} ms)`);
+    setStatus(frames.length === 1
+      ? `1 frame · still (rendered in ${ms} ms)`
+      : `final frame of ${frames.length} — press play to animate (rendered in ${ms} ms)`);
   } else if (!autoplay) {
-    setStatus(`rendered ${frames.length} frames in ${ms} ms — paused`);
+    setStatus(`rendered ${frames.length} frame${frames.length === 1 ? '' : 's'} in ${ms} ms — paused`);
   }
 }
 
@@ -985,6 +1005,9 @@ function refresh(immediate = false) {
     }
     state.currentRecipe = built.recipe;
     clearFormError();
+    if (refs['copy-status'] && refs['copy-status'].textContent.startsWith('cannot continue:')) {
+      refs['copy-status'].textContent = '';
+    }
     updatePreviewLabels(built.recipe);
     updateCli(built.recipe);
     updateShare(built.recipe);
@@ -1027,6 +1050,9 @@ function onFormEdited(ev) {
   updateTextCount();
   if (refs['preview-copy-status'] && refs['preview-copy-status'].textContent) {
     refs['preview-copy-status'].textContent = '';
+  }
+  if (refs['copy-status'] && refs['copy-status'].textContent) {
+    refs['copy-status'].textContent = '';
   }
   const hadActivePreset = state.activePresetKey !== null;
   const hadActiveLook = state.activeLook !== null;
@@ -1076,11 +1102,18 @@ function bindForm() {
 
 function bindPlayerControls() {
   refs['play-btn'].addEventListener('click', () => {
-    if (!state.player || state.player.total === 0) return;
-    state.player.toggle();
+    if (!state.player || state.player.total <= 1) return;
+    if (state.player.playing) {
+      state.wantPlaying = false;
+      state.player.pause();
+    } else {
+      state.wantPlaying = true;
+      state.player.play();
+    }
   });
   refs['restart-btn'].addEventListener('click', () => {
-    if (!state.player || state.player.total === 0) return;
+    if (!state.player || state.player.total <= 1) return;
+    state.wantPlaying = true;
     state.player.restart();
   });
   refs['loop-chk'].addEventListener('change', () => {
@@ -1100,12 +1133,13 @@ function onPlayerState(stateName) {
   const player = state.player;
   const total = player ? player.total : 0;
   const playing = stateName === 'playing';
-  state.wantPlaying = playing;
+  const single = total === 1;
   setPreviewState(stateName);
   const playBtn = refs['play-btn'];
-  playBtn.disabled = total === 0;
-  refs['restart-btn'].disabled = total === 0;
-  playBtn.textContent = playing ? 'pause' : 'play';
+  playBtn.disabled = total === 0 || single;
+  refs['restart-btn'].disabled = total <= 1;
+  if (refs['frame-range']) refs['frame-range'].disabled = total <= 1;
+  playBtn.textContent = playing ? 'pause' : (single ? 'still' : 'play');
   playBtn.setAttribute('aria-pressed', playing ? 'true' : 'false');
   const meta = state.lastMeta;
   if (stateName === 'playing') {
@@ -1115,7 +1149,7 @@ function onPlayerState(stateName) {
   } else if (stateName === 'paused') {
     setStatus(`paused at frame ${player.index + 1} / ${total}`);
   } else if (stateName === 'still') {
-    setStatus(`1 frame${meta ? ` · rendered in ${meta.ms} ms` : ''}`);
+    setStatus(`1 frame · still${meta ? ` · rendered in ${meta.ms} ms` : ''}`);
   } else {
     setStatus('no frames');
   }
@@ -1293,6 +1327,9 @@ async function applyHashRecipe(hash, isInitial) {
 
 async function init() {
   cacheRefs();
+  const bootParams = new URLSearchParams(location.search);
+  const directHash = !!(location.hash && location.hash.indexOf('#r=') === 0);
+  if (directHash || bootParams.has('effect')) document.body.classList.add('direct-load');
   populateStaticSelects();
   bindFullscreen();
   state.reduced = watchReducedMotion((matches) => {
@@ -1367,8 +1404,7 @@ async function init() {
     handledHash = true;
     await applyHashRecipe(location.hash, true);
   } else {
-    const params = new URLSearchParams(location.search);
-    const eff = params.get('effect');
+    const eff = bootParams.get('effect');
     let initial = state.fallbackRecipe;
     state.activeLook = null;
     if (eff && state.byId.has(eff)) {
