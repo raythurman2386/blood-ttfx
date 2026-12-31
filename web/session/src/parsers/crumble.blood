@@ -1,0 +1,161 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// crumble effect option parser (ttfx legacy `CrumbleConfig`, manual clap-compatible parsing).
+namespace ttfx_web
+
+priv fn crumble_take_list(args: Vec<str>, start: u64) -> (Vec<str>, u64) {
+    let out: Vec<str> = []
+    let i: u64 = start
+    while i < args.len() {
+        let tok: str = args[i].clone()
+        if tok.len() > 1u64 && tok.byte(0u64) == 45u8 { break }
+        out.push(tok)
+        i += 1u64
+    }
+    (out, i)
+}
+
+priv fn crumble_need_value(args: Vec<str>, i: u64) -> Option<(str, u64)> {
+    if i >= args.len() { return .None }
+    .Some((args[i].clone(), i + 1u64))
+}
+
+priv fn crumble_find_equals(s: str) -> Option<u64> {
+    try {
+        let pos: u64 = std.text.find(s.clone(), "=")?
+        Option.Some(pos)
+    } catch { std.NotFound { .. } => Option.None }
+}
+
+priv fn crumble_parse_colors(vals: Vec<str>) -> Option<Vec<ttfx.Color>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<ttfx.Color> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_color_arg(vals[i]) {
+            .Some(c) => out.push(c),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+priv fn crumble_parse_steps(vals: Vec<str>) -> Option<Vec<i64>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<i64> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_positive_int(vals[i]) {
+            .Some(v) => out.push(v),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+pub fn parse_crumble_args(args: Vec<str>) -> Option<ttfx.CrumbleConfig> {
+    let cfg: ttfx.CrumbleConfig = ttfx.CrumbleConfig.default()
+    let seen_final_gradient_stops: bool = false
+    let seen_final_gradient_steps: bool = false
+    let seen_final_gradient_direction: bool = false
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: view str = args[i]
+        let eq: Option<u64> = crumble_find_equals(a)
+        let opt_name: str = match eq {
+            .Some(pos) => a[0u64..pos].clone(),
+            .None => a.to_owned(),
+        }
+        let attached: Option<str> = match eq {
+            .Some(pos) => .Some(a[pos + 1u64..a.len()].clone()),
+            .None => .None,
+        }
+        if opt_name == "--final-gradient-stops" {
+            let values: Vec<str> = []
+            let next_i: u64 = i + 1u64
+            if attached is .Some(v) {
+                values.push(v)
+            } else {
+                let (vals, ni) = crumble_take_list(args, i + 1u64)
+                let k0: u64 = 0u64
+                while k0 < vals.len() {
+                    values.push(vals[k0].clone())
+                    k0 += 1u64
+                }
+                next_i = ni
+            }
+            match crumble_parse_colors(values) {
+                .Some(cs) => {
+                    if seen_final_gradient_stops {
+                        let k: u64 = 0u64
+                        while k < cs.len() {
+                            cfg.final_gradient_stops.push(cs[k])
+                            k += 1u64
+                        }
+                    } else {
+                        cfg.final_gradient_stops = cs
+                        seen_final_gradient_stops = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = next_i
+        } else if opt_name == "--final-gradient-steps" {
+            let values: Vec<str> = []
+            let next_i: u64 = i + 1u64
+            if attached is .Some(v) {
+                values.push(v)
+            } else {
+                let (vals, ni) = crumble_take_list(args, i + 1u64)
+                let k0: u64 = 0u64
+                while k0 < vals.len() {
+                    values.push(vals[k0].clone())
+                    k0 += 1u64
+                }
+                next_i = ni
+            }
+            match crumble_parse_steps(values) {
+                .Some(ss) => {
+                    if seen_final_gradient_steps {
+                        let k: u64 = 0u64
+                        while k < ss.len() {
+                            cfg.final_gradient_steps.push(ss[k])
+                            k += 1u64
+                        }
+                    } else {
+                        cfg.final_gradient_steps = ss
+                        seen_final_gradient_steps = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = next_i
+        } else if opt_name == "--final-gradient-direction" {
+            if seen_final_gradient_direction { return .None }
+            let next_i: u64 = i + 1u64
+            let value: str = ""
+            if attached is .Some(v) {
+                value = v
+            } else {
+                match crumble_need_value(args, i + 1u64) {
+                    .Some((v, ni)) => {
+                        value = v
+                        next_i = ni
+                    }
+                    .None => return .None,
+                }
+            }
+            match ttfx.GradientDirection.parse(value) {
+                .Some(g) => cfg.final_gradient_direction = g,
+                .None => return .None,
+            }
+            seen_final_gradient_direction = true
+            i = next_i
+        } else {
+            return .None
+        }
+    }
+    .Some(cfg)
+}

@@ -1,0 +1,146 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors -->
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#090909">
+<meta name="description" content="ttfx effect documentation, flags, presets and live wasm sample.">
+<title>effect — ttfx</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/site.css">
+<script type="module" src="assets/effect.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#main">skip to content</a>
+<svg class="ink-defs" aria-hidden="true" focusable="false">
+  <defs>
+    <filter id="stamp-ink" x="-8%" y="-18%" width="116%" height="136%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.055 0.085" numOctaves="2" seed="7" result="n"></feTurbulence>
+      <feDisplacementMap in="SourceGraphic" in2="n" scale="2.2" xChannelSelector="R" yChannelSelector="G"></feDisplacementMap>
+    </filter>
+  </defs>
+</svg>
+
+<header class="site-head">
+  <div class="wrap head-row">
+    <a class="brand" href="index.html" aria-label="ttfx home">
+      <svg class="mark" viewBox="0 0 32 36" aria-hidden="true" focusable="false">
+        <path d="M16 2.6C16 2.6 5.6 15.7 5.6 23.1a10.4 10.4 0 0 0 20.8 0C26.4 15.7 16 2.6 16 2.6Z" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round"/>
+        <rect class="cursor-block" x="11.5" y="20.3" width="9" height="6" rx="0.8"/>
+      </svg>
+      <span class="brand-word">ttfx<span class="brand-cursor" aria-hidden="true">▮</span></span>
+    </a>
+    <nav class="nav" aria-label="primary">
+      <a href="index.html">explore</a>
+      <a href="play.html">play</a>
+      <a href="index.html#effects" aria-current="page">effects</a>
+      <a class="ext" href="https://github.com/omacom/ttfx" rel="noopener noreferrer">source ↗</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main" class="wrap">
+  <noscript>
+    <p class="notice">javascript is required for the live wasm sample and preset links. the raw effect manifest is at <a href="data/effects.json">data/effects.json</a>.</p>
+  </noscript>
+
+  <div class="effect-head" id="effect-head">
+    <p class="breadcrumb"><a href="index.html#effects">← all effects</a> / <span id="effect-crumb">effect</span></p>
+    <div class="effect-title-row">
+      <h1 class="effect-title" id="effect-title">effect</h1>
+      <span class="pill pill-origin" id="effect-origin">ttfx</span>
+    </div>
+    <p class="effect-blurb" id="effect-blurb">loading effect…</p>
+    <div class="tags" id="effect-tags"></div>
+    <div class="effect-actions">
+      <a class="btn btn-primary btn-sm" id="open-playground" href="play.html">open in playground →</a>
+      <button class="btn btn-sm" id="copy-effect-cli" type="button">copy CLI (default)</button>
+      <span class="status-line" id="effect-copy-status" role="status" aria-live="polite"></span>
+    </div>
+    <div class="alert" id="effect-alert" role="alert" hidden></div>
+  </div>
+
+  <div class="split">
+    <section aria-labelledby="sample-title">
+      <div class="section-head">
+        <div>
+          <h2 id="sample-title">sample</h2>
+          <p id="sample-note">the source text is shown first; render the real wasm frames on demand — nothing autoplays.</p>
+        </div>
+      </div>
+      <div class="term-frame">
+        <div class="term-bar">
+          <span class="prompt" id="sample-prompt"><b>$</b> ttfx</span>
+          <span class="term-meta" id="sample-meta">—</span>
+        </div>
+        <div class="screen" id="sample-screen" tabindex="0" role="region" aria-label="effect sample preview">
+          <pre class="term term-poster" id="sample-term" aria-hidden="true"></pre>
+        </div>
+        <div class="transport" role="group" aria-label="sample playback controls">
+          <button class="btn btn-primary btn-sm" id="sample-play" type="button" aria-pressed="false">play sample</button>
+          <button class="btn btn-sm" id="sample-final" type="button">final frame</button>
+          <button class="btn btn-sm" id="sample-restart" type="button" disabled>restart</button>
+          <span class="frame-read" id="sample-frame">source</span>
+        </div>
+        <div class="transport" role="group" aria-label="sample status">
+          <span class="status-line" id="sample-status" role="status" aria-live="polite">source preview · press play sample to render</span>
+        </div>
+        <div class="alert" id="sample-error" role="alert" hidden></div>
+      </div>
+      <pre class="sr-only" id="sample-semantic" aria-live="off"></pre>
+      <p class="hint">keyboard inside the sample panel: <span class="kbd">space</span> play/pause · <span class="kbd">k</span> play/pause · <span class="kbd">r</span> restart · <span class="kbd">←</span>/<span class="kbd">→</span> step frames.</p>
+    </section>
+
+    <div>
+      <section class="panel" aria-labelledby="flags-title">
+        <h2 id="flags-title">flags</h2>
+        <p class="hint">effect option flags accepted after the effect name (<code>ttfx [global flags] &lt;effect&gt; [flags]</code>).</p>
+        <div class="table-wrap">
+          <table class="plain flags-table">
+            <caption class="sr-only">effect flags, value types and hints</caption>
+            <thead><tr><th scope="col">flag</th><th scope="col">value</th><th scope="col">hint</th></tr></thead>
+            <tbody id="flags-body"></tbody>
+          </table>
+        </div>
+      </section>
+      <section class="panel" aria-labelledby="default-title">
+        <h2 id="default-title">default run</h2>
+        <div class="table-wrap">
+          <table class="plain">
+            <caption class="sr-only">default run settings</caption>
+            <tbody id="default-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <section class="section" aria-labelledby="presets-title">
+    <div class="section-head">
+      <div>
+        <h2 id="presets-title">presets</h2>
+        <p>curated recipes from the manifest. play one in the sample above, copy its CLI command, or open it in the playground.</p>
+      </div>
+    </div>
+    <div id="preset-list" class="preset-grid"></div>
+    <div class="alert" id="preset-error" role="alert" hidden></div>
+  </section>
+</main>
+
+<footer class="site-foot">
+  <div class="wrap foot-grid">
+    <div class="foot-col">
+      <p><strong>ttfx</strong> — terminal text effects in pure <a href="https://blood-lang.org" rel="noopener noreferrer">Blood</a>. effects designed by <a href="https://github.com/ChrisBuilds/terminaltexteffects" rel="noopener noreferrer">TerminalTextEffects</a> (ChrisBuilds), Rust parity port by <a href="https://github.com/omacom/ttfx" rel="noopener noreferrer">ttfx</a>, pure-Blood port blood-ttfx.</p>
+    </div>
+    <div class="foot-col">
+      <p><a href="index.html">explore</a> · <a href="play.html">playground</a> · <a href="index.html#gallery">gallery</a></p>
+      <p class="foot-meta">MIT · personal benchmark project · not an official ttfx or TerminalTextEffects release</p>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

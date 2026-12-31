@@ -1,0 +1,150 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// CLI option parser for the `blackhole` effect (ttfx `BlackholeConfig`).
+namespace ttfx_web
+
+priv fn blackhole_take_list(args: Vec<str>, start: u64) -> (Vec<str>, u64) {
+    let out: Vec<str> = []
+    let i: u64 = start
+    while i < args.len() {
+        let tok: str = args[i].clone()
+        if tok.len() > 1u64 && tok.byte(0u64) == 45u8 { break }
+        out.push(tok)
+        i += 1u64
+    }
+    (out, i)
+}
+
+priv fn blackhole_need_value(args: Vec<str>, i: u64) -> Option<(str, u64)> {
+    if i >= args.len() { return .None }
+    .Some((args[i].clone(), i + 1u64))
+}
+
+priv fn blackhole_parse_colors(vals: Vec<str>) -> Option<Vec<ttfx.Color>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<ttfx.Color> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_color_arg(vals[i]) {
+            .Some(c) => out.push(c),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+priv fn blackhole_parse_steps(vals: Vec<str>) -> Option<Vec<i64>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<i64> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_positive_int(vals[i]) {
+            .Some(v) => out.push(v),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+priv fn blackhole_append_colors(mut dest: Vec<ttfx.Color>, src: Vec<ttfx.Color>) {
+    let i: u64 = 0u64
+    while i < src.len() {
+        dest.push(src[i])
+        i += 1u64
+    }
+}
+
+priv fn blackhole_append_steps(mut dest: Vec<i64>, src: Vec<i64>) {
+    let i: u64 = 0u64
+    while i < src.len() {
+        dest.push(src[i])
+        i += 1u64
+    }
+}
+
+pub fn parse_blackhole_args(args: Vec<str>) -> Option<ttfx.BlackholeConfig> {
+    let cfg: ttfx.BlackholeConfig = ttfx.BlackholeConfig.default()
+    let seen_blackhole_color: bool = false
+    let seen_star_colors: bool = false
+    let seen_final_stops: bool = false
+    let seen_final_steps: bool = false
+    let seen_final_direction: bool = false
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: view str = args[i]
+        if a == "--blackhole-color" {
+            if seen_blackhole_color { return .None }
+            seen_blackhole_color = true
+            match blackhole_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_color_arg(v) {
+                        .Some(c) => cfg.blackhole_color = c,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--star-colors" {
+            let (vals, ni) = blackhole_take_list(args, i + 1u64)
+            match blackhole_parse_colors(vals) {
+                .Some(cs) => {
+                    if seen_star_colors {
+                        blackhole_append_colors(mut cfg.star_colors, cs)
+                    } else {
+                        cfg.star_colors = cs
+                        seen_star_colors = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--final-gradient-stops" {
+            let (vals, ni) = blackhole_take_list(args, i + 1u64)
+            match blackhole_parse_colors(vals) {
+                .Some(cs) => {
+                    if seen_final_stops {
+                        blackhole_append_colors(mut cfg.final_gradient_stops, cs)
+                    } else {
+                        cfg.final_gradient_stops = cs
+                        seen_final_stops = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = blackhole_take_list(args, i + 1u64)
+            match blackhole_parse_steps(vals) {
+                .Some(ss) => {
+                    if seen_final_steps {
+                        blackhole_append_steps(mut cfg.final_gradient_steps, ss)
+                    } else {
+                        cfg.final_gradient_steps = ss
+                        seen_final_steps = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--final-gradient-direction" {
+            if seen_final_direction { return .None }
+            seen_final_direction = true
+            match blackhole_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.GradientDirection.parse(v) {
+                        .Some(g) => cfg.final_gradient_direction = g,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else {
+            return .None
+        }
+    }
+    .Some(cfg)
+}

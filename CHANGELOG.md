@@ -1,5 +1,38 @@
 # Changelog
 
+## Unreleased — 2026-12-30
+
+- Added a static Blood-infused web platform (Generate / Explore / View / Share) over the pure
+  core compiled to freestanding WebAssembly:
+  - `web/session/` (package `ttfx-web`, `caps: []`): `OpenRequest` JSON DTO, closed 39-effect
+    `EffectSlot`, bounded deterministic `Session` (virtual clock, input/canvas/fps/frame caps,
+    visible-dims meta) and CLI-parity option parsers mirrored from `host/`. 9 tests.
+  - `web/wasm/` (package `ttfx-web-wasm`): zero-import `wasm32-unknown-unknown` cdylib
+    bridge (`ttfx_web_open/step/frame_len/read_frame/meta_json/close/export_ttfx/
+    export_html`; 1,918,441 B raw / 663,460 B gzip with the pinned Blood toolchain) +
+    hand-written `ttfx-bridge.js`.
+    3 Blood tests + 9 Node tests (native parity for frames, u64 seeds, all 39 effects,
+    byte-identical `.ttfx`/HTML exports).
+  - `web/site/`: no-build Blood-ink site (`index.html` Explore, `play.html` playground,
+    `embed.html` viewer, `effect.html` docs) with 39 effects / 84 presets / 15 curated
+    gallery items + Ravenwood featured; `#r=1z` (deflate-raw) / `1j` fragment recipe codec,
+    copyable CLI command paths, safe SGR-only renderer, reduced-motion/offscreen handling,
+    CSP-friendly static assets, no framework/CDN/cookies/analytics. 23 Node site tests.
+  - `tools/web/`: `build_wasm.sh`, `serve.py`, `test_bridge`/`test_manifest_parity`/
+    `test_site.mjs`, `verify_web.sh`; `tools/webgen/validate_manifest.py --run` validates
+    all 139 manifest recipes against the native CLI; 139/139 wasm-vs-native preset parity.
+  - `web/README.md` documents routes, recipe schema, limits and verification.
+  - `.github/workflows/pages.yml` + `web/site/.nojekyll` publish the static site to GitHub
+    Pages from `web/site` (relative URLs work under project subpaths; checked-in wasm means no
+    compiler in CI).
+- Fixed native `record` path: forces the deterministic virtual clock (previously `matrix`
+  and `thunderstorm` spun on wall time and could OOM at ~18.6 GB / ~5.2 GB RSS), caps runs at
+  10,000 frames / 96 MiB raw by default, and stores emitted frame dims (`visible_right` ×
+  `visible_top`) in `.ttfx` metadata instead of full canvas dims. 3 host regression tests;
+  M0 and 460 effect parity unchanged.
+- Workspace tests now 116 (`blood test .`); lints clean for `ttfx`, `ttfx-cli`,
+  `ttfx-screensaver`, `ttfx-web`, `ttfx-web-wasm`.
+
 ## Unreleased — 2026-12-28
 
 - Fixed KDE screensaver dismissal/media handling:

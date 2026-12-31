@@ -1,0 +1,140 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// slide effect option parser for the native host (ttfx legacy `SlideConfig`).
+namespace ttfx_web
+
+priv fn slide_to_i64(s: str) -> Option<i64> {
+    try {
+        let v: i64 = std.num.parse_i64(s)?
+        Option.Some(v)
+    } catch { _ => Option.None }
+}
+
+priv fn slide_need_value(args: Vec<str>, i: u64) -> Option<(str, u64)> {
+    if i >= args.len() { return .None }
+    .Some((args[i].clone(), i + 1u64))
+}
+
+priv fn slide_take_list(args: Vec<str>, start: u64) -> (Vec<str>, u64) {
+    let out: Vec<str> = []
+    let i: u64 = start
+    while i < args.len() {
+        let tok: str = args[i].clone()
+        if tok.len() > 1u64 && tok.byte(0u64) == 45u8 { break }
+        out.push(tok)
+        i += 1u64
+    }
+    (out, i)
+}
+
+priv fn slide_parse_colors(vals: Vec<str>) -> Option<Vec<ttfx.Color>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<ttfx.Color> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_color_arg(vals[i]) {
+            .Some(c) => out.push(c),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+priv fn slide_parse_steps(vals: Vec<str>) -> Option<Vec<i64>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<i64> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_positive_int(vals[i]) {
+            .Some(v) => out.push(v),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+priv fn slide_parse_grouping(s: str) -> Option<ttfx.SlideGrouping> {
+    match s {
+        "row" => .Some(ttfx.SlideGrouping.Row),
+        "column" => .Some(ttfx.SlideGrouping.Column),
+        "diagonal" => .Some(ttfx.SlideGrouping.Diagonal),
+        _ => .None,
+    }
+}
+
+pub fn parse_slide_args(args: Vec<str>) -> Option<ttfx.SlideConfig> {
+    let cfg: ttfx.SlideConfig = ttfx.SlideConfig.default()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: view str = args[i]
+        if a == "--movement-speed" {
+            match slide_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_positive_float(v) { .Some(f) => cfg.movement_speed = f, .None => return .None }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--grouping" {
+            match slide_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match slide_parse_grouping(v) { .Some(g) => cfg.grouping = g, .None => return .None }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--gap" {
+            match slide_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_non_negative_int(v) { .Some(n) => cfg.gap = n, .None => return .None }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--reverse-direction" {
+            cfg.reverse_direction = true
+            i += 1u64
+        } else if a == "--merge" {
+            cfg.merge = true
+            i += 1u64
+        } else if a == "--movement-easing" {
+            match slide_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.Easing.parse(v) { .Some(e) => cfg.movement_easing = e, .None => return .None }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--final-gradient-stops" {
+            let (vals, ni) = slide_take_list(args, i + 1u64)
+            match slide_parse_colors(vals) { .Some(cs) => cfg.final_gradient_stops = cs, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = slide_take_list(args, i + 1u64)
+            match slide_parse_steps(vals) { .Some(ss) => cfg.final_gradient_steps = ss, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-frames" {
+            match slide_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match slide_to_i64(v) { .Some(n) => cfg.final_gradient_frames = n, .None => return .None }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--final-gradient-direction" {
+            match slide_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.GradientDirection.parse(v) {
+                        .Some(g) => cfg.final_gradient_direction = g,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else { return .None }
+    }
+    .Some(cfg)
+}

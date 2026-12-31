@@ -24,6 +24,13 @@ COLUMNS=80 LINES=24 ./tools/parity/check.sh
 COLUMNS=80 LINES=24 ./tools/parity/stdout_check.sh
 tools/verify.sh
 python3 tools/bench/bench.py
+# Web platform (pure-Blood WASM engine + static site)
+bash tools/web/build_wasm.sh
+node web/wasm/test_bridge.mjs
+node tools/web/test_manifest_parity.mjs
+REQUIRE_BRIDGE=1 node tools/web/test_site.mjs
+python3 tools/webgen/validate_manifest.py --run
+bash tools/web/verify_web.sh
 ```
 
 ## Map
@@ -35,6 +42,7 @@ See `docs/ARCHITECTURE.md` for the full repository layout and data flow.
 - Effects (37/37): `src/effects/basic.blood` (`highlight`, `wipe`, `colorshift`, `randomsequence`), `src/effects/motion.blood` (`expand`, `scattered`), `src/effects/extra.blood` (`waves`, `middleout`, `pour`), `src/effects/more.blood` (`sweep`, `decrypt`), the 26 per-effect `src/effects/<name>.blood` files, `src/effects/pulse.blood` (`pulse`), and the original `src/effects/blooddrip.blood` (`blooddrip`; docs in `docs/BLOODDRIP.md`). Early `pipes`/`aquarium` prototypes and parsers are parked under `experiments/effects/` (not compiled or CLI-registered).
 - Host CLI/run loop: `host/src/main.blood` (baseline option parsers). Native screensaver controller: `host/screensaver/src/main.blood` (`ttfx-screensaver`, workspace package `host/screensaver`). Per-effect option parsers for the 26 new effects live in `host/src/parsers/<name>.blood`; variable-arity value lists stop at any token starting with `-` longer than one byte (a lone `-` is a value, e.g. `--wave-symbols ~ - =`).
 - Golden fixtures/scripts: `tools/parity/` (`cases.txt` 230 cases, `golden.tsv` 460 rows, `golden_m0.tsv` 112 cases, `check.sh`, `m0_check.sh`, `compare_ref.sh`, `stdout_check.sh`). Reference source: `/tmp/opencode/ttfx-src`; Blood source/docs: `/tmp/opencode/blood-src`.
+- Web platform: `web/session/` is pure `caps: []` package `ttfx-web` (namespace `ttfx_web`) — `session.blood` (`OpenRequest`, `EffectSlot`, `Session`, caps/limits), `parsers/` copied from `host/src/parsers` + `host/src/main.blood` baseline parsers (keep them in sync with host parser semantics; do not add host I/O). `web/wasm/` is `ttfx-web-wasm` (namespace `ttfx_web_wasm`, `ffi.symbols: ["ttfx_web_*"]`), raw C ABI exports wrapped by `web/site/assets/ttfx-bridge.js`; build with `bash tools/web/build_wasm.sh` (`--target wasm32-unknown-unknown --emit cdylib --release --opt s --lto full`, zero imports). `web/site/` is the static Blood-ink site (`index.html`, `play.html`, `embed.html`, `effect.html`, `assets/`, `data/effects.json` + `gallery.json`), with `web/site/assets/recipe.js` (`#r=1z` deflate / `1j` plain fragment codec), `sgr.js` (SGR-only safe parser), `player.js` (DOM renderer). `tools/web/` has build/serve/test scripts; `tools/webgen/validate_manifest.py --run` validates all 139 manifest recipes against `target/ttfx-blood`. Host `record` now forces virtual clock (fixes `matrix`/`thunderstorm` wall-clock OOM), caps frames (10k/96 MiB raw), and stores visible frame dims (`visible_right`×`visible_top`) in `.ttfx` metadata.
 
 ## Current gaps
 

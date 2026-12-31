@@ -1,0 +1,426 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Baseline CLI option parsers copied from the native host for the web session facade.
+namespace ttfx_web
+
+priv fn to_i64(s: str) -> Option<i64> {
+    try {
+        let v: i64 = std.num.parse_i64(s)?
+        Option.Some(v)
+    } catch { _ => Option.None }
+}
+
+priv fn take_list(args: Vec<str>, start: u64) -> (Vec<str>, u64) {
+    let out: Vec<str> = []
+    let i: u64 = start
+    while i < args.len() {
+        let tok: str = args[i].clone()
+        if tok.len() > 1u64 && tok.byte(0u64) == 45u8 { break }
+        out.push(tok)
+        i += 1u64
+    }
+    (out, i)
+}
+
+priv fn need_value(args: Vec<str>, i: u64) -> Option<(str, u64)> {
+    if i >= args.len() { return .None }
+    .Some((args[i].clone(), i + 1u64))
+}
+
+priv fn parse_colors(vals: Vec<str>) -> Option<Vec<ttfx.Color>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<ttfx.Color> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_color_arg(vals[i]) {
+            .Some(c) => out.push(c),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+priv fn parse_steps(vals: Vec<str>) -> Option<Vec<i64>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<i64> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_positive_int(vals[i]) {
+            .Some(v) => out.push(v),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+pub fn parse_highlight_args(args: Vec<str>) -> Option<ttfx.HighlightConfig> {
+    let cfg: ttfx.HighlightConfig = ttfx.HighlightConfig.default()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: view str = args[i]
+        if a == "--highlight-brightness" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_positive_float(v) { .Some(f) => cfg.highlight_brightness = f, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--highlight-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_character_group(v) { .Some(g) => cfg.highlight_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--highlight-width" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_positive_int(v) { .Some(n) => cfg.highlight_width = n, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--final-gradient-stops" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_colors(vals) { .Some(cs) => cfg.final_gradient_stops = cs, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_steps(vals) { .Some(ss) => cfg.final_gradient_steps = ss, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.GradientDirection.parse(v) { .Some(g) => cfg.final_gradient_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else { return .None }
+    }
+    .Some(cfg)
+}
+
+pub fn parse_wipe_args(args: Vec<str>) -> Option<ttfx.WipeConfig> {
+    let cfg: ttfx.WipeConfig = ttfx.WipeConfig.default()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: view str = args[i]
+        if a == "--wipe-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_character_group(v) { .Some(g) => cfg.wipe_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--wipe-delay" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_non_negative_int(v) { .Some(n) => cfg.wipe_delay = n, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--wipe-ease" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.Easing.parse(v) { .Some(e) => cfg.wipe_ease = e, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--final-gradient-stops" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_colors(vals) { .Some(cs) => cfg.final_gradient_stops = cs, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_steps(vals) { .Some(ss) => cfg.final_gradient_steps = ss, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-frames" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match to_i64(v) { .Some(n) => cfg.final_gradient_frames = n, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--final-gradient-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.GradientDirection.parse(v) { .Some(g) => cfg.final_gradient_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else { return .None }
+    }
+    .Some(cfg)
+}
+
+pub fn parse_colorshift_args(args: Vec<str>) -> Option<ttfx.ColorShiftConfig> {
+    let cfg: ttfx.ColorShiftConfig = ttfx.ColorShiftConfig.default()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: view str = args[i]
+        if a == "--gradient-stops" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_colors(vals) { .Some(cs) => cfg.gradient_stops = cs, .None => return .None }
+            i = ni
+        } else if a == "--gradient-steps" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_steps(vals) { .Some(ss) => cfg.gradient_steps = ss, .None => return .None }
+            i = ni
+        } else if a == "--gradient-frames" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_positive_int(v) { .Some(n) => cfg.gradient_frames = n, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--no-travel" { cfg.no_travel = true; i += 1u64 }
+        else if a == "--travel-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.GradientDirection.parse(v) { .Some(g) => cfg.travel_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--reverse-travel-direction" { cfg.reverse_travel_direction = true; i += 1u64 }
+        else if a == "--no-loop" { cfg.no_loop = true; i += 1u64 }
+        else if a == "--cycles" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_positive_int(v) { .Some(n) => cfg.cycles = n, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--skip-final-gradient" { cfg.skip_final_gradient = true; i += 1u64 }
+        else if a == "--final-gradient-stops" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_colors(vals) { .Some(cs) => cfg.final_gradient_stops = cs, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_steps(vals) { .Some(ss) => cfg.final_gradient_steps = ss, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.GradientDirection.parse(v) { .Some(g) => cfg.final_gradient_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else { return .None }
+    }
+    .Some(cfg)
+}
+
+pub fn parse_randomsequence_args(args: Vec<str>) -> Option<ttfx.RandomSequenceConfig> {
+    let cfg: ttfx.RandomSequenceConfig = ttfx.RandomSequenceConfig.default()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: view str = args[i]
+        if a == "--speed" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_positive_float(v) { .Some(f) => cfg.speed = f, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--final-gradient-stops" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_colors(vals) { .Some(cs) => cfg.final_gradient_stops = cs, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_steps(vals) { .Some(ss) => cfg.final_gradient_steps = ss, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-frames" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match to_i64(v) { .Some(n) => cfg.final_gradient_frames = n, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--final-gradient-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.GradientDirection.parse(v) { .Some(g) => cfg.final_gradient_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else { return .None }
+    }
+    .Some(cfg)
+}
+
+pub fn parse_expand_args(args: Vec<str>) -> Option<ttfx.ExpandConfig> {
+    let cfg: ttfx.ExpandConfig = ttfx.ExpandConfig.default()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: view str = args[i]
+        if a == "--expand-easing" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.Easing.parse(v) { .Some(e) => cfg.expand_easing = e, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--movement-speed" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_positive_float(v) { .Some(f) => cfg.movement_speed = f, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--final-gradient-stops" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_colors(vals) { .Some(cs) => cfg.final_gradient_stops = cs, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_steps(vals) { .Some(ss) => cfg.final_gradient_steps = ss, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.GradientDirection.parse(v) { .Some(g) => cfg.final_gradient_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else { return .None }
+    }
+    .Some(cfg)
+}
+
+pub fn parse_scattered_args(args: Vec<str>) -> Option<ttfx.ScatteredConfig> {
+    let cfg: ttfx.ScatteredConfig = ttfx.ScatteredConfig.default()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: view str = args[i]
+        if a == "--movement-speed" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_positive_float(v) { .Some(f) => cfg.movement_speed = f, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--movement-easing" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.Easing.parse(v) { .Some(e) => cfg.movement_easing = e, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--final-gradient-stops" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_colors(vals) { .Some(cs) => cfg.final_gradient_stops = cs, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_steps(vals) { .Some(ss) => cfg.final_gradient_steps = ss, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-frames" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match to_i64(v) { .Some(n) => cfg.final_gradient_frames = n, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--final-gradient-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.GradientDirection.parse(v) { .Some(g) => cfg.final_gradient_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else { return .None }
+    }
+    .Some(cfg)
+}
+
+
+priv fn parse_symbols(vals: Vec<str>) -> Option<Vec<str>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<str> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_symbol(vals[i]) { .Some(sym) => out.push(sym), .None => return .None }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+pub fn parse_waves_args(args: Vec<str>) -> Option<ttfx.WavesConfig> {
+    let cfg: ttfx.WavesConfig = ttfx.WavesConfig.default()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: view str = args[i]
+        if a == "--wave-symbols" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_symbols(vals) { .Some(v) => cfg.wave_symbols = v, .None => return .None }
+            i = ni
+        } else if a == "--wave-gradient-stops" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_colors(vals) { .Some(cs) => cfg.wave_gradient_stops = cs, .None => return .None }
+            i = ni
+        } else if a == "--wave-gradient-steps" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_steps(vals) { .Some(ss) => cfg.wave_gradient_steps = ss, .None => return .None }
+            i = ni
+        } else if a == "--wave-count" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_positive_int(v) { .Some(n) => cfg.wave_count = n, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--wave-length" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_positive_int(v) { .Some(n) => cfg.wave_length = n, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--wave-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_character_group(v) { .Some(g) => cfg.wave_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--wave-easing" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.Easing.parse(v) { .Some(e) => cfg.wave_easing = e, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--final-gradient-stops" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_colors(vals) { .Some(cs) => cfg.final_gradient_stops = cs, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_steps(vals) { .Some(ss) => cfg.final_gradient_steps = ss, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.GradientDirection.parse(v) { .Some(g) => cfg.final_gradient_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else { return .None }
+    }
+    .Some(cfg)
+}
+
+pub fn parse_middleout_args(args: Vec<str>) -> Option<ttfx.MiddleoutConfig> {
+    let cfg: ttfx.MiddleoutConfig = ttfx.MiddleoutConfig.default()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: view str = args[i]
+        if a == "--starting-color" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_color_arg(v) { .Some(c) => cfg.starting_color = c, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--expand-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => {
+                if v == "vertical" { cfg.expand_direction = ttfx.ExpandDirection.Vertical }
+                else if v == "horizontal" { cfg.expand_direction = ttfx.ExpandDirection.Horizontal }
+                else { return .None }
+                i = ni
+            }, .None => return .None }
+        } else if a == "--center-movement-speed" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_positive_float(v) { .Some(f) => cfg.center_movement_speed = f, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--full-movement-speed" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_positive_float(v) { .Some(f) => cfg.full_movement_speed = f, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--center-easing" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.Easing.parse(v) { .Some(e) => cfg.center_easing = e, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--full-easing" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.Easing.parse(v) { .Some(e) => cfg.full_easing = e, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--final-gradient-stops" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_colors(vals) { .Some(cs) => cfg.final_gradient_stops = cs, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_steps(vals) { .Some(ss) => cfg.final_gradient_steps = ss, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.GradientDirection.parse(v) { .Some(g) => cfg.final_gradient_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else { return .None }
+    }
+    .Some(cfg)
+}
+
+pub fn parse_pour_args(args: Vec<str>) -> Option<ttfx.PourConfig> {
+    let cfg: ttfx.PourConfig = ttfx.PourConfig.default()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: view str = args[i]
+        if a == "--pour-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => {
+                if v == "up" { cfg.pour_direction = ttfx.PourDirection.Up }
+                else if v == "down" { cfg.pour_direction = ttfx.PourDirection.Down }
+                else if v == "left" { cfg.pour_direction = ttfx.PourDirection.Left }
+                else if v == "right" { cfg.pour_direction = ttfx.PourDirection.Right }
+                else { return .None }
+                i = ni
+            }, .None => return .None }
+        } else if a == "--pour-speed" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_positive_int(v) { .Some(n) => cfg.pour_speed = n, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--movement-speed-range" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_positive_float_range(v) { .Some(r) => cfg.movement_speed_range = r, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--gap" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_non_negative_int(v) { .Some(n) => cfg.gap = n, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--starting-color" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_color_arg(v) { .Some(c) => cfg.starting_color = c, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--final-gradient-stops" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_colors(vals) { .Some(cs) => cfg.final_gradient_stops = cs, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_steps(vals) { .Some(ss) => cfg.final_gradient_steps = ss, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-frames" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match to_i64(v) { .Some(n) => cfg.final_gradient_frames = n, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--final-gradient-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.GradientDirection.parse(v) { .Some(g) => cfg.final_gradient_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--movement-easing" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.Easing.parse(v) { .Some(e) => cfg.movement_easing = e, .None => return .None }; i = ni }, .None => return .None }
+        } else { return .None }
+    }
+    .Some(cfg)
+}
+
+
+pub fn parse_sweep_args(args: Vec<str>) -> Option<ttfx.SweepConfig> {
+    let cfg: ttfx.SweepConfig = ttfx.SweepConfig.default()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: view str = args[i]
+        if a == "--sweep-symbols" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_symbols(vals) { .Some(v) => cfg.sweep_symbols = v, .None => return .None }
+            i = ni
+        } else if a == "--first-sweep-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_character_group(v) { .Some(g) => cfg.first_sweep_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--second-sweep-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_character_group(v) { .Some(g) => cfg.second_sweep_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--final-gradient-stops" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_colors(vals) { .Some(cs) => cfg.final_gradient_stops = cs, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_steps(vals) { .Some(ss) => cfg.final_gradient_steps = ss, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.GradientDirection.parse(v) { .Some(g) => cfg.final_gradient_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else { return .None }
+    }
+    .Some(cfg)
+}
+
+pub fn parse_decrypt_args(args: Vec<str>) -> Option<ttfx.DecryptConfig> {
+    let cfg: ttfx.DecryptConfig = ttfx.DecryptConfig.default()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: view str = args[i]
+        if a == "--typing-speed" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.parse_positive_int(v) { .Some(n) => cfg.typing_speed = n, .None => return .None }; i = ni }, .None => return .None }
+        } else if a == "--ciphertext-colors" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_colors(vals) { .Some(cs) => cfg.ciphertext_colors = cs, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-stops" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_colors(vals) { .Some(cs) => cfg.final_gradient_stops = cs, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = take_list(args, i + 1u64)
+            match parse_steps(vals) { .Some(ss) => cfg.final_gradient_steps = ss, .None => return .None }
+            i = ni
+        } else if a == "--final-gradient-direction" {
+            match need_value(args, i + 1u64) { .Some((v, ni)) => { match ttfx.GradientDirection.parse(v) { .Some(g) => cfg.final_gradient_direction = g, .None => return .None }; i = ni }, .None => return .None }
+        } else { return .None }
+    }
+    .Some(cfg)
+}
+
+
+pub fn parse_pulse_args(args: Vec<str>) -> Option<ttfx.PulseConfig> {
+    let cfg: ttfx.PulseConfig = ttfx.PulseConfig.default()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: view str = args[i]
+        if a == "--pulse-color" {
+            match need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_color_arg(v) { .Some(c) => cfg.pulse_color = c, .None => return .None }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else { return .None }
+    }
+    .Some(cfg)
+}

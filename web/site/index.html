@@ -1,0 +1,186 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors -->
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#090909">
+<meta name="description" content="ttfx — terminal text effects written in pure Blood. Explore 39 effects, play with the real wasm engine, share deterministic recipes, and embed chrome-free terminal animations.">
+<title>ttfx — terminal text effects, written in blood</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/site.css">
+<script type="module" src="assets/explore.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#main">skip to content</a>
+<svg class="ink-defs" aria-hidden="true" focusable="false">
+  <defs>
+    <filter id="stamp-ink" x="-8%" y="-18%" width="116%" height="136%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.055 0.085" numOctaves="2" seed="7" result="n"></feTurbulence>
+      <feDisplacementMap in="SourceGraphic" in2="n" scale="2.2" xChannelSelector="R" yChannelSelector="G"></feDisplacementMap>
+    </filter>
+  </defs>
+</svg>
+
+<header class="site-head">
+  <div class="wrap head-row">
+    <a class="brand" href="index.html" aria-label="ttfx home">
+      <svg class="mark" viewBox="0 0 32 36" aria-hidden="true" focusable="false">
+        <path d="M16 2.6C16 2.6 5.6 15.7 5.6 23.1a10.4 10.4 0 0 0 20.8 0C26.4 15.7 16 2.6 16 2.6Z" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round"/>
+        <rect class="cursor-block" x="11.5" y="20.3" width="9" height="6" rx="0.8"/>
+      </svg>
+      <span class="brand-word">ttfx<span class="brand-cursor" aria-hidden="true">▮</span></span>
+    </a>
+    <nav class="nav" aria-label="primary">
+      <a href="index.html" aria-current="page">explore</a>
+      <a href="play.html">play</a>
+      <a href="index.html#effects">effects</a>
+      <a class="ext" href="https://github.com/omacom/ttfx" rel="noopener noreferrer">source ↗</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main" class="wrap">
+  <noscript>
+    <p class="notice">javascript is required for the live wasm previews and the curated gallery. the raw effect manifest is at <a href="data/effects.json">data/effects.json</a>.</p>
+  </noscript>
+
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="hero-copy">
+      <p class="eyebrow">$ ttfx --web <span class="stamp-inline">pure blood</span></p>
+      <h1 id="hero-title">terminal text effects, <span class="stamp">written in blood</span>.</h1>
+      <p class="lead">a deterministic terminal text effect engine: 39 effects, one pure-Blood core, the same frames as the CLI — rendered locally in your browser. no accounts, no tracking, no server.</p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="play.html">open playground →</a>
+        <a class="btn" href="#gallery">curated gallery</a>
+        <a class="btn btn-ghost" href="#effects">all 39 effects</a>
+      </div>
+      <p class="hero-prompt"><b>$</b> printf 'hello\n' | ttfx --seed 42 --virtual-clock waves --wave-count 1</p>
+    </div>
+
+    <article class="featured" id="featured" aria-labelledby="featured-title">
+      <div class="featured-head">
+        <div>
+          <p class="eyebrow">featured · ravenwood × ttfx</p>
+          <h2 class="featured-title" id="featured-title">Ravenwood × ttfx</h2>
+          <p class="featured-sub" id="featured-sub">the raven rides a cold wave</p>
+        </div>
+        <span class="pill pill-red">featured</span>
+      </div>
+      <div class="term-frame">
+        <div class="term-bar">
+          <span class="prompt"><b>$</b> ttfx waves --seed 42</span>
+          <span class="term-meta" id="featured-meta">80 × 23 · 60 fps</span>
+        </div>
+        <div class="screen" id="featured-screen" role="img" aria-label="featured ravenwood preview">
+          <pre class="term term-poster" id="featured-term" aria-hidden="true"></pre>
+        </div>
+        <div class="transport" role="group" aria-label="featured playback controls">
+          <button class="btn btn-primary btn-sm" id="featured-play" type="button" aria-pressed="false" disabled>loading…</button>
+          <button class="btn btn-sm" id="featured-final" type="button" disabled>final frame</button>
+          <span class="frame-read" id="featured-frame">poster</span>
+          <span class="status-line" id="featured-status" role="status" aria-live="polite"></span>
+        </div>
+        <p class="post-fallback" id="featured-note">static source poster · play renders the real engine frames once (paused under reduced motion)</p>
+      </div>
+      <pre class="sr-only" id="featured-semantic" aria-live="off"></pre>
+      <div class="featured-foot">
+        <div class="tags" id="featured-tags"></div>
+        <div class="group">
+          <a class="btn btn-sm" id="featured-open" href="play.html?effect=waves">open in playground</a>
+        </div>
+      </div>
+    </article>
+  </section>
+
+  <section class="section" id="gallery" aria-labelledby="gallery-title">
+    <div class="section-head">
+      <div>
+        <h2 id="gallery-title">curated gallery</h2>
+        <p>15 presets from the manifest, rendered by the same wasm engine. nothing autoplays; one card plays at a time.</p>
+      </div>
+      <p class="small" id="gallery-total">loading gallery…</p>
+    </div>
+    <form class="filters" id="gallery-filters" role="search" aria-label="filter gallery">
+      <div class="field field-search">
+        <label for="gallery-q">search</label>
+        <input type="search" id="gallery-q" name="q" placeholder="title, effect, tag, blurb" autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="gallery-effect">effect</label>
+        <select id="gallery-effect" name="effect"><option value="">all effects</option></select>
+      </div>
+      <div class="field">
+        <label for="gallery-tag">tag</label>
+        <select id="gallery-tag" name="tag"><option value="">all tags</option></select>
+      </div>
+      <button class="btn btn-sm filters-clear" id="gallery-clear" type="button">clear filters</button>
+    </form>
+    <p class="gallery-count" id="gallery-count" role="status" aria-live="polite">loading…</p>
+    <div class="gallery-grid" id="gallery-grid"></div>
+    <div class="empty-state" id="gallery-empty" hidden>
+      <p>no gallery items match those filters.</p>
+      <button class="btn btn-sm" id="gallery-empty-clear" type="button">clear filters</button>
+    </div>
+    <div class="alert" id="gallery-error" role="alert" hidden></div>
+  </section>
+
+  <section class="section" id="about" aria-labelledby="about-title">
+    <div class="section-head">
+      <div>
+        <h2 id="about-title">how it works</h2>
+        <p>a pure-Blood core compiled to wasm, a thin JS player, and links that carry the recipe itself.</p>
+      </div>
+    </div>
+    <div class="grid-3">
+      <article class="card">
+        <span class="card-num">01</span>
+        <h3>pure blood core</h3>
+        <p>39 effects — 37 ttfx parity ports plus original <code>blooddrip</code> and <code>pulse</code> — in a <code>caps: []</code> core compiled to freestanding wasm. no FFI, no JS reimplementation.</p>
+      </article>
+      <article class="card">
+        <span class="card-num">02</span>
+        <h3>deterministic recipes</h3>
+        <p>effect, text, seed, canvas, fps and options live in the URL fragment as deflate-raw JSON. same recipe, same frames — in the browser and through the CLI.</p>
+      </article>
+      <article class="card">
+        <span class="card-num">03</span>
+        <h3>static &amp; quiet</h3>
+        <p>no backend, cookies, analytics or third-party requests. your text never leaves the tab, and fragment permalinks never reach a server log.</p>
+      </article>
+    </div>
+    <p class="info-box" id="credits-note">
+      effects designed by <a href="https://github.com/ChrisBuilds/terminaltexteffects" rel="noopener noreferrer">TerminalTextEffects</a> (ChrisBuilds), Rust parity port by <a href="https://github.com/omacom/ttfx" rel="noopener noreferrer">ttfx</a>, pure-Blood port blood-ttfx — a personal benchmark-curiosity project, not an official ttfx or TerminalTextEffects release. MIT.
+    </p>
+  </section>
+
+  <section class="section" id="effects" aria-labelledby="effects-title">
+    <div class="section-head">
+      <div>
+        <h2 id="effects-title">all 39 effects</h2>
+        <p>every effect has a docs page with flags, presets and a live sample. 37 parity ports from ttfx plus two originals.</p>
+      </div>
+      <p class="small" id="effects-count"></p>
+    </div>
+    <div class="effects-grid" id="effects-grid"></div>
+    <div class="alert" id="effects-error" role="alert" hidden></div>
+  </section>
+</main>
+
+<footer class="site-foot">
+  <div class="wrap foot-grid">
+    <div class="foot-col">
+      <p><strong>ttfx</strong> — terminal text effects in pure <a href="https://blood-lang.org" rel="noopener noreferrer">Blood</a>. a port of <a href="https://github.com/omacom/ttfx" rel="noopener noreferrer">ttfx</a>, itself a parity port of <a href="https://github.com/ChrisBuilds/terminaltexteffects" rel="noopener noreferrer">TerminalTextEffects</a> v0.15.0.</p>
+      <p>recipes are client-side only; this static site sets no cookies and makes no third-party requests.</p>
+    </div>
+    <div class="foot-col">
+      <p><a href="play.html">playground</a> · <a href="index.html#gallery">gallery</a> · <a href="index.html#effects">effects</a> · <a href="embed.html">embed</a></p>
+      <p class="foot-meta">MIT · personal benchmark project · not an official ttfx or TerminalTextEffects release</p>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

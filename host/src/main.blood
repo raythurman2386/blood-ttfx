@@ -770,9 +770,50 @@ priv fn sync_live_clock(mut ctx: ttfx.EngineCtx, start_ns: u64) needs { std.sys.
     ctx.clock_time = elapsed.to_f64() / 1_000_000_000.0
 }
 
+/// Record-mode safety caps. Recordings are written fully in memory before
+/// encoding, so an unbounded wall-clock or pathological effect must not be
+/// allowed to grow the frame vector without limit. An explicit `--max-frames`
+/// still takes precedence; the byte budget stays safely under the `.ttfx`
+/// codec's 128 MiB decoded-payload limit (including per-frame length headers).
+pub const RECORD_DEFAULT_MAX_FRAMES: u64 = 10_000u64
+pub const RECORD_MAX_RAW_BYTES: u64 = 100_663_296u64
+
+/// Effective record-mode frame limit: explicit `--max-frames` wins, otherwise
+/// use the bounded default.
+pub fn record_frame_cap(max_frames: Option<u64>) -> u64 {
+    max_frames ?? RECORD_DEFAULT_MAX_FRAMES
+}
+
+/// Recording policy: always use the core virtual clock so wall-clock effects
+/// (`matrix`, `thunderstorm`) advance exactly `1/frame_rate` per frame and are
+/// deterministic while frames are captured unpaced. Non-record runs keep their
+/// existing live/parity clock policy untouched.
+pub fn apply_record_clock_policy(mut ctx: ttfx.EngineCtx, recording: bool) {
+    if recording {
+        ctx.virtual_clock = true
+        ctx.clock_time = 0.0
+    }
+}
+
+/// Grid dimensions actually emitted by `EngineCtx.render_string`: each frame
+/// is `visible_right` cells wide and `visible_top` lines tall (not the full
+/// canvas when it is clipped by the terminal). Clamp degenerate bounds to 1 so
+/// the `.ttfx` v1 metadata stays valid.
+pub fn record_dims(ctx: ttfx.EngineCtx) -> (i64, i64) {
+    let w: i64 = if ctx.visible_right > 0i64 { ctx.visible_right } else { 1i64 }
+    let h: i64 = if ctx.visible_top > 0i64 { ctx.visible_top } else { 1i64 }
+    (w, h)
+}
+
 pub fn run_effect<E: ttfx.Effect>(
     mut effect: E, mut ctx: ttfx.EngineCtx, flags: RunFlags,
 ) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.Poll, std.sys.Signals, std.sys.Tty, std.sys.Env } {
+    let recording: bool = match flags.record_file {
+        .Some(_) => true,
+        .None => false,
+    }
+    // Must run before build: matrix/thunderstorm seed their deadlines from the clock.
+    apply_record_clock_policy(mut ctx, recording)
     let clock_start_ns: u64 = if ctx.virtual_clock { 0u64 } else { std.sys.Clock.now() }
     match effect.build(mut ctx) {
         .Some(err) => { err_line("Error: ${error_text(err)}"); return 1u8 }
@@ -781,20 +822,41 @@ pub fn run_effect<E: ttfx.Effect>(
     if flags.record_file is .Some(rec_path) {
         let frames: Vec<str> = []
         let count: u64 = 0u64
+        let raw_used: u64 = 0u64
+        let frame_cap: u64 = record_frame_cap(flags.max_frames)
+        let hit_default_cap: bool = false
+        let hit_size_cap: bool = false
         loop {
             sync_live_clock(mut ctx, clock_start_ns)
             match effect.next_frame(mut ctx) {
                 .Some(frame) => {
+                    let frame_bytes: [u8] = frame
+                    let need: u64 = frame_bytes.len + 4u64
+                    if need > RECORD_MAX_RAW_BYTES - raw_used {
+                        hit_size_cap = true
+                        break
+                    }
+                    raw_used += need
                     frames.push(frame)
                     count += 1u64
-                    if flags.max_frames is .Some(m) && count >= m { break }
+                    if count >= frame_cap {
+                        if flags.max_frames is .None { hit_default_cap = true }
+                        break
+                    }
                 }
                 .None => break,
             }
         }
+        if hit_default_cap {
+            err_line("record: stopped at default frame cap of ${frame_cap} frames")
+        }
+        if hit_size_cap {
+            err_line("record: stopped at recording size cap")
+        }
         let fps: i64 = if ctx.config.frame_rate > 0i64 { ctx.config.frame_rate } else { 60i64 }
-        let w: i64 = if ctx.canvas.width > 0i64 { ctx.canvas.width } else { 1i64 }
-        let h: i64 = if ctx.canvas.height > 0i64 { ctx.canvas.height } else { 1i64 }
+        let dims: (i64, i64) = record_dims(ctx)
+        let w: i64 = dims.0
+        let h: i64 = dims.1
         let rec: ttfx.Recording = ttfx.Recording {
             fps: fps,
             canvas_width: w,

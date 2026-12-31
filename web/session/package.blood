@@ -1,0 +1,12 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Pure shared session facade for the ttfx web platform: effect dispatch, CLI-compatible
+/// option parsing, recipe DTOs and bounded deterministic stepping. No host capabilities.
+Package {
+    name: "ttfx-web"
+    version: "0.1.0"
+    src: "src"
+    caps: []
+    deps: [Dep { name: "ttfx", source: .Path { path: "../.." } }]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

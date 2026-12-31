@@ -1,0 +1,239 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors -->
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#090909">
+<meta name="description" content="ttfx playground — edit text, effect options, seed and canvas, render with the pure-Blood wasm engine, and share the recipe as a permalink, CLI command, embed or download.">
+<title>playground — ttfx</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/site.css">
+<script type="module" src="assets/play.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#main">skip to content</a>
+<header class="site-head">
+  <div class="wrap head-row">
+    <a class="brand" href="index.html" aria-label="ttfx home">
+      <svg class="mark" viewBox="0 0 32 36" aria-hidden="true" focusable="false">
+        <path d="M16 2.6C16 2.6 5.6 15.7 5.6 23.1a10.4 10.4 0 0 0 20.8 0C26.4 15.7 16 2.6 16 2.6Z" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round"/>
+        <rect class="cursor-block" x="11.5" y="20.3" width="9" height="6" rx="0.8"/>
+      </svg>
+      <span class="brand-word">ttfx<span class="brand-cursor" aria-hidden="true">▮</span></span>
+    </a>
+    <nav class="nav" aria-label="primary">
+      <a href="index.html">explore</a>
+      <a href="play.html" aria-current="page">play</a>
+      <a href="index.html#effects">effects</a>
+      <a class="ext" href="https://github.com/omacom/ttfx" rel="noopener noreferrer">source ↗</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main" class="wrap">
+  <div class="play-head">
+    <p class="eyebrow"><b>$</b> ttfx --web</p>
+    <h1>playground</h1>
+    <p class="lead">pick a quick look or tune every knob. the pure-Blood wasm engine renders locally and your recipe rides the URL.</p>
+  </div>
+  <div class="alert" id="global-alert" role="alert" hidden></div>
+
+  <section class="quick-looks" aria-labelledby="quick-looks-title">
+    <div class="looks-head">
+      <div class="looks-title-row">
+        <h2 id="quick-looks-title"><span class="looks-glyph" aria-hidden="true">::</span> quick looks</h2>
+        <button class="btn btn-primary btn-sm surprise-btn" id="surprise-btn" type="button"><span aria-hidden="true">↯</span> surprise me</button>
+      </div>
+      <p>curated stages — click one to load it into the studio, then make it yours.</p>
+    </div>
+    <div class="looks-grid" id="looks" role="group" aria-label="curated quick looks"></div>
+  </section>
+
+  <div class="play-layout">
+    <section class="play-preview" aria-labelledby="preview-title">
+      <h2 id="preview-title" class="sr-only">live preview</h2>
+      <div class="stage-shell">
+        <div class="term-frame" id="term-frame" data-state="empty">
+          <div class="term-bar">
+            <span class="prompt" id="preview-prompt"><b>$</b> ttfx</span>
+            <span class="term-bar-actions">
+              <span class="term-meta" id="preview-meta">80 × 24 · 60 fps</span>
+              <button class="btn btn-sm btn-ghost preview-expand" id="preview-expand" type="button" aria-pressed="false" title="toggle fullscreen preview (f)">expand</button>
+            </span>
+          </div>
+          <div class="screen" id="screen" role="img" aria-label="terminal animation preview">
+            <pre class="term term-poster" id="term" aria-hidden="true"></pre>
+          </div>
+          <div class="transport transport-main" role="group" aria-label="preview playback controls">
+            <button class="btn btn-primary btn-sm" id="play-btn" type="button" aria-pressed="false" disabled>play</button>
+            <button class="btn btn-sm" id="restart-btn" type="button" disabled>restart</button>
+            <span class="transport-sep" aria-hidden="true"></span>
+            <label class="inline-label"><input type="checkbox" id="loop-chk" checked> loop</label>
+            <label class="inline-label"><span>speed</span>
+              <select id="speed-sel" aria-label="playback speed">
+                <option value="0.5">0.5×</option>
+                <option value="1" selected>1×</option>
+                <option value="2">2×</option>
+              </select>
+            </label>
+            <span class="frame-read" id="frame-read">frame 0 / 0</span>
+          </div>
+          <div class="transport transport-timeline" role="group" aria-label="frame timeline">
+            <label class="sr-only" for="frame-range">frame</label>
+            <input type="range" id="frame-range" min="0" max="0" value="0" step="1" disabled>
+            <span class="status-line" id="preview-status" role="status" aria-live="polite">loading manifest…</span>
+          </div>
+          <div class="alert" id="render-error" role="alert" hidden></div>
+        </div>
+      </div>
+      <div class="stage-meta">
+        <span class="stage-fx"><span class="pill" id="preview-origin">ttfx</span> <strong id="preview-effect">waves</strong></span>
+        <span class="stage-blurb" id="preview-blurb">loading manifest…</span>
+      </div>
+      <div class="stage-cli">
+        <span class="stage-cli-tag" aria-hidden="true">$ cli</span>
+        <code class="stage-cli-cmd" id="preview-cli"></code>
+        <button class="btn btn-sm" id="preview-copy-cli" type="button">copy CLI</button>
+      </div>
+      <p class="stage-cli-status status-line" id="preview-copy-status" role="status" aria-live="polite"></p>
+      <pre class="sr-only" id="semantic-final" aria-live="off"></pre>
+      <details>
+        <summary>keyboard shortcuts</summary>
+        <ul class="shortcut-list">
+          <li><span class="kbd">space</span> / <span class="kbd">k</span> play / pause</li>
+          <li><span class="kbd">r</span> restart</li>
+          <li><span class="kbd">f</span> fullscreen preview</li>
+          <li><span class="kbd">←</span> <span class="kbd">→</span> step one frame · <span class="kbd">home</span> / <span class="kbd">end</span></li>
+          <li>shortcuts are ignored while typing in fields or on buttons</li>
+        </ul>
+      </details>
+      <p class="hint">under <code>prefers-reduced-motion</code> edits show the final frame and never autoplay; press play to animate explicitly.</p>
+    </section>
+
+    <div class="play-editor">
+      <section class="panel" aria-labelledby="effect-panel-title">
+        <h2 id="effect-panel-title"><span class="step">01</span>effect</h2>
+        <div class="field">
+          <label for="effect-sel">effect</label>
+          <select id="effect-sel"></select>
+        </div>
+        <p class="hint" id="effect-blurb"></p>
+        <p class="hint"><a id="effect-docs-link" href="effect.html?id=highlight">effect docs, flags &amp; presets →</a></p>
+        <h3 id="presets-label">presets</h3>
+        <div class="preset-cards" id="presets" role="group" aria-labelledby="presets-label"></div>
+        <p class="hint" id="preset-hint">pick a preset to load its text, seed and options.</p>
+      </section>
+
+      <section class="panel" aria-labelledby="text-panel-title">
+        <h2 id="text-panel-title"><span class="step">02</span>text</h2>
+        <div class="field">
+          <div class="field-top">
+            <label for="text-input">input text</label>
+            <span class="hint" id="text-count">0 chars · 0 lines · 0 / 8192 bytes</span>
+          </div>
+          <textarea id="text-input" class="code-input" rows="8" wrap="soft" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="text-hint text-count"></textarea>
+          <p class="hint" id="text-hint">plain text or ASCII art, preserved exactly. max 8192 UTF-8 bytes. existing ANSI colors are preserved by the engine.</p>
+        </div>
+        <div class="field">
+          <label for="title-input">title <span class="muted">(optional)</span></label>
+          <input type="text" id="title-input" maxlength="120" autocomplete="off" aria-describedby="title-hint">
+          <p class="hint" id="title-hint">used in standalone exports and embed titles; max 120 chars.</p>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="engine-panel-title">
+        <h2 id="engine-panel-title"><span class="step">03</span>seed &amp; canvas</h2>
+        <div class="field">
+          <label for="seed-input">seed (u64 decimal)</label>
+          <div class="input-group">
+            <input type="text" id="seed-input" inputmode="numeric" pattern="[0-9]*" autocomplete="off" aria-describedby="seed-hint">
+            <button class="btn btn-sm" id="seed-random" type="button">randomize</button>
+          </div>
+          <p class="hint" id="seed-hint">pinned in the recipe; 0–18446744073709551615.</p>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="cols-input">cols <span class="muted">20–240</span></label>
+            <input type="number" id="cols-input" min="20" max="240" step="1" inputmode="numeric">
+          </div>
+          <div class="field">
+            <label for="rows-input">rows <span class="muted">8–120</span></label>
+            <input type="number" id="rows-input" min="8" max="120" step="1" inputmode="numeric">
+          </div>
+          <div class="field">
+            <label for="fps-input">fps <span class="muted">1–60</span></label>
+            <input type="number" id="fps-input" min="1" max="60" step="1" inputmode="numeric">
+          </div>
+          <div class="field">
+            <label for="maxframes-input">max frames <span class="muted">0–3000</span></label>
+            <input type="number" id="maxframes-input" min="0" max="3000" step="1" inputmode="numeric">
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="anchor-canvas">anchor canvas</label>
+            <select id="anchor-canvas"></select>
+          </div>
+          <div class="field">
+            <label for="anchor-text">anchor text</label>
+            <select id="anchor-text"></select>
+          </div>
+        </div>
+        <div class="check-row" role="group" aria-label="render options">
+          <label class="check"><input type="checkbox" id="wrap-chk"> wrap text</label>
+          <label class="check"><input type="checkbox" id="nocolor-chk"> no color</label>
+          <label class="check"><input type="checkbox" id="xterm-chk"> xterm colors</label>
+        </div>
+        <div class="field">
+          <label for="extra-flags">extra CLI flags</label>
+          <input type="text" id="extra-flags" class="code-input" autocomplete="off" spellcheck="false" placeholder="--wave-count 2 --wave-direction ..." aria-describedby="extra-hint">
+          <p class="hint" id="extra-hint">appended after the preset's options; shell-like quoting (single/double quotes). reset when you pick a preset.</p>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="share-panel-title">
+        <h2 id="share-panel-title"><span class="step">04</span>share &amp; export</h2>
+        <p class="hint" id="recipe-size">recipe link: —</p>
+        <div class="share-actions" role="group" aria-label="copy and download">
+          <button class="btn btn-sm btn-primary" id="copy-link" type="button">copy permalink</button>
+          <button class="btn btn-sm" id="copy-cli" type="button">copy CLI</button>
+          <button class="btn btn-sm" id="copy-embed" type="button">copy embed</button>
+          <button class="btn btn-sm" id="dl-ttfx" type="button">download .ttfx</button>
+          <button class="btn btn-sm" id="dl-html" type="button">download .html</button>
+          <button class="btn btn-sm btn-ghost" id="dl-json" type="button">recipe .json</button>
+        </div>
+        <p class="status-line" id="copy-status" role="status" aria-live="polite"></p>
+        <details>
+          <summary>CLI command</summary>
+          <pre class="code-out" id="cli-out"></pre>
+        </details>
+        <details>
+          <summary>embed snippet</summary>
+          <pre class="code-out" id="embed-out"></pre>
+        </details>
+        <p class="hint">downloads run the same wasm engine on demand; the .ttfx cartridge and standalone .html work offline.</p>
+      </section>
+    </div>
+  </div>
+  <noscript>
+    <p class="notice">javascript is required for the playground. the raw effect manifest is at <a href="data/effects.json">data/effects.json</a>.</p>
+  </noscript>
+</main>
+
+<footer class="site-foot">
+  <div class="wrap foot-grid">
+    <div class="foot-col">
+      <p><strong>ttfx</strong> — terminal text effects in pure <a href="https://blood-lang.org" rel="noopener noreferrer">Blood</a>. recipes stay in the URL fragment; this static page sets no cookies and makes no third-party requests.</p>
+    </div>
+    <div class="foot-col">
+      <p><a href="index.html">explore</a> · <a href="index.html#gallery">gallery</a> · <a href="index.html#effects">effects</a></p>
+      <p class="foot-meta">MIT · personal benchmark project · not an official ttfx or TerminalTextEffects release</p>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

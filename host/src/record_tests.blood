@@ -1,0 +1,66 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Host recording safety tests: metadata dims, record clock policy and caps.
+namespace ttfx_cli
+
+priv fn test_ctx(cols: i64, rows: i64, canvas_w: i64, canvas_h: i64) -> Option<ttfx.EngineCtx> {
+    let cfg: ttfx.TerminalConfig = ttfx.TerminalConfig.default()
+    cfg.canvas_width = canvas_w
+    cfg.canvas_height = canvas_h
+    ttfx.EngineCtx.parse("ab", cfg, cols, rows, ttfx.Rng.seeded(1u64))
+}
+
+test "record_dims uses visible frame grid not canvas dims" {
+    let ctx_opt: Option<ttfx.EngineCtx> = test_ctx(40i64, 10i64, 100i64, 20i64)
+    let ctx: ttfx.EngineCtx = match ctx_opt {
+        .Some(c) => c,
+        .None => { assert false; return },
+    }
+    assert ctx.canvas.width == 100i64
+    assert ctx.canvas.height == 20i64
+    assert ctx.visible_right == 40i64
+    assert ctx.visible_top == 10i64
+    let dims: (i64, i64) = record_dims(ctx)
+    assert dims.0 == 40i64
+    assert dims.1 == 10i64
+
+    // Degenerate visible bounds still produce valid >=1 metadata.
+    ctx.visible_right = 0i64
+    ctx.visible_top = -3i64
+    let clamped: (i64, i64) = record_dims(ctx)
+    assert clamped.0 == 1i64
+    assert clamped.1 == 1i64
+}
+
+test "record clock policy forces virtual clock only for recordings" {
+    let ctx_opt: Option<ttfx.EngineCtx> = test_ctx(80i64, 24i64, -1i64, -1i64)
+    let ctx: ttfx.EngineCtx = match ctx_opt {
+        .Some(c) => c,
+        .None => { assert false; return },
+    }
+    assert !ctx.virtual_clock
+    ctx.clock_time = 5.0
+    apply_record_clock_policy(mut ctx, true)
+    assert ctx.virtual_clock
+    assert ctx.clock_time == 0.0
+    let _ = ctx.frame()
+    assert ctx.clock_time > 0.0
+
+    let live_opt: Option<ttfx.EngineCtx> = test_ctx(80i64, 24i64, -1i64, -1i64)
+    let live: ttfx.EngineCtx = match live_opt {
+        .Some(c) => c,
+        .None => { assert false; return },
+    }
+    live.clock_time = 1.25
+    apply_record_clock_policy(mut live, false)
+    assert !live.virtual_clock
+    assert live.clock_time == 1.25
+}
+
+test "record caps default to 10000 frames and honor explicit max-frames" {
+    assert RECORD_DEFAULT_MAX_FRAMES == 10_000u64
+    assert record_frame_cap(.None) == RECORD_DEFAULT_MAX_FRAMES
+    assert record_frame_cap(.Some(1u64)) == 1u64
+    assert record_frame_cap(.Some(20_000u64)) == 20_000u64
+    assert RECORD_MAX_RAW_BYTES < ttfx.MAX_DECODED_PAYLOAD
+}

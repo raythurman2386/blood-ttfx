@@ -1,0 +1,72 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors -->
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#090909">
+<meta name="robots" content="noindex">
+<meta name="description" content="ttfx embed player — chrome-free terminal text effect.">
+<title>ttfx embed</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/site.css">
+<script type="module" src="assets/embed.js"></script>
+</head>
+<body class="embed-body">
+<a class="skip-link" href="#embed-root">skip to player</a>
+<main class="embed-root" id="embed-root">
+  <noscript>
+    <p class="alert embed-error-card">javascript is required to play this embedded terminal text effect.</p>
+  </noscript>
+
+  <div class="alert embed-error-card" id="embed-error" role="alert" hidden>
+    <h1>ttfx embed</h1>
+    <p id="embed-error-msg">no recipe in this link.</p>
+    <p><a class="btn btn-sm" href="play.html">open playground</a></p>
+  </div>
+
+  <div id="embed-player" hidden>
+    <div class="embed-head">
+      <h1 class="embed-title" id="embed-title">ttfx</h1>
+      <div class="embed-meta" id="embed-meta"></div>
+    </div>
+    <div class="term-frame" id="embed-frame-wrap">
+      <div class="screen" id="embed-screen" role="img" aria-label="terminal animation">
+        <pre class="term term-poster" id="embed-term" aria-hidden="true"></pre>
+      </div>
+      <div class="transport" role="group" aria-label="playback controls">
+        <button class="btn btn-primary btn-sm" id="embed-play" type="button" aria-pressed="false" disabled>play</button>
+        <button class="btn btn-sm" id="embed-restart" type="button" disabled>restart</button>
+        <label class="inline-label"><input type="checkbox" id="embed-loop"> loop</label>
+        <label class="inline-label"><span>speed</span>
+          <select id="embed-speed" aria-label="playback speed">
+            <option value="0.5">0.5×</option>
+            <option value="1" selected>1×</option>
+            <option value="2">2×</option>
+          </select>
+        </label>
+        <span class="frame-read" id="embed-frame">frame 0 / 0</span>
+        <button class="btn btn-sm" id="embed-fullscreen" type="button">fullscreen</button>
+      </div>
+      <div class="transport" role="group" aria-label="player status">
+        <span class="status-line" id="embed-status" role="status" aria-live="polite">loading…</span>
+      </div>
+    </div>
+    <div class="alert" id="embed-engine-error" role="alert" hidden></div>
+    <pre class="sr-only" id="embed-semantic" aria-live="off"></pre>
+    <div class="embed-foot">
+      <div class="group">
+        <button class="btn btn-sm" id="embed-copy-text" type="button">copy text</button>
+        <button class="btn btn-sm" id="embed-dl-ttfx" type="button">.ttfx</button>
+        <button class="btn btn-sm" id="embed-dl-html" type="button">.html</button>
+        <a class="btn btn-sm" id="embed-open" href="play.html" target="_blank" rel="noopener">open in playground ↗</a>
+      </div>
+      <span><a href="index.html" target="_blank" rel="noopener">ttfx</a> · pure blood terminal effects</span>
+    </div>
+  </div>
+</main>
+</body>
+</html>

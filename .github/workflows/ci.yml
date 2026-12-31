@@ -1,0 +1,70 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+# SPDX-License-Identifier: MIT
+# Pull-request and main-branch verification for the Blood core/host and web platform.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "ci-${{ github.ref }}"
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: web static + bridge
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify checked-in WASM and site tests
+        run: |
+          test -s web/site/assets/ttfx_web.wasm
+          REQUIRE_BRIDGE=1 node tools/web/test_site.mjs
+          python3 tools/webgen/validate_manifest.py
+
+  blood:
+    name: blood verify + web pipeline
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Clang and wasm-ld
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld
+
+      - name: Install pinned Blood toolchain
+        run: |
+          curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+          VERSION="$(sed -n 's/.*ref: "refs\/tags\/v\([0-9][0-9.]*\)".*/\1/p' package.lock | head -n 1)"
+          sh install.sh --version "$VERSION"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Verify Blood toolchain
+        run: blood --version
+
+      - name: Native core/host verification
+        env:
+          BLOOD_CC: clang
+        run: bash tools/verify.sh
+
+      - name: Web platform verification
+        env:
+          BLOOD_CC: clang
+        run: bash tools/web/verify_web.sh
