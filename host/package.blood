@@ -8,6 +8,7 @@ Package {
     entry: "ttfx_cli.main"
     caps: [.Fs, .Net, .Process, .Stdio, .Env, .Clock, .Tty, .Random, .Scheduler]
     test_caps: [.Fs, .Net, .Process, .Env, .Stdio, .Clock, .Tty, .Random, .Scheduler]
+    ffi: Ffi {}
     deps: [Dep { name: "ttfx", source: .Path { path: ".." } }]
     test_deps: [Dep { name: "verify", source: .Blood }]
 }

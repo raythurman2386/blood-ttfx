@@ -14,7 +14,7 @@ if [ -d /tmp/opencode/blood-home ]; then
   export HOME=/tmp/opencode/blood-home
 fi
 if ! command -v blood >/dev/null 2>&1; then
-  echo "verify: blood compiler not found on PATH (install Blood 0.0.28 and clang)" >&2
+  echo "verify: blood compiler not found on PATH (install Blood 0.0.29 and clang)" >&2
   exit 2
 fi
 export TMPDIR="$(pwd)/target/tmp"
