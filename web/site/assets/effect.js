@@ -37,7 +37,10 @@ function recipeFromDefault(fx, overrides = {}) {
     cols: d.cols ?? 80,
     rows: d.rows ?? 24,
     max_frames: d.max_frames ?? 3000,
+    anchor_canvas: d.anchor_canvas ?? (d.art ? 'c' : 'sw'),
+    anchor_text: d.anchor_text ?? (d.art ? 'c' : 'sw'),
     options: Array.isArray(d.options) ? d.options.slice() : [],
+    art: d.art,
     ...overrides,
   });
 }
@@ -54,7 +57,10 @@ function recipeFromPreset(fx, preset) {
     cols: preset.cols ?? d.cols ?? 80,
     rows: preset.rows ?? d.rows ?? 24,
     max_frames: preset.max_frames ?? d.max_frames ?? 3000,
+    anchor_canvas: preset.anchor_canvas ?? (preset.art || d.art ? 'c' : 'sw'),
+    anchor_text: preset.anchor_text ?? (preset.art || d.art ? 'c' : 'sw'),
     options: Array.isArray(preset.options) ? preset.options.slice() : [],
+    art: preset.art || d.art,
   });
 }
 

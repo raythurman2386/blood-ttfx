@@ -135,8 +135,23 @@
             <label for="text-input">input text</label>
             <span class="hint" id="text-count">0 chars · 0 lines · 0 / 8192 bytes</span>
           </div>
-          <textarea id="text-input" class="code-input" rows="8" wrap="soft" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="text-hint text-count"></textarea>
+          <textarea id="text-input" class="code-input" rows="8" wrap="soft" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="text-hint text-count art-hint"></textarea>
+          <div class="art-toolbar" role="group" aria-label="ASCII-art banner tools">
+            <label class="inline-label art-style-label" for="art-style"><span>banner style</span>
+              <select id="art-style" aria-label="banner style">
+                <option value="auto" selected>auto</option>
+                <option value="block">block</option>
+                <option value="classic">classic</option>
+                <option value="compact">compact</option>
+                <option value="mini">mini</option>
+              </select>
+            </label>
+            <button class="btn btn-sm art-apply" id="art-apply" type="button">bannerize</button>
+            <label class="check art-auto-label"><input type="checkbox" id="art-auto" checked> auto-art on paste</label>
+          </div>
+          <p class="hint art-status-line"><span id="art-status" role="status" aria-live="polite">plain text · bannerize to make ASCII art</span></p>
           <p class="hint" id="text-hint">plain text or ASCII art, preserved exactly. max 8192 UTF-8 bytes. existing ANSI colors are preserved by the engine.</p>
+          <p class="hint" id="art-hint">short single-line input can be bannerized; paste with auto-art converts immediately and loaded art refits when cols/rows change.</p>
         </div>
         <div class="field">
           <label for="title-input">title <span class="muted">(optional)</span></label>

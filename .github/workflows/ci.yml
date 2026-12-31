@@ -30,9 +30,11 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Verify checked-in WASM and site tests
+      - name: Verify checked-in WASM, banner fonts/examples, and site tests
         run: |
           test -s web/site/assets/ttfx_web.wasm
+          python3 tools/webgen/gen_banner_fonts.py --check
+          node tools/webgen/bannerize_examples.mjs --check
           REQUIRE_BRIDGE=1 node tools/web/test_site.mjs
           python3 tools/webgen/validate_manifest.py
 

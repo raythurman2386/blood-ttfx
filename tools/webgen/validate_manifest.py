@@ -3,9 +3,12 @@
 # SPDX-License-Identifier: MIT
 """Validate the blood-ttfx web effect manifest and gallery.
 
-Static checks cover schema, the full 39-effect set, bounds, uniqueness and
-terminal text fit.  Pass --run to execute every manifest default, manifest
-preset and gallery item through target/ttfx-blood with a virtual clock.
+Static checks cover schema, the full 39-effect set, bounds, uniqueness,
+terminal text fit and optional `art: {source, style}` provenance metadata
+(required on manifest defaults/presets and gallery items; optional on the
+featured gallery entry).  Pass --run to execute every manifest default,
+manifest preset and gallery item through target/ttfx-blood with a virtual
+clock.
 
 Exit status is 0 only when every enabled check passes.
 """
@@ -37,6 +40,9 @@ EXPECTED_EFFECTS = [
 ]
 EXPECTED_EFFECT_SET = set(EXPECTED_EFFECTS)
 ORIGINAL_EFFECTS = {"blooddrip", "pulse"}
+ART_STYLES = ("auto", "block", "classic", "compact", "mini")
+ART_KEYS = {"source", "style"}
+ART_SOURCE_MAX_BYTES = 8192
 
 
 def is_int(value) -> bool:
@@ -130,7 +136,50 @@ def validate_tags(errors: list[str], label: str, tags) -> None:
             fail(errors, label, "tags must be non-empty strings")
 
 
-def validate_text_spec(errors: list[str], label: str, spec: dict) -> None:
+def validate_art(errors: list[str], label: str, spec: dict, required: bool = False) -> None:
+    if "art" not in spec:
+        if required:
+            fail(errors, label, "missing 'art' metadata object")
+        return
+    art = spec["art"]
+    if not isinstance(art, dict):
+        fail(errors, label, "'art' must be an object with source and style")
+        return
+    extra = sorted(set(art) - ART_KEYS)
+    if extra:
+        fail(errors, label, "'art' has unknown keys: " + ", ".join(extra))
+    if "source" not in art:
+        fail(errors, label, "'art.source' is required")
+    else:
+        source = art["source"]
+        if not isinstance(source, str):
+            fail(errors, label, "'art.source' must be a string")
+        elif not source.strip():
+            fail(errors, label, "'art.source' must not be empty")
+        else:
+            try:
+                encoded = source.encode("utf-8", "strict")
+            except UnicodeEncodeError:
+                fail(errors, label, "'art.source' is not well-formed Unicode")
+            else:
+                if len(encoded) > ART_SOURCE_MAX_BYTES:
+                    fail(errors, label, f"'art.source' exceeds {ART_SOURCE_MAX_BYTES} bytes")
+            for ch in source:
+                cp = ord(ch)
+                if cp in (0x09, 0x0A):
+                    continue
+                if cp < 0x20 or 0x7F <= cp <= 0x9F:
+                    fail(errors, label, "'art.source' contains a disallowed control character")
+                    break
+    if "style" not in art:
+        fail(errors, label, "'art.style' is required")
+    else:
+        style = art["style"]
+        if not isinstance(style, str) or style not in ART_STYLES:
+            fail(errors, label, "'art.style' must be one of " + "|".join(ART_STYLES))
+
+
+def validate_text_spec(errors: list[str], label: str, spec: dict, art_required: bool = False) -> None:
     validate_caps(errors, label, spec)
     text = spec.get("text")
     cols = spec.get("cols")
@@ -138,6 +187,7 @@ def validate_text_spec(errors: list[str], label: str, spec: dict) -> None:
     if is_int(cols) and is_int(rows):
         validate_text(errors, label, text, cols, rows)
     validate_options(errors, label, spec.get("options"))
+    validate_art(errors, label, spec, required=art_required)
 
 
 def validate_manifest(errors: list[str], manifest) -> dict[str, dict]:
@@ -181,7 +231,7 @@ def validate_manifest(errors: list[str], manifest) -> dict[str, dict]:
         if not isinstance(default, dict):
             fail(errors, label, "missing default object")
         else:
-            validate_text_spec(errors, f"{label} default", default)
+            validate_text_spec(errors, f"{label} default", default, art_required=True)
 
         presets = effect.get("presets")
         preset_names: set[str] = set()
@@ -200,7 +250,7 @@ def validate_manifest(errors: list[str], manifest) -> dict[str, dict]:
                         fail(errors, plabel, "duplicate preset name for effect")
                     preset_names.add(name)
                 require_str(errors, plabel, preset, "blurb")
-                validate_text_spec(errors, plabel, preset)
+                validate_text_spec(errors, plabel, preset, art_required=True)
 
         flags = effect.get("flags")
         used_flags: set[str] = set()
@@ -270,7 +320,8 @@ def validate_gallery(errors: list[str], gallery, effects_by_id: dict[str, dict])
         effect_id = featured.get("effect")
         if isinstance(effect_id, str) and effect_id not in effects_by_id:
             fail(errors, flabel, f"unknown effect '{effect_id}'")
-        validate_text_spec(errors, flabel, featured)
+        # The curated Ravenwood featured entry may omit generated-art metadata.
+        validate_text_spec(errors, flabel, featured, art_required=False)
 
     items = gallery.get("items")
     if not isinstance(items, list):
@@ -298,7 +349,7 @@ def validate_gallery(errors: list[str], gallery, effects_by_id: dict[str, dict])
         effect_id = item.get("effect")
         if isinstance(effect_id, str) and effect_id not in effects_by_id:
             fail(errors, label, f"unknown effect '{effect_id}'")
-        validate_text_spec(errors, label, item)
+        validate_text_spec(errors, label, item, art_required=True)
 
 
 def load_json(errors: list[str], path: Path, label: str):

@@ -176,6 +176,7 @@ test('wasm module has zero imports and the expected bridge exports', () => {
     'blood_alloc',
     'blood_free',
     'memory',
+    'ttfx_web_banner',
     'ttfx_web_close',
     'ttfx_web_export_html',
     'ttfx_web_export_ttfx',
@@ -375,6 +376,117 @@ test('exportTtfx matches native record bytes; exportHtml matches native export',
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('banner renders JSON BannerResult with defaults and style overrides', async () => {
+  const block = await engine.banner('BLOOD');
+  assert.deepEqual(Object.keys(block).sort(), [
+    'fallback', 'height', 'message', 'ok', 'scaled', 'style', 'text', 'width', 'wrapped',
+  ]);
+  assert.equal(block.ok, true);
+  assert.equal(block.style, 'block');
+  assert.equal(block.width, 41);
+  assert.equal(block.height, 5);
+  assert.equal(block.scaled, 1);
+  assert.equal(block.fallback, false);
+  assert.equal(block.wrapped, false);
+  assert.equal(block.message, '');
+  assert.equal(block.text.split('\n').length, 5);
+  assert.ok(block.text.split('\n').every((line) => line.includes('██')));
+  assert.ok(block.text.includes('██████  ██       ██████   ██████  ██████'));
+
+  const classic = await engine.banner('BLOOD', { style: 'classic' });
+  assert.equal(classic.ok, true);
+  assert.equal(classic.style, 'classic');
+  assert.equal(classic.width, 44);
+  assert.equal(classic.height, 5);
+  assert.equal(classic.message, '');
+  assert.ok(classic.text.includes('  ____     _         ___      ___     ____'));
+  assert.ok(!classic.text.includes('█'));
+
+  const compact = await engine.banner('BLOOD', { style: 'compact', maxCols: 80, maxRows: 24 });
+  assert.equal(compact.style, 'compact');
+  assert.equal(compact.width, 40);
+  assert.equal(compact.height, 4);
+});
+
+test('banner wraps, scales short input, and respects caps', async () => {
+  const machine = await engine.banner('IN THE MACHINE');
+  assert.equal(machine.ok, true);
+  assert.equal(machine.style, 'block');
+  assert.equal(machine.width, 55);
+  assert.equal(machine.height, 11);
+  assert.equal(machine.wrapped, true);
+  assert.equal(machine.message, 'wrapped');
+  assert.ok(machine.text.includes('\n\n'));
+  assert.ok(machine.text.includes('██'));
+
+  const single = await engine.banner('A');
+  assert.equal(single.ok, true);
+  assert.equal(single.style, 'block');
+  assert.equal(single.scaled, 2);
+  assert.equal(single.width, 14);
+  assert.equal(single.height, 10);
+  assert.equal(single.message, 'scaled 2x');
+  assert.ok(single.text.includes('██████████████'));
+
+  const compactA = await engine.banner('A', { style: 'auto', maxCols: 80, maxRows: 4 });
+  assert.equal(compactA.ok, true);
+  assert.equal(compactA.style, 'compact');
+  assert.equal(compactA.width, 8);
+  assert.equal(compactA.height, 4);
+  assert.equal(compactA.scaled, 1);
+  assert.equal(compactA.message, 'auto fallback to compact');
+
+  const fallback = await engine.banner('BLOOD', { style: 'auto', maxCols: 8, maxRows: 3 });
+  assert.equal(fallback.ok, true);
+  assert.equal(fallback.style, 'plain');
+  assert.equal(fallback.fallback, true);
+  assert.equal(fallback.wrapped, false);
+  assert.equal(fallback.text, 'BLOOD');
+  assert.equal(fallback.width, 5);
+  assert.equal(fallback.height, 1);
+  assert.equal(fallback.message, 'no style fits; plain fallback');
+
+  const clamped = await engine.banner('A', { style: 'auto', maxCols: 0, maxRows: 0 });
+  assert.equal(clamped.ok, true);
+  assert.equal(clamped.style, 'mini');
+  assert.equal(clamped.width, 5);
+  assert.equal(clamped.height, 2);
+  assert.equal(clamped.message, 'auto fallback to mini');
+});
+
+test('banner passes through existing art, rejects empty input as ok=false, and validates options', async () => {
+  const art = await engine.banner('  ██ BLOOD ██  \n  ██       ');
+  assert.equal(art.ok, true);
+  assert.equal(art.style, 'plain');
+  assert.equal(art.fallback, false);
+  assert.equal(art.wrapped, false);
+  assert.equal(art.message, 'already art');
+  assert.equal(art.text, '██ BLOOD ██  \n  ██');
+  assert.equal(art.width, 13);
+  assert.equal(art.height, 2);
+
+  const empty = await engine.banner('');
+  assert.equal(empty.ok, false);
+  assert.equal(empty.style, 'plain');
+  assert.equal(empty.text, '');
+  assert.equal(empty.width, 0);
+  assert.equal(empty.height, 0);
+  assert.equal(empty.fallback, false);
+  assert.equal(empty.wrapped, false);
+  assert.equal(empty.message, 'empty input');
+
+  const whitespace = await engine.banner('  \n\t ');
+  assert.equal(whitespace.ok, false);
+  assert.equal(whitespace.message, 'empty input');
+
+  await assert.rejects(() => engine.banner('A', 'bad'), /options/);
+  await assert.rejects(() => engine.banner('A', { maxCols: 1.5 }), /maxCols/);
+  await assert.rejects(() => engine.banner('A', { maxRows: -1.5 }), /maxRows/);
+  const numericText = await engine.banner(42, { style: 'mini' });
+  assert.equal(numericText.ok, true);
+  assert.equal(numericText.style, 'mini');
 });
 
 let failed = 0;

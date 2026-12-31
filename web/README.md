@@ -64,11 +64,11 @@ secure context.
 | File | Purpose |
 | --- | --- |
 | `index.html` | **Explore** — brand hero, featured Ravenwood × ttfx showcase (text poster, click-to-play once), curated gallery (15 items from `data/gallery.json`) with search + effect/tag filters and a single live card at a time, 39-effect catalog, how-it-works/credits. |
-| `play.html` | **Generate / playground** — effect picker grouped by origin, preset chips, text/title/seed/run controls, shell-like extra flags, live wasm terminal preview (play/pause/restart/loop/speed/scrub/frame counter), live `#r=` permalink, CLI command, embed snippet, downloads (`.ttfx`, `.html`, recipe `.json`), validation and render errors. Supports `?effect=<id>` and `#r=<recipe>`. |
+| `play.html` | **Generate / playground** — studio header, gallery quick looks + surprise me, effect picker grouped by origin, richer preset cards, text/title/seed/run controls, shell-like extra flags, ASCII-art banner toolbar (`auto`/`block`/`classic`/`compact`/`mini`, `bannerize`, auto-art-on-paste, provenance status), live wasm terminal preview (play/pause/restart/loop/speed/scrub/frame counter), fullscreen expand, live `#r=` permalink, CLI strip, embed snippet, downloads (`.ttfx`, `.html`, recipe `.json`), validation and render errors. Supports `?effect=<id>` and `#r=<recipe>`. |
 | `embed.html` | **View / Share** — chrome-free player reading `#r=<recipe>` (or `?r=<payload>`). Query flags: `chrome=0` (hide title/footer chrome), `autoplay=0`, `loop=1`, `speed=0.5\|1\|2`, `bg=transparent`. Controls: play/pause, restart, loop, speed, fullscreen, copy final text, `.ttfx`/`.html` downloads, open in playground. Invalid/missing recipes show a friendly error card. |
 | `effect.html?id=<effect>` | **Docs / demo** for one of the 39 effects: blurb, tags, origin, flags table, default run settings, presets (play in the sample panel, copy CLI, remix in playground), and an on-demand wasm sample (never autoplays on load). Missing `id` falls back to `highlight`; unknown ids warn and fall back. |
-| `data/effects.json` | Manifest: 39 effects (37 ttfx parity ports + `blooddrip` + `pulse`), defaults, 84 presets, flag hints. |
-| `data/gallery.json` | Featured Ravenwood recipe + 15 curated gallery items. |
+| `data/effects.json` | Manifest: 39 effects (37 ttfx parity ports + `blooddrip` + `pulse`), defaults, 84 presets, flag hints; examples carry fitted banner art + `art: {source, style}` provenance. |
+| `data/gallery.json` | Featured Ravenwood (curated character art) + 15 curated gallery items with generated banner art + `art` metadata. |
 
 ### Assets
 
@@ -84,7 +84,47 @@ secure context.
 - `assets/favicon.svg` — original blood-drop + terminal-cursor mark.
 - `assets/ttfx-bridge.js`, `assets/ttfx_web.wasm` — hand-written bridge + pure-Blood wasm
   module (`web/wasm/`); the site only calls the bridge contract (`loadEngine`,
-  `engine.open/renderAll/exportTtfx/exportHtml`).
+  `engine.open/renderAll/exportTtfx/exportHtml/banner`).
+
+## ASCII-art banner generator
+
+Short example strings are rendered as fitted FIGlet-style banners by a **pure-Blood**
+generator in `src/formats/banner.blood` with precompiled glyph tables in
+`src/formats/banner_fonts.blood`. Fonts are vendored with licenses under
+`tools/webgen/fonts/`: ANSI Regular (`block`, MIT as declared upstream), and FIGlet
+`standard`/`small`/`mini` (`classic`/`compact`/`mini`, BSD-3-Clause). `ANSI Shadow` is not
+vendored; the old gallery Colorshift banner was regenerated from `BLOOD` with the vetted
+block font. See `NOTICE` and `tools/webgen/fonts/README.md`.
+
+```
+banner_render(text, style, max_cols, max_rows) -> BannerResult {
+  ok, style, text, width, height, scaled, fallback, wrapped, message
+}
+```
+
+- Styles/order: `auto` tries `block → classic → compact → mini`; an explicit style starts
+  there and falls down the remaining ladder; plain fallback otherwise. Unknown styles behave
+  like `auto`. Caps clamp `cols 8..240`, `rows 3..120`.
+- Layout: greedy word wrapping and 1-column glyph gap, blank separator row between wrapped
+  banner rows, trimmed trailing spaces/blank lines; short 1–3 character alphanumeric inputs
+  may scale block art 2×; existing block/box art passes through (`style: plain`,
+  `message: "already art"`); non-ASCII decorative characters are dropped with a message;
+  deterministic, no runtime `.flf` parsing or I/O.
+- WASM export `ttfx_web_banner` (JSON `BannerRequest` → `BannerResult` JSON, two-phase
+  byte buffer); JS adapter `engine.banner(text, { style, maxCols, maxRows })`.
+- Data/example regeneration: `node tools/webgen/bannerize_examples.mjs` (add `--check`) uses
+  the real WASM generator with caps `76×12`; 39 defaults + 84 presets + 15 gallery items are
+  generated (113 `block`, 2 `compact`, 23 `mini`, max 76×11), while featured Ravenwood stays
+  curated. Font tables regenerate with `python3 tools/webgen/gen_banner_fonts.py` (`--check`).
+- Recipe schema v1 optional `art: {source, style}` stores provenance while `text` stays the
+  engine input (so CLI/embed/frames stay deterministic and backward compatible; recipes
+  without `art` encode byte-identically). Playground banner toolbar: bannerize button,
+  style picker, auto-art on short single-line paste, metadata load/edit clearing, automatic
+  refit when cols/rows change while art metadata is intact, auto-growing textarea (≤64
+  visual lines for plain/curated art, ≤120 for generated art; native scroll only beyond).
+- Validator/CI: `validate_manifest.py` checks `art` shape/presence; `verify_web.sh` and CI
+  check font freshness, example idempotence, 139-case WASM/native parity, recipe
+  round-trips/sizes (max fragment 785 chars), and site tests.
 
 ## Pure Blood core / thin JS boundary
 
@@ -178,10 +218,10 @@ HTML-attribute escaped, and the height follows the canvas cell aspect ratio.
   frame), `role="alert"` validation errors with `aria-invalid` on the offending field, the
   animation `<pre>` is `aria-hidden` while a hidden semantic final-text region carries the
   readable output, and `<noscript>` fallbacks point at data/manifest.
-- **Visual:** visible 2 px focus rings, AA-contrast palette, 12–18 px terminal text (min 12 px in
-  main viewers; horizontal scroll inside the terminal region at narrow widths), 320 px reflow
-  without page-level horizontal scroll, dark-only `color-scheme` with `prefers-contrast` and
-  `forced-colors` overrides, print rules.
+- **Visual:** visible 2 px focus rings, AA-contrast palette, terminal text fits the preview
+  pane by container-query scaling (no inner scrollbars; ~5.4 px floor for 80 columns at
+  320 px), 320 px reflow without page-level horizontal scroll, dark-only `color-scheme` with
+  `prefers-contrast` and `forced-colors` overrides, print rules.
 - **XSS/ANSI:** user text/options/titles/frames are data only. No `innerHTML`, `outerHTML`,
   `insertAdjacentHTML`, `document.write`, `eval`, `new Function` or storage APIs in site JS.
   Frames are parsed by `sgr.js` (SGR subset only; OSC 8/52, DCS, APC, PM, other CSI, C0/C1 and
@@ -198,9 +238,10 @@ HTML-attribute escaped, and the height follows the canvas cell aspect ratio.
 
 `node tools/web/test_site.mjs` covers:
 
-- recipe normalization/defaults/canonical key order, seed forms (string/number/bigint/u64
-  bounds), unicode + surrogates, caps/limits, size rejection (8 KiB encoded / 64 KiB decoded
-  inflate bomb);
+- recipe normalization/defaults/canonical key order (incl. optional `art` provenance and
+  byte-identical encoding when absent), seed forms (string/number/bigint/u64 bounds),
+  unicode + surrogates, caps/limits, size rejection (8 KiB encoded / 64 KiB decoded inflate
+  bomb);
 - compressed (`1z`) and plain (`1j`) fragment round-trips, invalid hash/codec/JSON/UTF-8 errors;
 - request mapping, CLI command exact order/quoting (including a `/bin/sh printf` round-trip
   with hostile text), shell tokenizer, embed snippet escaping/URL resolution;
@@ -208,9 +249,18 @@ HTML-attribute escaped, and the height follows the canvas cell aspect ratio.
 - static checks: all pages/assets exist, local refs resolve, no external assets/scripts/fonts,
   CSP present, no inline script/style/handlers, JS syntax via `node --input-type=module --check`,
   banned DOM sinks/eval/storage, HTML ids used by scripts exist;
-- data file counts (39 effects, 84 presets, 15 gallery items + featured);
+- data file counts (39 effects, 84 presets, 15 gallery items + featured), `art` metadata
+  shape/presence and generated-art fit checks;
+- playground banner toolbar wiring (style picker, bannerize, auto-art-on-paste, status,
+  auto-grow) and `art` round-trips;
 - optional real wasm bridge smoke test when `assets/ttfx_web.wasm` + `ttfx-bridge.js` exist
   (`REQUIRE_BRIDGE=1` makes failures fatal).
+
+Suite sizes: **127 Blood tests**, **12 bridge/Node tests**, **28 site tests**, **139/139**
+manifest WASM-vs-native parity cases, **139/139** validator `--run` cases. Font tables must
+match `gen_banner_fonts.py --check`; example JSON must match
+`bannerize_examples.mjs --check`. WASM: 1,993,016 B raw / 680,692 B gzip, zero imports
+(+74,575 B raw / +17,232 B gzip for the banner export).
 
 `tools/web/serve.py` is a stdlib-only threaded static server bound to `127.0.0.1` with
 `application/wasm`, JS/JSON/CSS MIME types, `Cache-Control: no-store`, `nosniff`, and
@@ -219,5 +269,6 @@ extensionless `/play` → `/play.html` redirects.
 ## Credits / license
 
 Effects designed by TerminalTextEffects (ChrisBuilds), Rust parity port by ttfx, pure-Blood
-port blood-ttfx. MIT. A personal benchmark-curiosity project — not an official ttfx or
-TerminalTextEffects release.
+port blood-ttfx. MIT. Banner fonts: FIGlet `standard`/`small`/`mini` (BSD-3-Clause) and
+`ANSI Regular` (MIT per upstream README) — see `NOTICE` and `tools/webgen/fonts/README.md`.
+A personal benchmark-curiosity project — not an official ttfx or TerminalTextEffects release.

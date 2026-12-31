@@ -20,9 +20,9 @@ const recipeMod = await import(pathToFileURL(path.join(ASSETS, 'recipe.js')).hre
 const sgrMod = await import(pathToFileURL(path.join(ASSETS, 'sgr.js')).href);
 
 const {
-  LIMITS, ANCHORS, RecipeError, normalizeRecipe, validateRecipe, canonicalJson,
-  recipeToRequest, encodeRecipe, decodeRecipe, cliCommand, embedSnippet, tokenizeShell,
-  shellQuote,
+  LIMITS, ANCHORS, ART_STYLES, RecipeError, normalizeRecipe, validateRecipe, canonicalJson,
+  recipeToRequest, recipeSourceText, encodeRecipe, decodeRecipe, cliCommand, embedSnippet,
+  tokenizeShell, shellQuote,
 } = recipeMod;
 const { parseAnsi, plainTextFromAnsi, finalPlainText, xterm256 } = sgrMod;
 
@@ -185,6 +185,97 @@ await test('normalize: text UTF-8 byte limit (8192) and malformed surrogates', (
   normalizeRecipe({ ...base, text: 'é'.repeat(4096) }); // 8192 bytes
   assert.throws(() => normalizeRecipe({ ...base, text: 'é'.repeat(4097) }), (e) => e.code === 'too-big');
   assert.throws(() => normalizeRecipe({ ...base, text: 'bad\uD800surrogate' }), RecipeError);
+});
+
+await test('normalize: optional art metadata validation and canonical key order', () => {
+  assert.deepEqual(ART_STYLES, ['auto', 'block', 'classic', 'compact', 'mini']);
+  const without = normalizeRecipe(base);
+  assert.equal('art' in without, false);
+  assert.equal(canonicalJson(base), JSON.stringify(without));
+  const baseKeys = Object.keys(without);
+  assert.deepEqual(baseKeys, [
+    'v', 'effect', 'title', 'text', 'seed', 'fps', 'cols', 'rows', 'max_frames',
+    'no_color', 'wrap_text', 'xterm_colors', 'anchor_canvas', 'anchor_text', 'options',
+  ]);
+  const withArt = normalizeRecipe({ ...base, art: { source: '  hello\nworld  ', style: ' block ' } });
+  assert.deepEqual(withArt.art, { source: 'hello\nworld', style: 'block' });
+  assert.deepEqual(Object.keys(withArt), [...baseKeys, 'art']);
+  assert.deepEqual(validateRecipe(withArt), { ok: true, errors: [] });
+  const withFlags = normalizeRecipe({ ...base, flags: '--x 1', art: { source: 'hi', style: 'auto' } });
+  assert.deepEqual(Object.keys(withFlags), [...baseKeys, 'flags', 'art']);
+  assert.equal('art' in normalizeRecipe({ ...base, art: null }), false);
+  assert.equal('art' in normalizeRecipe({ ...base, art: undefined }), false);
+  // source may be multilingual / multiline; style "auto" is allowed
+  const uni = normalizeRecipe({ ...base, art: { source: 'héllo 世界 😀\nline 2', style: 'mini' } });
+  assert.equal(uni.art.source, 'héllo 世界 😀\nline 2');
+  normalizeRecipe({ ...base, art: { source: 'é'.repeat(4096), style: 'compact' } });
+  // art is provenance only: request/CLI use the rendered text
+  const artRecipe = normalizeRecipe({
+    ...base, text: '█ █', art: { source: 'hi there', style: 'classic' },
+  });
+  assert.equal(recipeToRequest(artRecipe).input, '█ █');
+  assert.equal('art' in recipeToRequest(artRecipe), false);
+  assert.ok(cliCommand(artRecipe).includes("'█ █'"));
+  assert.equal(recipeSourceText(artRecipe), 'hi there');
+  assert.equal(recipeSourceText(base), base.text);
+  const badArts = [
+    'block', 5, [], true,
+    { source: 'hi' },
+    { source: 'hi', style: 'fancy' },
+    { source: 'hi', style: '' },
+    { source: 'hi', style: 1 },
+    { source: null, style: 'auto' },
+    { source: 5, style: 'auto' },
+    { source: '   \n\t ', style: 'auto' },
+    { source: 'bad\u0000nul', style: 'auto' },
+    { source: 'bad\u0007bell', style: 'auto' },
+    { source: 'bad\uD800surrogate', style: 'auto' },
+  ];
+  for (const art of badArts) {
+    assert.throws(() => normalizeRecipe({ ...base, art }), RecipeError, JSON.stringify(art));
+    assert.equal(validateRecipe({ ...base, art }).ok, false);
+  }
+  assert.throws(
+    () => normalizeRecipe({ ...base, art: { source: 'a'.repeat(8193), style: 'auto' } }),
+    (e) => e.code === 'too-big',
+  );
+});
+
+await test('encode/decode: art metadata round-trips; no-art canonical payload unchanged', async () => {
+  const artRecipe = normalizeRecipe({
+    ...base,
+    text: '█  █\n██ ██',
+    art: { source: 'hi there', style: 'classic' },
+  });
+  const frag = await encodeRecipe(artRecipe);
+  if (hasCompression) assert.ok(frag.startsWith('#r=1z.'), `expected 1z, got ${frag.slice(0, 8)}`);
+  else assert.ok(frag.startsWith('#r=1j.'));
+  const back = await decodeRecipe(frag);
+  assert.deepEqual(back, artRecipe);
+  assert.deepEqual(back.art, { source: 'hi there', style: 'classic' });
+  const plain = '#r=1j.' + b64urlText(JSON.stringify(artRecipe));
+  assert.deepEqual(await decodeRecipe(plain), artRecipe);
+  const noArt = normalizeRecipe(base);
+  assert.equal('art' in noArt, false);
+  assert.equal(canonicalJson(noArt), JSON.stringify(noArt));
+  assert.equal('art' in (await decodeRecipe('#r=1j.' + b64urlText(JSON.stringify(noArt)))), false);
+  await rejects(
+    () => decodeRecipe('#r=1j.' + b64urlText(JSON.stringify({ ...base, art: { source: 'x', style: 'nope' } }))),
+    (e) => e.code === 'field',
+  );
+  // incompressible max-size source still respects the 8 KiB fragment cap
+  let x = 0x51f15e0dn;
+  let source = '';
+  for (let i = 0; i < 8190; i++) {
+    x ^= (x << 13n) & 0xffffffffn;
+    x ^= x >> 7n;
+    x ^= (x << 17n) & 0xffffffffn;
+    source += String.fromCharCode(33 + Number(x % 94n));
+  }
+  await rejects(
+    () => encodeRecipe({ ...base, text: 'x', art: { source, style: 'block' } }),
+    (e) => e.code === 'too-big',
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -515,6 +606,40 @@ await test('static: pages, assets, data files and counts', () => {
   assert.ok(fs.existsSync(path.join(ROOT, 'tools', 'web', 'serve.py')));
 });
 
+await test('static: data examples carry fitted art metadata and cap fit', () => {
+  const effects = JSON.parse(read('data/effects.json')).effects;
+  const gallery = JSON.parse(read('data/gallery.json'));
+  const specs = [];
+  for (const fx of effects) {
+    specs.push([`${fx.id}/default`, fx.default]);
+    for (const preset of fx.presets) specs.push([`${fx.id}/${preset.name}`, preset]);
+  }
+  for (const item of gallery.items) specs.push([`gallery/${item.id}`, item]);
+  for (const [label, spec] of specs) {
+    const art = spec.art;
+    assert.ok(art && typeof art === 'object' && !Array.isArray(art), `${label} art object`);
+    assert.deepEqual(Object.keys(art).sort(), ['source', 'style'], `${label} art keys`);
+    assert.equal(typeof art.source, 'string', `${label} art.source type`);
+    assert.ok(art.source.trim().length > 0, `${label} art.source non-empty`);
+    assert.equal(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(art.source), false, `${label} art.source controls`);
+    assert.ok(ART_STYLES.includes(art.style), `${label} art.style`);
+    assert.equal(typeof spec.text, 'string', `${label} text`);
+    assert.ok(spec.text.length > 0 && spec.text !== art.source, `${label} generated art text`);
+    const lines = spec.text.split('\n');
+    assert.ok(lines.length >= 2 && lines.length <= 12, `${label} art height ${lines.length}`);
+    assert.ok(lines.length <= spec.rows, `${label} art fits rows`);
+    const maxWidth = Math.max(...lines.map((line) => Array.from(line).length));
+    assert.ok(maxWidth <= 76 && maxWidth <= spec.cols, `${label} art width ${maxWidth}`);
+  }
+  const featured = gallery.featured;
+  assert.equal(featured.id, 'ravenwood');
+  assert.equal('art' in featured, false, 'curated featured keeps no generated art metadata');
+  const colorshift = gallery.items.find((it) => it.id === 'colorshift-banner');
+  assert.ok(colorshift && colorshift.art && colorshift.art.source === 'BLOOD' && colorshift.art.style === 'block');
+  assert.ok(colorshift.text.includes('██████'), 'Colorshift block art');
+  assert.equal(/[╗╔╝╚║═]/.test(colorshift.text), false, 'Colorshift old ANSI Shadow art replaced');
+});
+
 await test('static: local refs exist, no external assets/scripts/fonts, CSP present, no inline script/style', () => {
   for (const page of PAGES) {
     const html = read(page);
@@ -593,7 +718,7 @@ await test('static: JS syntax + no unsafe DOM sinks / storage / eval', () => {
 
 await test('static: HTML ids used by page scripts exist', () => {
   const scriptIds = {
-    'assets/play.js': ['play-btn', 'restart-btn', 'frame-range', 'effect-sel', 'text-input', 'seed-input', 'copy-link', 'copy-cli', 'copy-embed', 'dl-ttfx', 'dl-html', 'dl-json', 'cli-out', 'embed-out', 'render-error', 'global-alert'],
+    'assets/play.js': ['play-btn', 'restart-btn', 'frame-range', 'effect-sel', 'text-input', 'seed-input', 'copy-link', 'copy-cli', 'copy-embed', 'dl-ttfx', 'dl-html', 'dl-json', 'cli-out', 'embed-out', 'render-error', 'global-alert', 'art-style', 'art-apply', 'art-auto', 'art-status'],
     'assets/embed.js': ['embed-root', 'embed-play', 'embed-restart', 'embed-loop', 'embed-speed', 'embed-fullscreen', 'embed-copy-text', 'embed-dl-ttfx', 'embed-dl-html', 'embed-open', 'embed-error', 'embed-player', 'embed-term', 'embed-semantic'],
     'assets/effect.js': ['effect-title', 'effect-blurb', 'effect-tags', 'flags-body', 'default-body', 'preset-list', 'sample-term', 'sample-play', 'sample-final', 'sample-restart', 'sample-screen', 'open-playground'],
   };
@@ -637,6 +762,36 @@ await test('static: playground studio wiring (quick looks, surprise, centered st
   assert.ok(/\.look-snippet\s*\{[^}]*overflow:\s*hidden/s.test(css), 'quick-look snippets clip instead of scrolling');
   assert.ok(/\.stage-cli-cmd\s*\{[^}]*overflow:\s*hidden/s.test(css), 'CLI strip clamps instead of scrolling');
   assert.equal(/overflow-y:\s*(auto|scroll)/.test(css.replace(/textarea\s*\{[^}]*\}/g, '')), false, 'no new vertical scroll containers');
+});
+
+await test('static: ASCII-art toolbar ids, banner wiring, paste auto-art and auto-height', () => {
+  const html = read('play.html');
+  const js = read('assets/play.js');
+  const css = read('assets/site.css');
+  for (const id of ['art-style', 'art-apply', 'art-auto', 'art-status']) {
+    assert.ok(html.includes(`id="${id}"`), `play.html missing id="${id}"`);
+  }
+  assert.ok(/<select id="art-style"[^>]*>/.test(html), 'art-style select');
+  for (const style of ['auto', 'block', 'classic', 'compact', 'mini']) {
+    assert.ok(new RegExp(`<option value="${style}"`).test(html), `art-style missing ${style}`);
+  }
+  assert.ok(/<option value="auto"[^>]*selected/.test(html), 'art-style defaults to auto');
+  assert.ok(/<button[^>]*class="btn btn-sm[^"]*"[^>]*id="art-apply"[^>]*type="button"[^>]*>\s*bannerize\s*<\/button>/.test(html), 'art-apply button');
+  assert.ok(/<input type="checkbox" id="art-auto"[^>]*\bchecked\b/.test(html), 'art-auto should be checked by default');
+  assert.ok(/<span id="art-status" role="status" aria-live="polite">/.test(html), 'art-status live region');
+  for (const needle of [
+    'engine.banner', '.banner(', 'art-style', 'art-apply', 'art-auto', 'art-status',
+    'state.art', 'artText', "addEventListener('paste'", 'isBannerCandidate',
+    'resizeTextarea', 'scrollHeight', 'clampBannerCaps', 'maxCols', 'maxRows',
+    'cols-input', 'rows-input', 'scheduleArtRefit', 'plain fallback',
+  ]) {
+    assert.ok(js.includes(needle), `play.js missing ${needle}`);
+  }
+  assert.ok(/art:\s*item\.art/.test(js) && /art:\s*preset\.art/.test(js) && /art:\s*d\.art/.test(js), 'recipe constructors preserve art metadata');
+  assert.ok(js.includes('ART_STYLES') && js.includes('LIMITS'), 'play.js imports art schema helpers');
+  assert.ok(css.includes('.art-toolbar'), 'CSS has art toolbar styles');
+  assert.ok(css.includes('.art-status-line'), 'CSS has art status styles');
+  assert.ok(/\.art-status-line #art-status\[data-state="error"\]/.test(css), 'CSS has art error status style');
 });
 
 await test('static: recipe CLI/download/embed wiring in play.js and reduced-motion guards', () => {

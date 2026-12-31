@@ -18,28 +18,36 @@ for tool in blood node python3 wasm-ld; do
 done
 
 echo
-echo "==> [1/6] blood check . && blood test ."
+echo "==> [1/8] blood check . && blood test ."
 blood check .
 blood test .
 
 echo
-echo "==> [2/6] bash tools/web/build_wasm.sh"
+echo "==> [2/8] python3 tools/webgen/gen_banner_fonts.py --check"
+python3 tools/webgen/gen_banner_fonts.py --check
+
+echo
+echo "==> [3/8] bash tools/web/build_wasm.sh"
 bash tools/web/build_wasm.sh
 
 echo
-echo "==> [3/6] node web/wasm/test_bridge.mjs"
+echo "==> [4/8] node tools/webgen/bannerize_examples.mjs --check"
+node tools/webgen/bannerize_examples.mjs --check
+
+echo
+echo "==> [5/8] node web/wasm/test_bridge.mjs"
 node web/wasm/test_bridge.mjs
 
 echo
-echo "==> [4/6] node tools/web/test_manifest_parity.mjs"
+echo "==> [6/8] node tools/web/test_manifest_parity.mjs"
 node tools/web/test_manifest_parity.mjs
 
 echo
-echo "==> [5/6] REQUIRE_BRIDGE=1 node tools/web/test_site.mjs"
+echo "==> [7/8] REQUIRE_BRIDGE=1 node tools/web/test_site.mjs"
 REQUIRE_BRIDGE=1 node tools/web/test_site.mjs
 
 echo
-echo "==> [6/6] python3 tools/webgen/validate_manifest.py --run"
+echo "==> [8/8] python3 tools/webgen/validate_manifest.py --run"
 if [ ! -x target/ttfx-blood ]; then
   echo "    building target/ttfx-blood with pinned Blood toolchain"
   mkdir -p target

@@ -21,3 +21,21 @@ ported effects and terminal layouts, and adds none of its own art.
 The original ttfx license text is preserved in LICENSE.ttfx. The golden parity
 hashes in tools/parity/ were generated from the reference ttfx binary's legacy
 engine (`TTFX_FX=0`). Upstream TTE source is not vendored here.
+
+Third-party fonts (vendored in tools/webgen/fonts/ for the ASCII-art banner
+glyph tables in src/formats/banner_fonts.blood; see tools/webgen/fonts/README.md):
+
+    FIGlet fonts standard.flf, small.flf, mini.flf
+    https://github.com/cmatsuoka/figlet
+    BSD 3-Clause License (tools/webgen/fonts/FIGLET-LICENSE)
+    Copyright (C) 1991, 1993, 1994 Glenn Chappell and Ian Chai;
+    Copyright (C) 1996, 1997, 1998, 1999, 2000, 2001 John Cowan;
+    Copyright (C) 2002 Christiaan Keet; Copyright (C) 2011 Claudio Matsuoka.
+    Font header comments are retained in each .flf file.
+
+    ANSI Regular.flf
+    https://github.com/miguelmota/figlet-ansi-regular-font
+    MIT License as stated in the upstream README
+    (tools/webgen/fonts/ANSI-Regular-README.md; no separate LICENSE file
+    upstream), Copyright (c) miguelmota / upstream authors. Derived from
+    ANSI Shadow (xero/figlet-fonts) without the shadow.
