@@ -1,5 +1,45 @@
 # Changelog
 
+## Unreleased — 2026-12-31
+
+- Added pure-Blood ASCII-art banner generation and upgraded every homepage/gallery example from
+  plain words to fitted FIGlet-style art:
+  - `src/formats/banner.blood`: deterministic, `caps: []` FIGlet-style renderer with style
+    ladder `block → classic → compact → mini`, greedy word wrap, 1-column glyph gap, blank
+    separator between banner rows, short-input 2× block scaling, already-art passthrough,
+    plain fallback, unsupported-character cleanup, caps (cols 8–240, rows 3–120) and
+    `BannerResult` JSON derive. `src/formats/banner_fonts.blood` holds compact generated glyph
+    tables (43,997 bytes) from vetted `ANSI Regular` (MIT per upstream README) and FIGlet
+    `standard`/`small`/`mini` (BSD-3-Clause). Font sources, licenses and `NOTICE` attribution
+    live under `tools/webgen/fonts/`; regenerate tables with
+    `python3 tools/webgen/gen_banner_fonts.py` (`--check`). ANSI Shadow is not vendored.
+  - 8 new Blood banner tests (**127 total**): golden outputs, wrapping/caps matrix,
+    scaling, unsupported chars, already-art, empty/invalid inputs, JSON round-trip.
+  - WASM bridge export `ttfx_web_banner` (`BannerRequest` JSON → `BannerResult` JSON, two-phase
+    byte buffer) and JS adapter `engine.banner(text, {style, maxCols, maxRows})` (defaults
+    style `auto`, 76×12); zero-import wasm now 1,993,016 B raw / 680,692 B gzip (+74,575 raw /
+    +17,232 gzip). 3 new bridge tests (12 total).
+  - Recipe schema v1 optional `art: {source, style}` provenance metadata (canonical order
+    after `flags`, byte-identical encoding when absent; source validation; `recipeToRequest`
+    and CLI still use generated `text`). Playground ASCII-art toolbar: style picker
+    (`auto`/`block`/`classic`/`compact`/`mini`), `bannerize` button, `auto-art on paste` for
+    short single-line plain input, metadata loading/editing/status, automatic refit when
+    cols/rows change while art metadata is intact, auto-growing textarea (no inner scroll up
+    to 64 visual lines plain / 120 generated), scaled-style status. 28 site tests.
+  - Regenerated 39 defaults + 84 presets + 15 gallery items (138 total) via
+    `tools/webgen/bannerize_examples.mjs` (`--check` idempotent): 113 `block`, 2 `compact`,
+    23 `mini`, max 76×11; curated Ravenwood preserved; old ANSI Shadow Colorshift banner
+    replaced with vetted block `BLOOD` art; curated source overrides for decorative lines.
+    `validate_manifest.py` validates `art` schema/presence; recipe fragments remain ≤785
+    chars (avg ~504, max encoded <2 KB target); WASM corpus audit 139/139 render, total
+    1.68 s, worst 60.8 ms, max RSS 171 MB; 139/139 manifest/native parity.
+  - Playground/gallery/effect recipes preserve art metadata and center generated art; gallery
+    cards, quick looks, effect docs and embeds now show block/compact/mini art instead of
+    plain words. `verify_web.sh` and CI also check font-table freshness and example drift.
+- CI: updated workflow actions to Node 24 majors (`checkout@v7`, `setup-node@v7`,
+  `upload-pages-artifact@v5`, `deploy-pages@v5`) after the initial PR merge; added a fast
+  `web` and full `blood` CI job on GitHub-hosted `ubuntu-latest` runners.
+
 ## Unreleased — 2026-12-30
 
 - Added a static Blood-infused web platform (Generate / Explore / View / Share) over the pure

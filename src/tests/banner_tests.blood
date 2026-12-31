@@ -1,0 +1,500 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Tests for the pure-Blood ASCII-art banner renderer.
+namespace ttfx
+
+priv fn expect_shape(r: BannerResult) {
+    assert r.ok
+    assert !r.text.contains("\r")
+    assert std.text.count(r.text, "\n").to_i64() + 1i64 == r.height
+    let width: i64 = 0i64
+    let max_width: i64 = 0i64
+    let line_nonspace: i64 = 0i64
+    let first_nonspace: i64 = -1i64
+    let last_nonspace: i64 = 0i64
+    let prev_byte: u8 = 10u8
+    let i: u64 = 0u64
+    let n: u64 = r.text.len()
+    while i < n {
+        let b: u8 = std.text.byte(r.text, i)
+        if b == 10u8 {
+            assert prev_byte != 32u8
+            if width > max_width { max_width = width }
+            if first_nonspace < 0i64 { first_nonspace = line_nonspace }
+            last_nonspace = line_nonspace
+            width = 0i64
+            line_nonspace = 0i64
+            prev_byte = 10u8
+        } else {
+            if (b & 192u8) != 128u8 { width += 1i64 }
+            if b != 32u8 && b != 9u8 { line_nonspace += 1i64 }
+            prev_byte = b
+        }
+        i += 1u64
+    }
+    assert prev_byte != 32u8
+    if width > max_width { max_width = width }
+    if first_nonspace < 0i64 { first_nonspace = line_nonspace }
+    last_nonspace = line_nonspace
+    assert first_nonspace > 0i64
+    assert last_nonspace > 0i64
+    assert max_width == r.width
+}
+
+priv fn expect_fits(r: BannerResult, cols: i64, rows: i64) {
+    expect_shape(r)
+    assert r.width <= cols
+    assert r.height <= rows
+}
+
+test "banner BLOOD golden block and all font styles" {
+    let block: BannerResult = banner_render("BLOOD", "auto", 80i64, 24i64)
+    let expected_block: str = r##"██████  ██       ██████   ██████  ██████
+██   ██ ██      ██    ██ ██    ██ ██   ██
+██████  ██      ██    ██ ██    ██ ██   ██
+██   ██ ██      ██    ██ ██    ██ ██   ██
+██████  ███████  ██████   ██████  ██████"##
+    assert block.ok
+    assert block.style == "block"
+    assert block.text == expected_block
+    assert block.width == 41i64
+    assert block.height == 5i64
+    assert block.scaled == 1i64
+    assert !block.fallback
+    assert !block.wrapped
+    assert block.message == ""
+    expect_fits(block, 80i64, 24i64)
+
+    let classic: BannerResult = banner_render("BLOOD", "classic", 80i64, 24i64)
+    assert classic.ok
+    assert classic.style == "classic"
+    assert classic.width == 44i64
+    assert classic.height == 5i64
+    assert classic.scaled == 1i64
+    assert classic.message == ""
+    assert classic.text.contains("  ____     _         ___      ___     ____")
+    assert classic.text.contains("|____/   |_____|   \\___/    \\___/   |____/")
+    assert !classic.text.contains("█")
+    expect_fits(classic, 80i64, 24i64)
+
+    let compact: BannerResult = banner_render("BLOOD", "compact", 80i64, 24i64)
+    assert compact.ok
+    assert compact.style == "compact"
+    assert compact.width == 40i64
+    assert compact.height == 4i64
+    assert compact.message == ""
+    assert compact.text.contains(" | _ \\  | |__   | (_) |  | (_) |  | |) |")
+    assert compact.text.contains("|___/  |____|   \\___/    \\___/   |___/")
+    expect_fits(compact, 80i64, 24i64)
+
+    let mini: BannerResult = banner_render("BLOOD", "mini", 80i64, 24i64)
+    assert mini.ok
+    assert mini.style == "mini"
+    assert mini.width == 23i64
+    assert mini.height == 3i64
+    assert mini.message == ""
+    assert mini.text.contains("|_)  |   / \\  / \\  | \\")
+    assert mini.text.contains("|_)  |_  \\_/  \\_/  |_/")
+    expect_fits(mini, 80i64, 24i64)
+}
+
+test "banner short input scales block style only when it fits" {
+    let a: BannerResult = banner_render("A", "auto", 80i64, 24i64)
+    assert a.ok
+    assert a.style == "block"
+    assert a.scaled == 2i64
+    assert a.width == 14i64
+    assert a.height == 10i64
+    assert !a.wrapped
+    assert !a.fallback
+    assert a.message == "scaled 2x"
+    assert a.text.contains("██████████████")
+    expect_fits(a, 80i64, 24i64)
+
+    let tight: BannerResult = banner_render("A", "block", 8i64, 24i64)
+    assert tight.ok
+    assert tight.style == "block"
+    assert tight.scaled == 1i64
+    assert tight.width == 7i64
+    assert tight.height == 5i64
+    assert tight.message == ""
+    expect_fits(tight, 8i64, 24i64)
+
+    let compact_rows: BannerResult = banner_render("A", "auto", 80i64, 4i64)
+    assert compact_rows.ok
+    assert compact_rows.style == "compact"
+    assert compact_rows.scaled == 1i64
+    assert compact_rows.width == 8i64
+    assert compact_rows.height == 4i64
+    assert compact_rows.message == "auto fallback to compact"
+    expect_fits(compact_rows, 80i64, 4i64)
+
+    let small_rows: BannerResult = banner_render("A", "auto", 80i64, 3i64)
+    assert small_rows.ok
+    assert small_rows.style == "mini"
+    assert small_rows.scaled == 1i64
+    assert small_rows.width == 5i64
+    assert small_rows.height == 2i64
+    assert small_rows.message == "auto fallback to mini"
+    expect_fits(small_rows, 80i64, 3i64)
+
+    let classic_a: BannerResult = banner_render("A", "classic", 80i64, 24i64)
+    assert classic_a.ok
+    assert classic_a.style == "classic"
+    assert classic_a.scaled == 1i64
+    assert classic_a.width == 10i64
+    assert classic_a.height == 5i64
+    assert classic_a.message == ""
+    expect_fits(classic_a, 80i64, 24i64)
+
+    let ab: BannerResult = banner_render("AB", "auto", 80i64, 24i64)
+    assert ab.ok
+    assert ab.style == "block"
+    assert ab.scaled == 2i64
+    assert ab.message == "scaled 2x"
+    expect_fits(ab, 80i64, 24i64)
+
+    let punct: BannerResult = banner_render("A1!", "block", 80i64, 24i64)
+    assert punct.ok
+    assert punct.style == "block"
+    assert punct.scaled == 1i64
+    assert punct.message == ""
+    expect_fits(punct, 80i64, 24i64)
+}
+
+test "banner wraps long phrases and balances rows" {
+    let machine: BannerResult = banner_render("IN THE MACHINE", "auto", 80i64, 24i64)
+    assert machine.ok
+    assert machine.style == "block"
+    assert machine.wrapped
+    assert machine.width == 55i64
+    assert machine.height == 11i64
+    assert machine.message == "wrapped"
+    assert machine.text.contains("\n\n")
+    let machine_rows: Vec<str> = std.text.split(machine.text, "\n\n")
+    assert machine_rows.len() == 2u64
+    expect_fits(machine, 80i64, 24i64)
+
+    let rabbit: BannerResult = banner_render("FOLLOW THE WHITE RABBIT", "auto", 80i64, 24i64)
+    assert rabbit.ok
+    assert rabbit.style == "block"
+    assert rabbit.wrapped
+    assert rabbit.width == 77i64
+    assert rabbit.height == 17i64
+    assert rabbit.message == "wrapped"
+    let rabbit_rows: Vec<str> = std.text.split(rabbit.text, "\n\n")
+    assert rabbit_rows.len() == 3u64
+    expect_fits(rabbit, 80i64, 24i64)
+
+    let matrix: BannerResult = banner_render(
+        "MATRIX FOLLOW THE WHITE RABBIT", "auto", 80i64, 24i64,
+    )
+    assert matrix.ok
+    assert matrix.style == "block"
+    assert matrix.wrapped
+    assert matrix.width == 77i64
+    assert matrix.height == 23i64
+    assert matrix.message == "wrapped"
+    let matrix_rows: Vec<str> = std.text.split(matrix.text, "\n\n")
+    assert matrix_rows.len() == 4u64
+    expect_fits(matrix, 80i64, 24i64)
+
+    let compact: BannerResult = banner_render(
+        "MATRIX FOLLOW THE WHITE RABBIT", "compact", 80i64, 24i64,
+    )
+    assert compact.ok
+    assert compact.style == "compact"
+    assert compact.wrapped
+    assert compact.message == "wrapped"
+    assert compact.text.contains("_")
+    assert !compact.text.contains("█")
+    expect_fits(compact, 80i64, 24i64)
+
+    let ladder: BannerResult = banner_render(
+        "MATRIX FOLLOW THE WHITE RABBIT", "auto", 60i64, 16i64,
+    )
+    assert ladder.ok
+    assert ladder.style == "mini"
+    assert ladder.scaled == 1i64
+    assert ladder.wrapped
+    assert ladder.width == 58i64
+    assert ladder.height == 11i64
+    assert ladder.message == "auto fallback to mini; wrapped"
+    expect_fits(ladder, 60i64, 16i64)
+
+    let explicit: BannerResult = banner_render("BLOOD", "classic", 80i64, 4i64)
+    assert explicit.ok
+    assert explicit.style == "compact"
+    assert explicit.message == "fallback to compact"
+    expect_fits(explicit, 80i64, 4i64)
+}
+
+test "banner cleans unsupported characters and normalizes whitespace" {
+    let dropped: BannerResult = banner_render("HELLO ─◇·", "block", 80i64, 24i64)
+    assert dropped.ok
+    assert dropped.style == "block"
+    assert dropped.message == "dropped 3 unsupported chars"
+    assert dropped.text.len() > 0u64
+    assert !dropped.text.contains("─")
+    assert !dropped.text.contains("◇")
+    assert !dropped.text.contains("·")
+    expect_shape(dropped)
+
+    let spaced: BannerResult = banner_render("  hello \n\t world  ", "classic", 80i64, 24i64)
+    let plain: BannerResult = banner_render("hello world", "classic", 80i64, 24i64)
+    assert spaced.ok
+    assert spaced.text == plain.text
+    assert spaced.width == plain.width
+    assert spaced.height == plain.height
+    assert spaced.style == "classic"
+    assert spaced.message == ""
+    expect_shape(spaced)
+
+    let upper: BannerResult = banner_render("HELLO WORLD", "classic", 80i64, 24i64)
+    assert upper.text != plain.text
+    let with_punct: BannerResult = banner_render("Hi, 42!", "classic", 80i64, 24i64)
+    let no_punct: BannerResult = banner_render("Hi 42", "classic", 80i64, 24i64)
+    assert with_punct.ok
+    assert with_punct.message == ""
+    assert with_punct.text != no_punct.text
+
+    let only_junk: BannerResult = banner_render("─◇·", "auto", 80i64, 24i64)
+    assert !only_junk.ok
+    assert only_junk.style == "plain"
+    assert only_junk.text == ""
+    assert only_junk.width == 0i64
+    assert only_junk.height == 0i64
+    assert only_junk.scaled == 1i64
+    assert !only_junk.fallback
+    assert !only_junk.wrapped
+    assert only_junk.message == "no supported characters"
+
+    let empty: BannerResult = banner_render("", "auto", 80i64, 24i64)
+    assert !empty.ok
+    assert empty.message == "empty input"
+    let whitespace: BannerResult = banner_render("  \n \t \r\n ", "auto", 80i64, 24i64)
+    assert !whitespace.ok
+    assert whitespace.message == "empty input"
+    assert whitespace.style == "plain"
+}
+
+test "banner already art passthrough and multiline input" {
+    let art: str = "  ██ BLOOD ██  \n  ██       "
+    let r: BannerResult = banner_render(art, "auto", 80i64, 24i64)
+    assert r.ok
+    assert r.style == "plain"
+    assert !r.fallback
+    assert !r.wrapped
+    assert r.scaled == 1i64
+    assert r.message == "already art"
+    assert r.text == std.text.trim(art)
+    assert r.text.contains("██ BLOOD ██  \n  ██")
+    assert r.width == 13i64
+    assert r.height == 2i64
+
+    let marker: BannerResult = banner_render("hi ░ hi", "auto", 80i64, 24i64)
+    assert marker.ok
+    assert marker.style == "plain"
+    assert !marker.fallback
+    assert marker.message == "already art"
+    assert marker.text == "hi ░ hi"
+
+    let lines: BannerResult = banner_render("a\nb\nc\nd", "auto", 80i64, 3i64)
+    assert lines.ok
+    assert lines.style == "plain"
+    assert lines.message == "already art"
+    assert lines.text == "a\nb\nc\nd"
+    assert lines.width == 1i64
+    assert lines.height == 4i64
+
+    let wide_art: str = "/\\/\\/\\/\\/\\"
+    let wide: BannerResult = banner_render(wide_art, "auto", 8i64, 24i64)
+    assert wide.ok
+    assert wide.style == "plain"
+    assert wide.message == "already art"
+    assert wide.text == wide_art
+
+    let prose: BannerResult = banner_render("hello world this is prose", "auto", 8i64, 24i64)
+    assert prose.ok
+    assert prose.message != "already art"
+    assert prose.style != "plain" || prose.fallback
+    assert prose.message.contains("plain fallback") || prose.fallback
+
+    let multiline: BannerResult = banner_render("BLOOD\nOF\nTHE\nMACHINE", "mini", 80i64, 24i64)
+    let single: BannerResult = banner_render("BLOOD OF THE MACHINE", "mini", 80i64, 24i64)
+    assert multiline.ok
+    assert multiline.style == "mini"
+    assert !multiline.fallback
+    assert multiline.text == single.text
+    assert multiline.width == single.width
+    assert multiline.height == single.height
+    assert multiline.message == "wrapped"
+    expect_fits(multiline, 80i64, 24i64)
+
+    assert banner_looks_like_art("█")
+    assert banner_looks_like_art("x ╔═╗ x")
+    assert !banner_looks_like_art("HELLO")
+    assert !banner_looks_like_art("")
+}
+
+test "banner style names caps clamping and boundaries" {
+    let unknown: BannerResult = banner_render("BLOOD", "bogus", 80i64, 24i64)
+    let auto: BannerResult = banner_render("BLOOD", "auto", 80i64, 24i64)
+    assert unknown.ok
+    assert unknown.style == "block"
+    assert unknown.message == ""
+    assert unknown.text == auto.text
+
+    let upper_style: BannerResult = banner_render("BLOOD", "CLASSIC", 80i64, 24i64)
+    assert upper_style.ok
+    assert upper_style.style == "classic"
+    assert upper_style.message == ""
+
+    let low_clamp: BannerResult = banner_render("A", "auto", 0i64, 0i64)
+    assert low_clamp.ok
+    assert low_clamp.style == "mini"
+    assert low_clamp.width == 5i64
+    assert low_clamp.height == 2i64
+    assert low_clamp.message == "auto fallback to mini"
+
+    let max_cols_boundary: BannerResult = banner_render("A", "block", 8i64, 5i64)
+    assert max_cols_boundary.ok
+    assert max_cols_boundary.style == "block"
+    assert max_cols_boundary.scaled == 1i64
+    assert max_cols_boundary.width == 7i64
+    assert max_cols_boundary.height == 5i64
+    expect_fits(max_cols_boundary, 8i64, 5i64)
+
+    let cols_clamp_low: BannerResult = banner_render("A", "block", 7i64, 5i64)
+    assert cols_clamp_low.ok
+    assert cols_clamp_low.style == "block"
+    assert cols_clamp_low.width == 7i64
+    assert cols_clamp_low.scaled == 1i64
+
+    let high_clamp: BannerResult = banner_render(
+        "MATRIX FOLLOW THE WHITE RABBIT", "auto", 10_000i64, 10_000i64,
+    )
+    assert high_clamp.ok
+    assert high_clamp.width <= BANNER_MAX_COLS
+    assert high_clamp.height <= BANNER_MAX_ROWS
+    expect_fits(high_clamp, BANNER_MAX_COLS, BANNER_MAX_ROWS)
+
+    let plain_fallback: BannerResult = banner_render(
+        "WWWWWWWWWW", "mini", 8i64, 3i64,
+    )
+    assert plain_fallback.ok
+    assert plain_fallback.style == "plain"
+    assert plain_fallback.fallback
+    assert plain_fallback.text == "WWWWWWWWWW"
+    assert plain_fallback.width == 10i64
+    assert plain_fallback.height == 1i64
+    assert plain_fallback.message == "no style fits; plain fallback"
+}
+
+test "banner caps matrix is respected and deterministic" {
+    let inputs: Vec<str> = [
+        "BLOOD",
+        "A",
+        "IN THE MACHINE",
+        "MATRIX FOLLOW THE WHITE RABBIT",
+        "hello world 42",
+        "HELLO ─◇·",
+    ].to_vec()
+    let styles: Vec<str> = ["auto", "block", "classic", "compact", "mini", "weird"].to_vec()
+    let cols_list: Vec<i64> = [8i64, 12i64, 20i64, 40i64, 80i64, 120i64].to_vec()
+    let rows_list: Vec<i64> = [3i64, 5i64, 8i64, 12i64, 24i64, 40i64].to_vec()
+    let checked: i64 = 0i64
+    let ii: u64 = 0u64
+    while ii < inputs.len() {
+        let input: str = inputs[ii].clone()
+        let si: u64 = 0u64
+        while si < styles.len() {
+            let style: str = styles[si].clone()
+            let ci: u64 = 0u64
+            while ci < cols_list.len() {
+                let cols: i64 = cols_list[ci]
+                let rows: i64 = rows_list[ci]
+                let r: BannerResult = banner_render(input, style, cols, rows)
+                checked += 1i64
+                assert r.ok
+                assert r.scaled == 1i64 || r.scaled == 2i64
+                if r.fallback {
+                    assert r.style == "plain"
+                    assert !r.wrapped
+                    assert r.height == 1i64
+                    assert r.height <= rows
+                    assert r.message.contains("plain fallback")
+                } else {
+                    assert r.style != "plain"
+                    assert r.width <= cols
+                    assert r.height <= rows
+                    expect_fits(r, cols, rows)
+                }
+                let again: BannerResult = banner_render(input, style, cols, rows)
+                assert again.ok == r.ok
+                assert again.style == r.style
+                assert again.text == r.text
+                assert again.width == r.width
+                assert again.height == r.height
+                assert again.scaled == r.scaled
+                assert again.fallback == r.fallback
+                assert again.wrapped == r.wrapped
+                assert again.message == r.message
+                ci += 1u64
+            }
+            si += 1u64
+        }
+        ii += 1u64
+    }
+    assert checked == 216i64
+}
+
+test "banner JSON derive roundtrips and encodes expected fields" {
+    let r: BannerResult = banner_render("BLOOD", "auto", 80i64, 24i64)
+    let json: str = std.json.encode(r)
+    assert json.starts_with("{\"ok\":true,\"style\":\"block\",\"text\":\"")
+    assert json.contains("\"width\":41")
+    assert json.contains("\"height\":5")
+    assert json.contains("\"scaled\":1")
+    assert json.contains("\"fallback\":false")
+    assert json.contains("\"wrapped\":false")
+    assert json.contains("\"message\":\"\"")
+    assert json.contains("\\n")
+
+    let decoded: BannerResult = try {
+        std.json.decode<BannerResult>(json)?
+    } catch {
+        std.json.Bad { .. } => {
+            assert false
+            return
+        }
+    }
+    assert decoded.ok == r.ok
+    assert decoded.style == r.style
+    assert decoded.text == r.text
+    assert decoded.width == r.width
+    assert decoded.height == r.height
+    assert decoded.scaled == r.scaled
+    assert decoded.fallback == r.fallback
+    assert decoded.wrapped == r.wrapped
+    assert decoded.message == r.message
+
+    let fallback: BannerResult = banner_render("WWWWWWWWWW", "mini", 8i64, 3i64)
+    let fallback_json: str = std.json.encode(fallback)
+    assert fallback_json.contains("\"style\":\"plain\"")
+    assert fallback_json.contains("\"fallback\":true")
+    let decoded_fallback: BannerResult = try {
+        std.json.decode<BannerResult>(fallback_json)?
+    } catch {
+        std.json.Bad { .. } => {
+            assert false
+            return
+        }
+    }
+    assert decoded_fallback.fallback
+    assert decoded_fallback.style == "plain"
+    assert decoded_fallback.text == fallback.text
+
+    let second_json: str = std.json.encode(r)
+    assert second_json == json
+}

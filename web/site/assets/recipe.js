@@ -7,7 +7,7 @@
 //
 //   { v: 1, effect, title, text, seed (decimal u64 string), fps, cols, rows,
 //     max_frames, no_color, wrap_text, xterm_colors, anchor_canvas, anchor_text,
-//     options, flags? }
+//     options, flags?, art? }  // art = { source, style }
 //
 // Fragments are `#r=1z.<base64url(deflate-raw(canonical JSON))>` when
 // CompressionStream("deflate-raw") is available, otherwise
@@ -34,6 +34,8 @@ export const LIMITS = Object.freeze({
 });
 
 export const ANCHORS = Object.freeze(['nw', 'n', 'ne', 'w', 'c', 'e', 'sw', 's', 'se']);
+
+export const ART_STYLES = Object.freeze(['auto', 'block', 'classic', 'compact', 'mini']);
 
 export const DEFAULT_ANCHOR = 'sw';
 
@@ -197,6 +199,36 @@ function readFlags(input) {
   return cleaned.trim();
 }
 
+// Optional ASCII-art provenance metadata: `{ source, style }`.
+// `source` is the plain text the art was generated from (LF-normalized, trimmed,
+// max 8192 bytes, no C0/C1 controls other than tab/LF); `style` is one of
+// auto|block|classic|compact|mini.
+function readArt(input) {
+  const raw = input.art;
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new RecipeError('field', 'art must be an object with source and style');
+  }
+  if (typeof raw.source !== 'string') throw new RecipeError('field', 'art.source must be a string');
+  if (!isWellFormed(raw.source)) throw new RecipeError('field', 'art.source is not well-formed text');
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/.test(raw.source)) {
+    throw new RecipeError('field', 'art.source contains a control character');
+  }
+  const source = raw.source.replace(/\r\n?/g, '\n').trim();
+  if (!source) throw new RecipeError('field', 'art.source must not be empty');
+  if (byteLength(source) > LIMITS.textBytes) {
+    throw new RecipeError('too-big', `art.source is too large (${byteLength(source)} bytes; limit ${LIMITS.textBytes})`);
+  }
+  if (typeof raw.style !== 'string') {
+    throw new RecipeError('field', `art.style must be one of ${ART_STYLES.join('|')}`);
+  }
+  const style = raw.style.trim();
+  if (!ART_STYLES.includes(style)) {
+    throw new RecipeError('field', `art.style must be one of ${ART_STYLES.join('|')}`);
+  }
+  return { source, style };
+}
+
 /**
  * Validate and normalize a recipe. Throws RecipeError on invalid input.
  * Key insertion order of the returned object is the canonical JSON order.
@@ -245,6 +277,8 @@ export function normalizeRecipe(input) {
   };
   const flags = readFlags(input);
   if (flags) recipe.flags = flags;
+  const art = readArt(input);
+  if (art) recipe.art = art;
   return recipe;
 }
 
@@ -260,6 +294,12 @@ export function validateRecipe(input) {
 /** Canonical JSON: stable key order, no insignificant whitespace. */
 export function canonicalJson(input) {
   return JSON.stringify(normalizeRecipe(input));
+}
+
+/** Plain source text for a recipe (art provenance when present, else the rendered text). */
+export function recipeSourceText(input) {
+  const r = normalizeRecipe(input);
+  return r.art ? r.art.source : r.text;
 }
 
 /** Map a recipe to the ttfx-bridge request object (seed stays a decimal string). */

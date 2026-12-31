@@ -5,7 +5,7 @@
 
 import {
   normalizeRecipe, decodeRecipe, encodeRecipe, recipeToRequest, cliCommand,
-  embedSnippet, tokenizeShell, ANCHORS,
+  embedSnippet, tokenizeShell, ANCHORS, ART_STYLES, LIMITS,
 } from './recipe.js';
 import { finalPlainText } from './sgr.js';
 import { Player, bindPlayerShortcuts, observeVisibility } from './player.js';
@@ -42,6 +42,10 @@ const state = {
   visible: true,
   hashApplySeq: 0,
   reduced: { matches: () => false },
+  art: null,
+  artText: null,
+  artSeq: 0,
+  artRefitTimer: 0,
 };
 
 function cacheRefs() {
@@ -55,6 +59,7 @@ function cacheRefs() {
     'copy-embed', 'dl-ttfx', 'dl-html', 'dl-json', 'copy-status', 'cli-out', 'embed-out',
     'term-frame', 'preview-expand', 'preview-origin', 'preview-effect', 'preview-blurb',
     'preview-cli', 'preview-copy-cli', 'preview-copy-status', 'looks', 'surprise-btn',
+    'art-style', 'art-apply', 'art-auto', 'art-status',
   ];
   for (const id of ids) refs[id] = document.getElementById(id);
 }
@@ -92,6 +97,7 @@ function recipeFromEffectDefault(fx, overrides = {}) {
     anchor_canvas: d.anchor_canvas ?? 'c',
     anchor_text: d.anchor_text ?? 'c',
     options: Array.isArray(d.options) ? d.options.slice() : [],
+    art: d.art,
     ...overrides,
   });
 }
@@ -111,6 +117,7 @@ function recipeFromEffectPreset(fx, preset, overrides = {}) {
     anchor_canvas: preset.anchor_canvas ?? 'c',
     anchor_text: preset.anchor_text ?? 'c',
     options: Array.isArray(preset.options) ? preset.options.slice() : [],
+    art: preset.art,
     ...overrides,
   });
 }
@@ -129,6 +136,7 @@ function recipeFromGalleryItem(item, overrides = {}) {
     anchor_canvas: item.anchor_canvas ?? 'c',
     anchor_text: item.anchor_text ?? 'c',
     options: Array.isArray(item.options) ? item.options.slice() : [],
+    art: item.art,
     ...overrides,
   });
 }
@@ -140,6 +148,228 @@ function updateTextCount() {
   const chars = Array.from(text).length;
   const over = bytes > 8192;
   refs['text-count'].textContent = `${chars} chars · ${lines} lines · ${bytes} / 8192 bytes${over ? ' · over limit' : ''}`;
+}
+
+// ---------------------------------------------------------------------------
+// ASCII-art banner toolbar: recipe metadata, manual bannerize, paste auto-art,
+// canvas refit, and auto-growing textarea (no inner scrollbar for banner art).
+
+const ART_STYLE_SET = new Set(ART_STYLES);
+const PLAIN_ART_STATUS = 'plain text · bannerize to make ASCII art';
+
+function setArtStatus(message, stateName = '') {
+  const node = refs['art-status'];
+  if (!node) return;
+  node.textContent = message;
+  if (stateName) node.dataset.state = stateName;
+  else delete node.dataset.state;
+}
+
+function readArtStyle() {
+  const raw = refs['art-style'] ? refs['art-style'].value : 'auto';
+  return ART_STYLE_SET.has(raw) ? raw : 'auto';
+}
+
+function displayArtSource(source, max = 36) {
+  const clean = cleanLabel(source == null ? '' : source, max + 1);
+  const cps = Array.from(clean);
+  return cps.length > max ? cps.slice(0, max).join('').trimEnd() + '…' : clean;
+}
+
+function artMetadataStatus(art) {
+  const style = art && typeof art.style === 'string' ? art.style : 'auto';
+  const src = displayArtSource(art ? art.source : '', 36);
+  return `art: ${style} · from “${src}”`;
+}
+
+function plainArtStatus() {
+  setArtStatus(PLAIN_ART_STATUS);
+}
+
+function artResultStatus(result, requestedStyle) {
+  const text = typeof result.text === 'string' ? result.text : '';
+  const lines = text ? text.split('\n').length : 0;
+  const longest = text ? text.split('\n').reduce((m, line) => Math.max(m, Array.from(line).length), 0) : 0;
+  const height = Number.isFinite(result.height) ? result.height : lines;
+  const width = Number.isFinite(result.width) ? result.width : longest;
+  const style = cleanLabel(result.style || requestedStyle || 'auto', 16) || 'auto';
+  const parts = [`art: ${style}`, `${height} rows × ${width} cols`];
+  if (Number(result.scaled) > 1) parts.push(`scaled ${result.scaled}× to fit`);
+  if (result.wrapped) parts.push('wrapped');
+  if (result.message) parts.push(cleanLabel(result.message, 100));
+  return parts.join(' · ');
+}
+
+function clampBannerCaps() {
+  const colsRaw = readIntInput(refs['cols-input']);
+  const rowsRaw = readIntInput(refs['rows-input']);
+  const cols = Number.isInteger(colsRaw) && colsRaw >= LIMITS.colsMin && colsRaw <= LIMITS.colsMax ? colsRaw : 80;
+  const rows = Number.isInteger(rowsRaw) && rowsRaw >= LIMITS.rowsMin && rowsRaw <= LIMITS.rowsMax ? rowsRaw : 24;
+  return {
+    maxCols: Math.max(8, cols - 4),
+    maxRows: Math.max(3, Math.min(rows - 8, 12)),
+  };
+}
+
+function resizeTextarea() {
+  const ta = refs['text-input'];
+  if (!ta) return;
+  const cs = getComputedStyle(ta);
+  const fontSize = parseFloat(cs.fontSize) || 13;
+  const lineHeight = parseFloat(cs.lineHeight) || fontSize * 1.5;
+  const padV = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+  const borderV = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+  const artActive = state.artText !== null && ta.value === state.artText;
+  // Generated art (up to 12 rows, max 236 cols) can wrap to ~108 visual lines
+  // on a narrow mobile textarea; curated long art (Ravenwood) also wraps, so
+  // give plain text a higher cap before falling back to native vertical scroll.
+  const maxLines = artActive ? 120 : 64;
+  const maxPx = Math.ceil(lineHeight * maxLines + padV + borderV);
+  const minPx = Math.ceil(lineHeight * 4 + padV + borderV);
+  ta.style.height = 'auto';
+  const wanted = ta.scrollHeight + borderV;
+  const height = Math.max(minPx, Math.min(wanted, maxPx));
+  ta.style.height = `${height}px`;
+  ta.style.overflowY = wanted > maxPx + 1 ? 'auto' : 'hidden';
+}
+
+function clearArtMetadata() {
+  if (state.artRefitTimer) {
+    clearTimeout(state.artRefitTimer);
+    state.artRefitTimer = 0;
+  }
+  state.artSeq++;
+  state.art = null;
+  state.artText = null;
+  plainArtStatus();
+}
+
+function scheduleArtRefit() {
+  if (state.artRefitTimer) {
+    clearTimeout(state.artRefitTimer);
+    state.artRefitTimer = 0;
+  }
+  if (!state.art || state.artText === null || refs['text-input'].value !== state.artText) return;
+  state.artSeq++;
+  state.artRefitTimer = setTimeout(() => {
+    state.artRefitTimer = 0;
+    if (!state.art || state.artText === null || refs['text-input'].value !== state.artText) return;
+    const { source, style } = state.art;
+    void runBanner(source, style, { refit: true });
+  }, 320);
+}
+
+async function runBanner(source, requestedStyle, opts = {}) {
+  const seq = ++state.artSeq;
+  const style = ART_STYLE_SET.has(requestedStyle) ? requestedStyle : 'auto';
+  const sourceClean = String(source == null ? '' : source).replace(/\r\n?/g, '\n').trim();
+  const { maxCols, maxRows } = clampBannerCaps();
+  setArtStatus(opts.refit ? 'art: refitting to canvas…' : 'art: generating…', 'busy');
+  let engine;
+  try {
+    engine = state.engine || await loadEngine();
+    state.engine = engine;
+  } catch (err) {
+    if (seq !== state.artSeq) return { applied: false, status: 'stale' };
+    const msg = err && err.message ? err.message : String(err);
+    setArtStatus(`art unavailable: ${msg}`, 'error');
+    return { applied: false, status: 'unavailable' };
+  }
+  if (seq !== state.artSeq) return { applied: false, status: 'stale' };
+  if (!engine || typeof engine.banner !== 'function') {
+    setArtStatus('art unavailable: engine.banner is not available in this build', 'error');
+    return { applied: false, status: 'unavailable' };
+  }
+  let result;
+  try {
+    result = await engine.banner(sourceClean, { style, maxCols, maxRows });
+  } catch (err) {
+    if (seq !== state.artSeq) return { applied: false, status: 'stale' };
+    const msg = err && err.message ? err.message : String(err);
+    setArtStatus(`art failed: ${msg}`, 'error');
+    return { applied: false, status: 'error' };
+  }
+  if (seq !== state.artSeq) return { applied: false, status: 'stale' };
+  if (!result || typeof result !== 'object' || result.ok === false) {
+    const msg = result && result.message ? cleanLabel(result.message, 120) : 'could not generate banner';
+    setArtStatus(`art: ${msg}`, 'error');
+    return { applied: false, status: 'error' };
+  }
+  if (result.fallback || result.style === 'plain') {
+    const why = result.message ? cleanLabel(result.message, 100) : `could not render “${style}”`;
+    setArtStatus(`art: plain fallback — ${why}; text unchanged`, 'error');
+    return { applied: false, status: 'fallback' };
+  }
+  if (typeof result.text !== 'string' || result.text.length === 0) {
+    setArtStatus('art: generator returned no art; text unchanged', 'error');
+    return { applied: false, status: 'error' };
+  }
+  state.applying = true;
+  try {
+    refs['text-input'].value = result.text;
+    state.art = { source: sourceClean, style };
+    state.artText = result.text;
+    updateTextCount();
+    resizeTextarea();
+  } finally {
+    state.applying = false;
+  }
+  setArtStatus(artResultStatus(result, style));
+  markChanged();
+  return { applied: true, status: 'ok' };
+}
+
+async function applyBanner() {
+  const btn = refs['art-apply'];
+  if (btn && btn.disabled) return;
+  if (btn) btn.disabled = true;
+  const current = refs['text-input'].value;
+  const style = readArtStyle();
+  const source = state.art && state.artText !== null && current === state.artText ? state.art.source : current;
+  try {
+    await runBanner(source, style, { refit: false });
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function isBannerCandidate(text) {
+  if (typeof text !== 'string') return false;
+  if (/[\r\n]/.test(text)) return false;
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  const cps = Array.from(trimmed);
+  if (cps.length < 1 || cps.length > 40) return false;
+  if (/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(trimmed)) return false;
+  if (/[\u2500-\u259f]/.test(trimmed)) return false; // already box/block art, not plain text
+  return true;
+}
+
+function onTextPaste(ev) {
+  const auto = refs['art-auto'];
+  if (!auto || !auto.checked) return;
+  if (ev.altKey || ev.shiftKey) return; // keep paste-as-plain (and alt-modified paste) native
+  const cd = ev.clipboardData;
+  if (!cd || typeof cd.getData !== 'function') return;
+  const pasted = cd.getData('text');
+  if (!isBannerCandidate(pasted)) return;
+  if (state.engine && typeof state.engine.banner !== 'function') {
+    setArtStatus('art unavailable: engine.banner is not available in this build', 'error');
+    return;
+  }
+  ev.preventDefault();
+  const btn = refs['art-apply'];
+  if (btn) btn.disabled = true;
+  void runBanner(pasted.trim(), readArtStyle(), { refit: false }).finally(() => {
+    if (btn) btn.disabled = false;
+  });
+}
+
+function bindArtControls() {
+  if (refs['art-apply']) refs['art-apply'].addEventListener('click', () => { void applyBanner(); });
+  if (refs['text-input']) refs['text-input'].addEventListener('paste', onTextPaste);
+  window.addEventListener('resize', () => { resizeTextarea(); });
+  resizeTextarea();
 }
 
 function syncEffectMeta() {
@@ -370,10 +600,20 @@ function fillForm(recipe, presetKey = null) {
   try {
     const fx = state.byId.get(recipe.effect);
     if (!fx) throw new Error(`unknown effect "${recipe.effect}"`);
+    if (state.artRefitTimer) {
+      clearTimeout(state.artRefitTimer);
+      state.artRefitTimer = 0;
+    }
+    state.artSeq++;
     state.fx = fx;
     refs['effect-sel'].value = fx.id;
     syncEffectMeta();
     refs['text-input'].value = recipe.text;
+    state.art = recipe.art ? { source: recipe.art.source, style: recipe.art.style } : null;
+    state.artText = recipe.art ? recipe.text : null;
+    if (refs['art-style']) refs['art-style'].value = recipe.art ? recipe.art.style : 'auto';
+    if (recipe.art) setArtStatus(artMetadataStatus(recipe.art));
+    else plainArtStatus();
     refs['title-input'].value = recipe.title || '';
     refs['seed-input'].value = recipe.seed;
     refs['cols-input'].value = String(recipe.cols);
@@ -390,6 +630,7 @@ function fillForm(recipe, presetKey = null) {
     refs['extra-flags'].value = split.extra;
     state.activePresetKey = presetKey;
     updateTextCount();
+    resizeTextarea();
     buildChips();
     updatePreviewLabels(recipe);
   } finally {
@@ -434,6 +675,7 @@ function fieldFromMessage(msg) {
   if (s.startsWith('flags')) return 'extra';
   if (s.startsWith('anchor_canvas')) return 'anchor_canvas';
   if (s.startsWith('anchor_text')) return 'anchor_text';
+  if (s.startsWith('art')) return 'text';
   if (s.startsWith('effect')) return 'effect';
   return '';
 }
@@ -497,6 +739,9 @@ function buildRecipe() {
   };
   const flags = extraRaw.trim();
   if (flags) raw.flags = flags;
+  if (state.art && refs['text-input'].value === state.artText) {
+    raw.art = { source: state.art.source, style: state.art.style };
+  }
   try {
     return { ok: true, recipe: normalizeRecipe(raw) };
   } catch (err) {
@@ -766,8 +1011,15 @@ function showGlobalAlert(message) {
   box.textContent = message;
 }
 
-function onFormEdited() {
+function onFormEdited(ev) {
   if (state.applying) return;
+  const target = ev && ev.target ? ev.target : null;
+  if (target === refs['text-input']) {
+    clearArtMetadata();
+    resizeTextarea();
+  } else if (target === refs['cols-input'] || target === refs['rows-input']) {
+    scheduleArtRefit();
+  }
   const alertBox = refs['global-alert'];
   if (alertBox && !alertBox.hidden && alertBox.textContent.indexOf('invalid recipe link') === 0) {
     showGlobalAlert('');
@@ -1088,6 +1340,7 @@ async function init() {
 
   populateEffectSelect();
   bindForm();
+  bindArtControls();
   bindShareActions();
 
   state.player = new Player({

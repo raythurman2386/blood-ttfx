@@ -41,9 +41,10 @@ function itemToRecipe(item, extra = {}) {
     no_color: !!item.no_color,
     wrap_text: !!item.wrap_text,
     xterm_colors: !!item.xterm_colors,
-    anchor_canvas: item.anchor_canvas || 'sw',
-    anchor_text: item.anchor_text || 'sw',
+    anchor_canvas: item.anchor_canvas || (item.art ? 'c' : 'sw'),
+    anchor_text: item.anchor_text || (item.art ? 'c' : 'sw'),
     options: Array.isArray(item.options) ? item.options.slice() : [],
+    art: item.art,
     ...extra,
   });
 }

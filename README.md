@@ -31,8 +31,9 @@ Working foundation ported from ttfx's legacy engine (`TTFX_FX=0` reference):
 | Screensaver controller | Native Blood `ttfx-screensaver` CLI (`host/screensaver/`): start/stop/status/restart/log, config parsing, process-group cleanup for the KDE Wayland setup |
 | HTML export | `ttfx export` standalone browser player with inline ANSI SGR renderer (`src/formats/export.blood`) |
 | Web platform | Static Explore / Generate / Embed / effect-docs site over the pure-Blood WASM engine (`web/session/`, `web/wasm/`, `web/site/`): 39 effects, 84 presets, Ravenwood showcase, `#r=` recipe permalinks, `.ttfx`/HTML downloads, safe SGR renderer, no framework/CDN/accounts |
+| ASCII-art banners | Pure-Blood FIGlet-style banner generator (`src/formats/banner.blood`, vetted ANSI Regular/standard/small/mini glyph tables): auto-fit ladder, word wrap, short-input 2× scale, live playground `engine.banner` + `art` recipe metadata; all 138 gallery/preset/default examples regenerated as fitted art |
 | Motion controls | `--speed`, `--plain` / `--reduced-motion`, `NO_COLOR`, `TERM=dumb`, `TTFX_REDUCED_MOTION` |
-| Blood tests | **116 pass** (`blood test .`; core/effects, host, screensaver, web session and bridge) |
+| Blood tests | **127 pass** (`blood test .`; core/effects, banner, host, screensaver, web session and bridge) |
 | M0 layout/render parity | **112 / 112** golden cases byte-exact (`tools/parity/m0_check.sh`) |
 | Effect frame parity | **230 cases / 460 golden rows** byte-exact (`tools/parity/check.sh`; identical to both ttfx engines via `tools/parity/compare_ref.sh`) |
 | Non-parity stdout/stderr parity | **164 / 164 cases across all 37 effects** byte-exact stdout, stderr and `frames=N` vs both engines (`tools/parity/stdout_check.sh`) |
@@ -78,7 +79,8 @@ printf 'Blood in the machine\n' | ./target/ttfx-blood --canvas-height 14 --ancho
 # Browser platform: pure-Blood WASM engine + static Blood-ink site (see web/README.md)
 bash tools/web/build_wasm.sh             # rebuild web/site/assets/ttfx_web.wasm
 python3 tools/web/serve.py               # http://127.0.0.1:8080/
-bash tools/web/verify_web.sh             # wasm build + bridge/site/preset-parity gates
+bash tools/web/verify_web.sh             # fonts/wasm build + bridge/site/preset-parity gates
+node tools/webgen/bannerize_examples.mjs --check   # regenerated banner art matches data JSON
 # GitHub Pages: enable Settings → Pages → Source: GitHub Actions; .github/workflows/pages.yml deploys web/site
 ```
 
@@ -208,15 +210,15 @@ per ttfx's parity suites.
 | `src/core/` | Pure utilities: `types`, `pycompat`, `rng`, `geometry`, `easing`, `graphics`, `hexterm` |
 | `src/engine/` | `input` ANSI preprocessor; `model` state/visuals/scenes/motion/events; `engine` stepping/render/clock; `parsers` option helpers; `particles` and `spanning_tree` Wave 0 infrastructure |
 | `src/effects/` | `basic.blood` (`highlight`, `wipe`, `colorshift`, `randomsequence`), `motion.blood` (`expand`, `scattered`), `extra.blood` (`waves`, `middleout`, `pour`), `more.blood` (`sweep`, `decrypt`), 26 per-effect files, original `blooddrip.blood`, and `pulse.blood` (custom-effect example) |
-| `src/formats/` | `recording.blood` (`.ttfx` codec) and `export.blood` (standalone HTML player exporter) |
+| `src/formats/` | `recording.blood` (`.ttfx` codec), `export.blood` (standalone HTML player exporter), `banner.blood` (pure ASCII-art banner renderer) + `banner_fonts.blood` (generated vetted glyph tables) |
 | `src/tests/` | Core, engine, format, particle/spanning-tree and Wave 0 tests (plus per-effect tests; 90 core/effect tests) |
 | `host/src/` | `main.blood` CLI/dispatch/run loop, `tty_runtime.blood` terminal runtime, `wave0_tests.blood`, and `parsers/<name>.blood` for the 26 per-effect option parsers |
 | `host/screensaver/` | Native Blood `ttfx-screensaver` controller CLI (11 tests) for the KDE Plasma Wayland screensaver setup |
 | `web/session/` | Pure `ttfx-web` package: `OpenRequest` JSON DTO, 39-variant `EffectSlot`, `Session` (bounded/deterministic virtual clock), host-parity option parsers copied from `host/` |
-| `web/wasm/` | `ttfx-web-wasm` cdylib bridge (`ttfx_web_open/step/frame_len/read_frame/meta_json/close/export_ttfx/export_html`, zero imports) + Node parity tests |
-| `web/site/` | Static site (`index`, `play`, `embed`, `effect`), `data/effects.json` + `gallery.json`, hand-written `ttfx-bridge.js`, recipe codec, safe SGR renderer, CSS/blood-ink assets |
+| `web/wasm/` | `ttfx-web-wasm` cdylib bridge (`ttfx_web_open/step/frame_len/read_frame/meta_json/close/export_ttfx/export_html/banner`, zero imports) + Node parity tests |
+| `web/site/` | Static site (`index`, `play`, `embed`, `effect`), `data/effects.json` + `gallery.json` (generated banner art + `art` metadata), hand-written `ttfx-bridge.js` (`engine.banner`), recipe codec, safe SGR renderer, CSS/blood-ink assets |
 | `tools/web/` | `build_wasm.sh`, `serve.py`, `test_site.mjs`, `test_manifest_parity.mjs`, `verify_web.sh` |
-| `tools/webgen/` | `validate_manifest.py`: static + `--run` CLI validation of every effect/preset/gallery recipe |
+| `tools/webgen/` | `validate_manifest.py`: static + `--run` CLI validation of every effect/preset/gallery recipe; `bannerize_examples.mjs` (regenerate `art` examples, `--check`); `gen_banner_fonts.py` + `fonts/` (vetted FIGlet sources/licenses → `src/formats/banner_fonts.blood`) |
 | `experiments/effects/` | Parked `pipes`/`aquarium` prototypes, parsers and research notes for future redesign; excluded from packages/tests |
 | `tools/parity/` | Inputs, 230 cases / 460 golden rows, M0 hashes, `check.sh`, `m0_check.sh`, `compare_ref.sh`, `stdout_check.sh` |
 | `tools/bench/` | Benchmark harness (`bench.py`), inputs and `results.json` |

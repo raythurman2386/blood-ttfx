@@ -1,0 +1,811 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Pure-Blood ASCII-art banner renderer.
+///
+/// Renders a short phrase into FIGlet-style art using the compact glyph tables generated in
+/// `src/formats/banner_fonts.blood` (fonts: ANSI Regular, standard, small, mini). Rendering
+/// is deterministic, does no runtime font parsing and does no I/O.
+///
+/// Style ladder:
+/// - `block`   -> ANSI Regular (height 7, UTF-8 block characters)
+/// - `classic` -> standard (height 6)
+/// - `compact` -> small (height 5)
+/// - `mini`    -> mini (height 4)
+///
+/// `auto` starts at `block`; an explicit style starts at that style and falls down the
+/// remaining ladder. An unknown style name is treated as `auto`. If no style fits, a plain
+/// fallback returns the normalized cleaned phrase (`fallback=true`, not wrapped).
+///
+/// Effective caps are `max_cols` clamped to `BANNER_MIN_COLS..=BANNER_MAX_COLS` (8..=240) and
+/// `max_rows` clamped to `BANNER_MIN_ROWS..=BANNER_MAX_ROWS` (3..=120). Art output never
+/// exceeds those effective caps. The plain fallback is one line and may exceed `max_cols`;
+/// it always fits `max_rows` because the minimum row cap is 3.
+namespace ttfx
+
+pub const BANNER_MIN_COLS: i64 = 8i64
+pub const BANNER_MAX_COLS: i64 = 240i64
+pub const BANNER_MIN_ROWS: i64 = 3i64
+pub const BANNER_MAX_ROWS: i64 = 120i64
+
+pub const BANNER_STYLE_AUTO: str = "auto"
+pub const BANNER_STYLE_BLOCK: str = "block"
+pub const BANNER_STYLE_CLASSIC: str = "classic"
+pub const BANNER_STYLE_COMPACT: str = "compact"
+pub const BANNER_STYLE_MINI: str = "mini"
+pub const BANNER_STYLE_PLAIN: str = "plain"
+
+const CHAR_GAP: i64 = 1i64
+const WORD_GAP: i64 = 2i64
+const NO_ROW: u64 = 255u64
+
+@derive(std.Json)
+pub struct BannerResult {
+    pub ok: bool
+    pub style: str
+    pub text: str
+    pub width: i64
+    pub height: i64
+    pub scaled: i64
+    pub fallback: bool
+    pub wrapped: bool
+    pub message: str
+}
+
+priv struct ScanMetrics {
+    width: i64
+    height: i64
+    marker: bool
+    wide_art: bool
+}
+
+priv struct CleanResult {
+    phrase: str
+    dropped: i64
+}
+
+priv struct GroupBounds {
+    top: u64
+    bottom: u64
+}
+
+priv struct ArtRender {
+    text: str
+    width: i64
+    height: i64
+}
+
+priv struct BannerArt {
+    text: str
+    width: i64
+    height: i64
+    scaled: i64
+    wrapped: bool
+}
+
+/// Whether `text` looks like existing ASCII/block art: it contains a block/box drawing
+/// marker, or has too many lines, or has art-dense lines wider than the maximum column cap.
+pub fn banner_looks_like_art(text: str) -> bool {
+    let trimmed: str = std.text.trim(text)
+    if trimmed.len() == 0u64 { return false }
+    let metrics: ScanMetrics = scan_text(trimmed, BANNER_MAX_COLS)
+    metrics.marker || metrics.height > BANNER_MAX_ROWS || metrics.wide_art
+}
+
+/// Render `text` as banner art. `style` is `auto`, `block`, `classic`, `compact` or `mini`
+/// (case-insensitive; unknown names behave like `auto`). `max_cols` and `max_rows` are
+/// clamped to the documented limits.
+pub fn banner_render(text: str, style: str, max_cols: i64, max_rows: i64) -> BannerResult {
+    let cols: i64 = clamp_cols(max_cols)
+    let rows: i64 = clamp_rows(max_rows)
+    let trimmed: str = std.text.trim(text)
+    if trimmed.len() == 0u64 {
+        return banner_error("empty input")
+    }
+
+    let metrics: ScanMetrics = scan_text(trimmed, cols)
+    if metrics.marker || metrics.height > rows || metrics.wide_art {
+        return BannerResult {
+            ok: true,
+            style: "plain",
+            text: trimmed,
+            width: metrics.width,
+            height: metrics.height,
+            scaled: 1i64,
+            fallback: false,
+            wrapped: false,
+            message: "already art",
+        }
+    }
+
+    let clean: CleanResult = clean_phrase(text)
+    let dropped: i64 = clean.dropped
+    let cleaned: str = clean.phrase
+    if cleaned.len() == 0u64 {
+        if dropped > 0i64 {
+            return banner_error("no supported characters")
+        }
+        return banner_error("empty input")
+    }
+
+    let style_trim: str = std.text.trim(style)
+    let is_block: bool = std.text.eq_ignore_ascii_case(style_trim, BANNER_STYLE_BLOCK)
+    let is_classic: bool = std.text.eq_ignore_ascii_case(style_trim, BANNER_STYLE_CLASSIC)
+    let is_compact: bool = std.text.eq_ignore_ascii_case(style_trim, BANNER_STYLE_COMPACT)
+    let is_mini: bool = std.text.eq_ignore_ascii_case(style_trim, BANNER_STYLE_MINI)
+    let auto_mode: bool = !(is_block || is_classic || is_compact || is_mini)
+    let start_kind: i64 = if is_classic {
+        1i64
+    } else if is_compact {
+        2i64
+    } else if is_mini {
+        3i64
+    } else {
+        0i64
+    }
+
+    let words: Vec<(u64, u64)> = split_words(cleaned)
+    let short_alnum: bool = is_short_alnum(cleaned)
+    let kind: i64 = start_kind
+    while kind < 4i64 {
+        let widths: Vec<i64> = word_widths(cleaned, words, kind)
+        let allow_scale: bool = kind == 0i64 && short_alnum
+        match try_style(cleaned, words, widths, kind, cols, rows, allow_scale) {
+            .Some(art) => {
+                let msg: str = ""
+                let name: str = style_name(kind)
+                if auto_mode {
+                    if kind != 0i64 {
+                        let part: str = "auto fallback to ${name}"
+                        append_message(mut msg, part)
+                    }
+                } else if kind != start_kind {
+                    let part: str = "fallback to ${name}"
+                    append_message(mut msg, part)
+                }
+                if art.wrapped { append_message(mut msg, "wrapped") }
+                if art.scaled == 2i64 { append_message(mut msg, "scaled 2x") }
+                if dropped > 0i64 { append_dropped(mut msg, dropped) }
+                return BannerResult {
+                    ok: true,
+                    style: name,
+                    text: art.text,
+                    width: art.width,
+                    height: art.height,
+                    scaled: art.scaled,
+                    fallback: false,
+                    wrapped: art.wrapped,
+                    message: msg,
+                }
+            }
+            .None => {}
+        }
+        kind += 1i64
+    }
+
+    let msg: str = ""
+    append_message(mut msg, "no style fits; plain fallback")
+    if dropped > 0i64 { append_dropped(mut msg, dropped) }
+    let width: i64 = cleaned.len().to_i64()
+    BannerResult {
+        ok: true,
+        style: BANNER_STYLE_PLAIN,
+        text: cleaned,
+        width: width,
+        height: 1i64,
+        scaled: 1i64,
+        fallback: true,
+        wrapped: false,
+        message: msg,
+    }
+}
+
+priv fn banner_error(message: str) -> BannerResult {
+    BannerResult {
+        ok: false,
+        style: BANNER_STYLE_PLAIN,
+        text: "",
+        width: 0i64,
+        height: 0i64,
+        scaled: 1i64,
+        fallback: false,
+        wrapped: false,
+        message: message.clone(),
+    }
+}
+
+priv fn clamp_cols(value: i64) -> i64 {
+    if value < BANNER_MIN_COLS {
+        BANNER_MIN_COLS
+    } else if value > BANNER_MAX_COLS {
+        BANNER_MAX_COLS
+    } else {
+        value
+    }
+}
+
+priv fn clamp_rows(value: i64) -> i64 {
+    if value < BANNER_MIN_ROWS {
+        BANNER_MIN_ROWS
+    } else if value > BANNER_MAX_ROWS {
+        BANNER_MAX_ROWS
+    } else {
+        value
+    }
+}
+
+priv fn style_name(kind: i64) -> str {
+    if kind == 0i64 {
+        BANNER_STYLE_BLOCK
+    } else if kind == 1i64 {
+        BANNER_STYLE_CLASSIC
+    } else if kind == 2i64 {
+        BANNER_STYLE_COMPACT
+    } else {
+        BANNER_STYLE_MINI
+    }
+}
+
+priv fn style_height(kind: i64) -> u64 {
+    if kind == 0i64 {
+        BLOCK_HEIGHT
+    } else if kind == 1i64 {
+        CLASSIC_HEIGHT
+    } else if kind == 2i64 {
+        COMPACT_HEIGHT
+    } else {
+        MINI_HEIGHT
+    }
+}
+
+priv fn style_slot(kind: i64) -> u64 {
+    if kind == 0i64 {
+        BLOCK_SLOT
+    } else if kind == 1i64 {
+        CLASSIC_SLOT
+    } else if kind == 2i64 {
+        COMPACT_SLOT
+    } else {
+        MINI_SLOT
+    }
+}
+
+priv fn style_rows(kind: i64) -> str {
+    if kind == 0i64 {
+        BLOCK_ROWS
+    } else if kind == 1i64 {
+        CLASSIC_ROWS
+    } else if kind == 2i64 {
+        COMPACT_ROWS
+    } else {
+        MINI_ROWS
+    }
+}
+
+priv fn glyph_width(kind: i64, code: u8) -> i64 {
+    let idx: u64 = (code - 32u8).to_u64()
+    let w: u64 = if kind == 0i64 {
+        BLOCK_WIDTHS[idx]
+    } else if kind == 1i64 {
+        CLASSIC_WIDTHS[idx]
+    } else if kind == 2i64 {
+        COMPACT_WIDTHS[idx]
+    } else {
+        MINI_WIDTHS[idx]
+    }
+    w.to_i64()
+}
+
+priv fn glyph_top(kind: i64, code: u8) -> u64 {
+    let idx: u64 = (code - 32u8).to_u64()
+    if kind == 0i64 {
+        BLOCK_TOPS[idx]
+    } else if kind == 1i64 {
+        CLASSIC_TOPS[idx]
+    } else if kind == 2i64 {
+        COMPACT_TOPS[idx]
+    } else {
+        MINI_TOPS[idx]
+    }
+}
+
+priv fn glyph_bottom(kind: i64, code: u8) -> u64 {
+    let idx: u64 = (code - 32u8).to_u64()
+    if kind == 0i64 {
+        BLOCK_BOTTOMS[idx]
+    } else if kind == 1i64 {
+        CLASSIC_BOTTOMS[idx]
+    } else if kind == 2i64 {
+        COMPACT_BOTTOMS[idx]
+    } else {
+        MINI_BOTTOMS[idx]
+    }
+}
+
+priv fn is_ascii_space(c: u32) -> bool {
+    c == 32u32 || c == 9u32 || c == 10u32 || c == 13u32 || c == 11u32 || c == 12u32
+}
+
+priv fn is_ascii_alnum(c: u32) -> bool {
+    (c >= 48u32 && c <= 57u32) || (c >= 65u32 && c <= 90u32) || (c >= 97u32 && c <= 122u32)
+}
+
+priv fn is_art_marker(c: u32) -> bool {
+    c == 0x2588u32 // █
+        || c == 0x2557u32 // ╗
+        || c == 0x2554u32 // ╔
+        || c == 0x255Du32 // ╝
+        || c == 0x255Au32 // ╚
+        || c == 0x2550u32 // ═
+        || c == 0x2551u32 // ║
+        || c == 0x2560u32 // ╠
+        || c == 0x2563u32 // ╣
+        || c == 0x2566u32 // ╦
+        || c == 0x2569u32 // ╩
+        || c == 0x256Cu32 // ╬
+        || c == 0x2580u32 // ▀
+        || c == 0x2584u32 // ▄
+        || c == 0x2591u32 // ░
+        || c == 0x2592u32 // ▒
+        || c == 0x2593u32 // ▓
+}
+
+priv fn scan_text(text: str, max_cols: i64) -> ScanMetrics {
+    let width: i64 = 0i64
+    let height: i64 = 1i64
+    let max_width: i64 = 0i64
+    let nonspace: i64 = 0i64
+    let art: i64 = 0i64
+    let marker: bool = false
+    let wide_art: bool = false
+    for c: u32 in text.chars() {
+        if c == 10u32 {
+            if width > max_width { max_width = width }
+            if width > max_cols && nonspace >= 4i64 && art * 2i64 >= nonspace {
+                wide_art = true
+            }
+            height += 1i64
+            width = 0i64
+            nonspace = 0i64
+            art = 0i64
+            continue
+        }
+        if c == 13u32 { continue }
+        width += 1i64
+        if is_art_marker(c) { marker = true }
+        if !is_ascii_space(c) {
+            nonspace += 1i64
+            if !is_ascii_alnum(c) { art += 1i64 }
+        }
+    }
+    if width > max_width { max_width = width }
+    if width > max_cols && nonspace >= 4i64 && art * 2i64 >= nonspace {
+        wide_art = true
+    }
+    ScanMetrics { width: max_width, height: height, marker: marker, wide_art: wide_art }
+}
+
+priv fn clean_phrase(text: str) -> CleanResult {
+    let out: str = std.text.with_capacity(text.len())
+    let dropped: i64 = 0i64
+    let pending: bool = false
+    for c: u32 in text.chars() {
+        if is_ascii_space(c) {
+            if out.len() > 0u64 { pending = true }
+            continue
+        }
+        if c >= 33u32 && c <= 126u32 {
+            if pending {
+                std.text.push_scalar(mut out, 32u32)
+                pending = false
+            }
+            std.text.push_scalar(mut out, c)
+        } else {
+            dropped += 1i64
+        }
+    }
+    CleanResult { phrase: out, dropped: dropped }
+}
+
+priv fn append_message(mut msg: str, part: str) {
+    if part.len() == 0u64 { return }
+    if msg.len() > 0u64 {
+        std.text.push(mut msg, "; ")
+    }
+    std.text.push(mut msg, part)
+}
+
+priv fn append_dropped(mut msg: str, dropped: i64) {
+    let part: str = "dropped "
+    std.text.push_i64(mut part, dropped)
+    std.text.push(mut part, " unsupported chars")
+    append_message(mut msg, part)
+}
+
+priv fn split_words(phrase: str) -> Vec<(u64, u64)> {
+    let words: Vec<(u64, u64)> = []
+    let n: u64 = phrase.len()
+    let i: u64 = 0u64
+    while i < n {
+        while i < n && std.text.byte(phrase, i) == 32u8 { i += 1u64 }
+        if i >= n { break }
+        let start: u64 = i
+        while i < n && std.text.byte(phrase, i) != 32u8 { i += 1u64 }
+        words.push((start, i))
+    }
+    words
+}
+
+priv fn is_short_alnum(phrase: str) -> bool {
+    let n: u64 = phrase.len()
+    if n < 1u64 || n > 3u64 { return false }
+    let i: u64 = 0u64
+    while i < n {
+        let b: u8 = std.text.byte(phrase, i)
+        let ok: bool = (b >= '0' && b <= '9')
+            || (b >= 'A' && b <= 'Z')
+            || (b >= 'a' && b <= 'z')
+        if !ok { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn word_widths(phrase: str, words: Vec<(u64, u64)>, kind: i64) -> Vec<i64> {
+    let widths: Vec<i64> = []
+    let wi: u64 = 0u64
+    while wi < words.len() {
+        let start: u64 = words[wi].0
+        let end: u64 = words[wi].1
+        let width: i64 = 0i64
+        let count: i64 = 0i64
+        let i: u64 = start
+        while i < end {
+            let code: u8 = std.text.byte(phrase, i)
+            width += glyph_width(kind, code)
+            count += 1i64
+            i += 1u64
+        }
+        if count > 1i64 { width += (count - 1i64) * CHAR_GAP }
+        widths.push(width)
+        wi += 1u64
+    }
+    widths
+}
+
+priv fn group_bounds(
+    phrase: str,
+    words: Vec<(u64, u64)>,
+    first: u64,
+    last: u64,
+    kind: i64,
+) -> GroupBounds {
+    let top: u64 = NO_ROW
+    let bottom: u64 = 0u64
+    let wi: u64 = first
+    while wi < last {
+        let start: u64 = words[wi].0
+        let end: u64 = words[wi].1
+        let i: u64 = start
+        while i < end {
+            let code: u8 = std.text.byte(phrase, i)
+            if glyph_width(kind, code) > 0i64 {
+                let t: u64 = glyph_top(kind, code)
+                let b: u64 = glyph_bottom(kind, code)
+                if t < top { top = t }
+                if b > bottom { bottom = b }
+            }
+            i += 1u64
+        }
+        wi += 1u64
+    }
+    GroupBounds { top: top, bottom: bottom }
+}
+
+priv fn greedy_breaks(widths: Vec<i64>, max_cols: i64) -> Option<Vec<u64>> {
+    let n: u64 = widths.len()
+    let breaks: Vec<u64> = []
+    let i: u64 = 0u64
+    while i < n {
+        let start: u64 = i
+        let row_width: i64 = 0i64
+        while i < n {
+            let w: i64 = widths[i]
+            let candidate: i64 = if i == start {
+                w
+            } else {
+                row_width + WORD_GAP + w
+            }
+            if candidate > max_cols { break }
+            row_width = candidate
+            i += 1u64
+        }
+        if i == start { return .None }
+        breaks.push(i)
+    }
+    .Some(breaks)
+}
+
+priv fn balanced_breaks(widths: Vec<i64>, max_cols: i64, move greedy: Vec<u64>) -> Vec<u64> {
+    let n: u64 = widths.len()
+    let rows: u64 = greedy.len()
+    if rows <= 1u64 { return greedy }
+    let sum_widths: i64 = 0i64
+    let wi: u64 = 0u64
+    while wi < n {
+        sum_widths += widths[wi]
+        wi += 1u64
+    }
+    let gaps: i64 = (n - rows).to_i64() * WORD_GAP
+    let total: i64 = sum_widths + gaps
+    let target: i64 = (total + rows.to_i64() - 1i64) / rows.to_i64()
+    let attempt: Vec<u64> = []
+    let i: u64 = 0u64
+    while i < n {
+        let start: u64 = i
+        let row_width: i64 = 0i64
+        while i < n {
+            let w: i64 = widths[i]
+            let candidate: i64 = if i == start {
+                w
+            } else {
+                row_width + WORD_GAP + w
+            }
+            if candidate > max_cols { break }
+            if i > start && candidate > target { break }
+            row_width = candidate
+            i += 1u64
+        }
+        if i == start { return greedy }
+        attempt.push(i)
+    }
+    if attempt.len() == rows { attempt } else { greedy }
+}
+
+priv fn line_width(widths: Vec<i64>, first: u64, last: u64) -> i64 {
+    let total: i64 = 0i64
+    let i: u64 = first
+    let is_first: bool = true
+    while i < last {
+        if !is_first { total += WORD_GAP }
+        total += widths[i]
+        is_first = false
+        i += 1u64
+    }
+    total
+}
+
+priv fn try_style(
+    phrase: str,
+    words: Vec<(u64, u64)>,
+    widths: Vec<i64>,
+    kind: i64,
+    max_cols: i64,
+    max_rows: i64,
+    allow_scale: bool,
+) -> Option<BannerArt> {
+    let greedy_opt: Option<Vec<u64>> = greedy_breaks(widths, max_cols)
+    let greedy: Vec<u64> = match greedy_opt {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    let breaks: Vec<u64> = balanced_breaks(widths, max_cols, move greedy)
+    let row_count: u64 = breaks.len()
+    let total_height: i64 = 0i64
+    let max_width: i64 = 0i64
+    let first: u64 = 0u64
+    let li: u64 = 0u64
+    while li < row_count {
+        let last: u64 = breaks[li]
+        let lw: i64 = line_width(widths, first, last)
+        if lw > max_width { max_width = lw }
+        let bounds: GroupBounds = group_bounds(phrase, words, first, last, kind)
+        if bounds.top == NO_ROW { return .None }
+        let gh: i64 = (bounds.bottom - bounds.top + 1u64).to_i64()
+        total_height += gh
+        first = last
+        li += 1u64
+    }
+    if row_count > 1u64 {
+        total_height += (row_count - 1u64).to_i64()
+    }
+    if max_width > max_cols || total_height > max_rows || total_height <= 0i64 {
+        return .None
+    }
+
+    let requested_scale: i64 = if allow_scale && kind == 0i64 && row_count == 1u64
+        && max_width * 2i64 <= max_cols && total_height * 2i64 <= max_rows
+    {
+        2i64
+    } else {
+        1i64
+    }
+    let actual_scale: i64 = requested_scale
+    let rendered_opt: Option<ArtRender> = render_art(phrase, words, breaks, kind, requested_scale)
+    let rendered: ArtRender = match rendered_opt {
+        .Some(v) => v,
+        .None => {
+            if requested_scale == 2i64 {
+                let fallback_opt: Option<ArtRender> = render_art(phrase, words, breaks, kind, 1i64)
+                match fallback_opt {
+                    .Some(v) => {
+                        actual_scale = 1i64
+                        v
+                    }
+                    .None => return .None,
+                }
+            } else {
+                return .None
+            }
+        }
+    }
+    if rendered.width <= 0i64 || rendered.height <= 0i64
+        || rendered.width > max_cols || rendered.height > max_rows
+    {
+        return .None
+    }
+    let wrapped: bool = row_count > 1u64
+    .Some(BannerArt {
+        text: rendered.text,
+        width: rendered.width,
+        height: rendered.height,
+        scaled: actual_scale,
+        wrapped: wrapped,
+    })
+}
+
+priv fn utf8_len(first: u8) -> u64 {
+    if first < 128u8 {
+        1u64
+    } else if first < 224u8 {
+        2u64
+    } else if first < 240u8 {
+        3u64
+    } else {
+        4u64
+    }
+}
+
+priv fn count_scalars(s: str, start: u64, end: u64) -> u64 {
+    let count: u64 = 0u64
+    let i: u64 = start
+    while i < end {
+        let b: u8 = std.text.byte(s, i)
+        if (b & 192u8) != 128u8 { count += 1u64 }
+        i += 1u64
+    }
+    count
+}
+
+priv fn count_builder_scalars(b: std.text.Builder, start: u64, end: u64) -> u64 {
+    let count: u64 = 0u64
+    let i: u64 = start
+    while i < end {
+        let byte: u8 = std.text.Builder.byte(b, i)
+        if (byte & 192u8) != 128u8 { count += 1u64 }
+        i += 1u64
+    }
+    count
+}
+
+priv fn push_spaces(mut out: std.text.Builder, count: i64) {
+    let i: i64 = 0i64
+    while i < count {
+        std.text.Builder.push_byte(mut out, 32u8)
+        i += 1i64
+    }
+}
+
+priv fn render_art(
+    phrase: str,
+    words: Vec<(u64, u64)>,
+    breaks: Vec<u64>,
+    kind: i64,
+    scale: i64,
+) -> Option<ArtRender> {
+    let rows_src: str = style_rows(kind)
+    let slot: u64 = style_slot(kind)
+    let font_height: u64 = style_height(kind)
+    let stride: u64 = slot + 1u64
+    let scale_u: u64 = scale.to_u64()
+    let out: std.text.Builder = std.text.Builder.with_capacity(2048u64)
+    let lines: i64 = 0i64
+    let max_width: i64 = 0i64
+    let first_line: bool = true
+    let word_start: u64 = 0u64
+    let gi: u64 = 0u64
+    while gi < breaks.len() {
+        let word_end: u64 = breaks[gi]
+        let bounds: GroupBounds = group_bounds(phrase, words, word_start, word_end, kind)
+        if bounds.top == NO_ROW { return .None }
+        let top: u64 = bounds.top
+        let bottom: u64 = bounds.bottom
+        let r: u64 = top
+        while r <= bottom {
+            let vr: u64 = 0u64
+            while vr < scale_u {
+                if !first_line {
+                    if vr == 0u64 && r == top && gi > 0u64 {
+                        std.text.Builder.push_byte(mut out, 10u8)
+                        std.text.Builder.push_byte(mut out, 10u8)
+                        lines += 1i64
+                    } else {
+                        std.text.Builder.push_byte(mut out, 10u8)
+                    }
+                }
+                let line_start: u64 = std.text.Builder.len(out)
+                let wi: u64 = word_start
+                while wi < word_end {
+                    if wi > word_start {
+                        push_spaces(mut out, WORD_GAP * scale)
+                    }
+                    let ws: u64 = words[wi].0
+                    let we: u64 = words[wi].1
+                    let bi: u64 = ws
+                    while bi < we {
+                        if bi > ws {
+                            push_spaces(mut out, CHAR_GAP * scale)
+                        }
+                        let code: u8 = std.text.byte(phrase, bi)
+                        let w: i64 = glyph_width(kind, code)
+                        let char_index: u64 = (code - 32u8).to_u64()
+                        let row_index: u64 = char_index * font_height + r
+                        let row_start: u64 = row_index * stride
+                        let content_end: u64 = row_content_end(rows_src, row_start, slot)
+                        if content_end > row_start {
+                            if scale_u == 1u64 {
+                                std.text.Builder.push_str_range(
+                                    mut out, rows_src, row_start, content_end - row_start,
+                                )
+                            } else {
+                                let p: u64 = row_start
+                                while p < content_end {
+                                    let b0: u8 = std.text.byte(rows_src, p)
+                                    let clen: u64 = utf8_len(b0)
+                                    let rep: u64 = 0u64
+                                    while rep < scale_u {
+                                        std.text.Builder.push_str_range(
+                                            mut out, rows_src, p, clen,
+                                        )
+                                        rep += 1u64
+                                    }
+                                    p += clen
+                                }
+                            }
+                        }
+                        let row_cols: i64 = count_scalars(rows_src, row_start, content_end).to_i64()
+                        let pad: i64 = (w - row_cols) * scale
+                        if pad > 0i64 { push_spaces(mut out, pad) }
+                        bi += 1u64
+                    }
+                    wi += 1u64
+                }
+                let trimmed_len: u64 = std.text.Builder.len(out)
+                while trimmed_len > line_start
+                    && std.text.Builder.byte(out, trimmed_len - 1u64) == 32u8
+                {
+                    trimmed_len -= 1u64
+                }
+                std.text.Builder.truncate(mut out, trimmed_len)
+                let lw: i64 = count_builder_scalars(out, line_start, trimmed_len).to_i64()
+                if lw > max_width { max_width = lw }
+                lines += 1i64
+                first_line = false
+                vr += 1u64
+            }
+            r += 1u64
+        }
+        word_start = word_end
+        gi += 1u64
+    }
+    if lines <= 0i64 || max_width <= 0i64 { return .None }
+    let text: str = std.text.Builder.finish(move out)
+    .Some(ArtRender { text: text, width: max_width, height: lines })
+}
+
+priv fn row_content_end(rows_src: str, row_start: u64, slot: u64) -> u64 {
+    let end: u64 = row_start + slot
+    while end > row_start && std.text.byte(rows_src, end - 1u64) == 32u8 {
+        end -= 1u64
+    }
+    end
+}

@@ -62,6 +62,62 @@ function normAnchor(value) {
   return s || 'sw';
 }
 
+function serializeBannerRequest(text, options) {
+  if (options !== undefined && options !== null && typeof options !== 'object') {
+    throw new Error('banner options must be an object');
+  }
+  const opts = options || {};
+  const bannerText = text === undefined || text === null ? '' : String(text);
+  const style = opts.style === undefined || opts.style === null ? 'auto' : String(opts.style);
+  const maxCols = normInt(opts.maxCols, 'maxCols', 76);
+  const maxRows = normInt(opts.maxRows, 'maxRows', 12);
+  return JSON.stringify({
+    text: bannerText,
+    style,
+    max_cols: maxCols,
+    max_rows: maxRows,
+  });
+}
+
+function parseBannerResult(jsonText) {
+  let parsed;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    throw new Error('banner returned invalid JSON');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('banner returned a non-object result');
+  }
+  const fields = {
+    ok: 'boolean',
+    style: 'string',
+    text: 'string',
+    width: 'number',
+    height: 'number',
+    scaled: 'number',
+    fallback: 'boolean',
+    wrapped: 'boolean',
+    message: 'string',
+  };
+  for (const [key, type] of Object.entries(fields)) {
+    const value = parsed[key];
+    const valid = type === 'number' ? Number.isFinite(value) : typeof value === type;
+    if (!valid) throw new Error(`banner result has invalid field: ${key}`);
+  }
+  return {
+    ok: parsed.ok,
+    style: parsed.style,
+    text: parsed.text,
+    width: parsed.width,
+    height: parsed.height,
+    scaled: parsed.scaled,
+    fallback: parsed.fallback,
+    wrapped: parsed.wrapped,
+    message: parsed.message,
+  };
+}
+
 function serializeRequest(req) {
   if (!req || typeof req !== 'object') throw new Error('request must be an object');
   const effect = req.effect === undefined || req.effect === null ? '' : String(req.effect);
@@ -125,6 +181,7 @@ export async function loadEngine(opts = {}) {
     'memory', 'blood_alloc', 'blood_free',
     'ttfx_web_open', 'ttfx_web_step', 'ttfx_web_frame_len', 'ttfx_web_read_frame',
     'ttfx_web_meta_json', 'ttfx_web_close', 'ttfx_web_export_ttfx', 'ttfx_web_export_html',
+    'ttfx_web_banner',
   ];
   for (const name of required) {
     if (name === 'memory' ? !(e.memory instanceof WebAssembly.Memory) : typeof e[name] !== 'function') {
@@ -338,8 +395,51 @@ export async function loadEngine(opts = {}) {
     }
   }
 
+  async function banner(text, options = {}) {
+    if (options !== undefined && options !== null && typeof options !== 'object') {
+      throw new Error('banner options must be an object');
+    }
+    const reqBytes = encoder.encode(serializeBannerRequest(text, options));
+    const reqSize = Math.max(1, reqBytes.length);
+    const reqPtr = alloc(reqSize);
+    const errPtr = alloc(ERR_CAP);
+    let outPtr = 0;
+    let outSize = 0;
+    try {
+      new Uint8Array(e.memory.buffer, errPtr, ERR_CAP).fill(0);
+      if (reqBytes.length > 0) bytesView(reqPtr, reqBytes.length).set(reqBytes);
+
+      const needRaw = invoke(e.ttfx_web_banner, reqPtr, reqBytes.length, 0, 0, errPtr, ERR_CAP);
+      const needBig = handleFromBig(needRaw);
+      if (needBig === 0n) throw new Error(readErr(errPtr, ERR_CAP));
+      if (needBig > BigInt(Number.MAX_SAFE_INTEGER) || needBig > 0x7fffffffn) {
+        throw new Error(`banner output is too large: ${needBig} bytes`);
+      }
+      const needed = Number(needBig);
+      outPtr = alloc(needed);
+      outSize = needed;
+      new Uint8Array(e.memory.buffer, errPtr, ERR_CAP).fill(0);
+
+      const gotRaw = invoke(
+        e.ttfx_web_banner,
+        reqPtr, reqBytes.length, outPtr, needed, errPtr, ERR_CAP,
+      );
+      const gotBig = handleFromBig(gotRaw);
+      if (gotBig !== needBig) {
+        const msg = gotBig === 0n ? readErr(errPtr, ERR_CAP) : `banner size mismatch: ${gotBig}`;
+        throw new Error(msg);
+      }
+      return parseBannerResult(decoder.decode(bytesView(outPtr, needed)));
+    } finally {
+      dealloc(outPtr, outSize);
+      dealloc(errPtr, ERR_CAP);
+      dealloc(reqPtr, reqSize);
+    }
+  }
+
   const engine = {
     open,
+    banner,
     renderAll(req) {
       const session = open(req);
       const frames = [];

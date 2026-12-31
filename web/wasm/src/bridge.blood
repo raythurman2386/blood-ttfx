@@ -46,6 +46,39 @@ fn bytes_to_str(bytes: [u8]) -> Option<str> {
     }
 }
 
+/// Request DTO for `ttfx_web_banner`: ASCII-art banner renderer parameters.
+@derive(std.Json)
+struct BannerRequest {
+    text: str
+    style: str
+    max_cols: i64
+    max_rows: i64
+}
+
+/// Decode and validate a banner request JSON DTO; on failure writes an error into `err_out`.
+fn decode_banner_request(req_json: [u8], mut err_out: [u8]) -> Option<BannerRequest> {
+    let text: str = match bytes_to_str(req_json) {
+        .Some(t) => t,
+        .None => {
+            write_err(mut err_out, "request is not valid UTF-8")
+            return .None
+        },
+    }
+    let decoded: Option<BannerRequest> = try {
+        let req: BannerRequest = std.json.decode<BannerRequest>(text)?
+        Option.Some(req)
+    } catch {
+        std.json.Bad { .. } => Option.None,
+    }
+    match decoded {
+        .Some(req) => .Some(req),
+        .None => {
+            write_err(mut err_out, "invalid banner request JSON")
+            .None
+        },
+    }
+}
+
 /// Decode and validate a request JSON DTO; on failure writes an error into `err_out`.
 fn decode_request(req_json: [u8], mut err_out: [u8]) -> Option<ttfx_web.OpenRequest> {
     let text: str = match bytes_to_str(req_json) {
@@ -222,4 +255,22 @@ pub fn ttfx_web_export_html(req_json: [u8], title: [u8], mut out: [u8], mut err_
     let h: i64 = collected.height
     let html: str = ttfx.export_html(title_str, fps, w, h, collected.frames)
     copy_str(html, mut out)
+}
+
+/// Render ASCII-art banner text from a JSON `BannerRequest` (`text`, `style`, `max_cols`,
+/// `max_rows`). The `BannerResult` JSON is copied into `out` (truncated to its capacity) and
+/// the full required byte length is returned. Returns 0 with an error in `err_out` only for
+/// malformed request JSON/UTF-8; renderer failures such as empty input are returned as JSON
+/// with `"ok":false`.
+@export("ttfx_web_banner")
+pub fn ttfx_web_banner(req_json: [u8], mut out: [u8], mut err_out: [u8]) -> u64 {
+    let req: BannerRequest = match decode_banner_request(req_json, mut err_out) {
+        .Some(r) => r,
+        .None => return 0u64,
+    }
+    let result: ttfx.BannerResult = ttfx.banner_render(
+        req.text, req.style, req.max_cols, req.max_rows,
+    )
+    let json: str = std.json.encode(result)
+    copy_str(json, mut out)
 }

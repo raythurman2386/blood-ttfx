@@ -1,11 +1,15 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
 // SPDX-License-Identifier: MIT
-/// Native-side tests for the bridge ABI: open/step/frame/meta/close, error reporting and
-/// two-phase `.ttfx` export.
+/// Native-side tests for the bridge ABI: open/step/frame/meta/close, error reporting,
+/// two-phase `.ttfx` export and ASCII-art banner rendering.
 namespace ttfx_web_wasm
 
 priv fn make_json(cols: i64, max_frames: u64) -> str {
     "{\"effect\":\"highlight\",\"input\":\"hello\",\"options\":[],\"seed\":42,\"cols\":${cols},\"rows\":24,\"fps\":60,\"max_frames\":${max_frames},\"no_color\":false,\"wrap_text\":false,\"xterm_colors\":false,\"anchor_canvas\":\"sw\",\"anchor_text\":\"sw\"}"
+}
+
+priv fn make_banner_json(text: str, style: str, max_cols: i64, max_rows: i64) -> str {
+    "{\"text\":\"${text}\",\"style\":\"${style}\",\"max_cols\":${max_cols},\"max_rows\":${max_rows}}"
 }
 
 priv fn contains_ascii(bytes: [u8], needle: str) -> bool {
@@ -100,4 +104,111 @@ test "bridge two-phase ttfx export" {
     let err2: [u8; 256] = [0u8; 256]
     assert ttfx_web_export_ttfx(bcb, label, mut out, mut err2) == 0u64
     assert contains_ascii(err2, "columns")
+}
+
+test "bridge banner returns BannerResult JSON and two-phase copy" {
+    let req: str = make_banner_json("BLOOD", "auto", 80i64, 24i64)
+    let rb: [u8] = req
+    let err: [u8; 256] = [0u8; 256]
+    let probe: [u8; 1] = [0u8; 1]
+    let need: u64 = ttfx_web_banner(rb, mut probe, mut err)
+    assert need > 1u64
+    assert probe[0] == 123u8
+
+    let small: [u8; 16] = [0u8; 16]
+    let want: u64 = ttfx_web_banner(rb, mut small, mut err)
+    assert want == need
+    assert small[0] == 123u8
+    assert small[1] == 34u8
+
+    let out: [u8; 4096] = [0u8; 4096]
+    let got: u64 = ttfx_web_banner(rb, mut out, mut err)
+    assert got == need
+    assert got <= 4096u64
+    assert contains_ascii(out, "\"ok\":true")
+    assert contains_ascii(out, "\"style\":\"block\"")
+    assert contains_ascii(out, "█")
+    assert contains_ascii(out, "\"width\":41")
+    assert contains_ascii(out, "\"height\":5")
+    assert contains_ascii(out, "\"scaled\":1")
+    assert contains_ascii(out, "\"fallback\":false")
+    assert contains_ascii(out, "\"wrapped\":false")
+    assert contains_ascii(out, "\"message\":\"\"")
+
+    let classic_req: str = make_banner_json("BLOOD", "classic", 80i64, 24i64)
+    let crb: [u8] = classic_req
+    let classic_out: [u8; 4096] = [0u8; 4096]
+    let classic_need: u64 = ttfx_web_banner(crb, mut classic_out, mut err)
+    assert classic_need > 1u64
+    assert classic_need <= 4096u64
+    assert contains_ascii(classic_out, "\"ok\":true")
+    assert contains_ascii(classic_out, "\"style\":\"classic\"")
+    assert contains_ascii(classic_out, "\"width\":44")
+    assert contains_ascii(classic_out, "\"height\":5")
+}
+
+test "bridge banner malformed requests report errors; renderer errors stay JSON" {
+    let bad_json: [u8] = "not json"
+    let out: [u8; 256] = [0u8; 256]
+    let err1: [u8; 256] = [0u8; 256]
+    assert ttfx_web_banner(bad_json, mut out, mut err1) == 0u64
+    assert contains_ascii(err1, "invalid banner request JSON")
+
+    let missing: [u8] = "{\"text\":\"A\"}"
+    let err2: [u8; 256] = [0u8; 256]
+    assert ttfx_web_banner(missing, mut out, mut err2) == 0u64
+    assert contains_ascii(err2, "invalid banner request JSON")
+
+    let bad_utf8: [u8; 2] = [0xffu8, 0xfeu8]
+    let err3: [u8; 256] = [0u8; 256]
+    assert ttfx_web_banner(bad_utf8, mut out, mut err3) == 0u64
+    assert contains_ascii(err3, "UTF-8")
+
+    let empty_req: str = make_banner_json("", "auto", 80i64, 24i64)
+    let erb: [u8] = empty_req
+    let empty_out: [u8; 512] = [0u8; 512]
+    let empty_err: [u8; 256] = [0u8; 256]
+    let empty_need: u64 = ttfx_web_banner(erb, mut empty_out, mut empty_err)
+    assert empty_need > 1u64
+    assert contains_ascii(empty_out, "\"ok\":false")
+    assert contains_ascii(empty_out, "\"style\":\"plain\"")
+    assert contains_ascii(empty_out, "\"message\":\"empty input\"")
+}
+
+test "bridge banner respects caps and reports fallbacks" {
+    let req: str = make_banner_json("MATRIX FOLLOW THE WHITE RABBIT", "auto", 60i64, 16i64)
+    let rb: [u8] = req
+    let out: [u8; 8192] = [0u8; 8192]
+    let err: [u8; 256] = [0u8; 256]
+    let need: u64 = ttfx_web_banner(rb, mut out, mut err)
+    assert need > 1u64
+    assert need <= 8192u64
+    assert contains_ascii(out, "\"ok\":true")
+    assert contains_ascii(out, "\"style\":\"mini\"")
+    assert contains_ascii(out, "\"width\":58")
+    assert contains_ascii(out, "\"height\":11")
+    assert contains_ascii(out, "\"wrapped\":true")
+    assert contains_ascii(out, "auto fallback to mini; wrapped")
+
+    let tight_req: str = make_banner_json("BLOOD", "auto", 8i64, 3i64)
+    let trb: [u8] = tight_req
+    let tight_out: [u8; 512] = [0u8; 512]
+    let tight_err: [u8; 256] = [0u8; 256]
+    let tight_need: u64 = ttfx_web_banner(trb, mut tight_out, mut tight_err)
+    assert tight_need > 1u64
+    assert contains_ascii(tight_out, "\"ok\":true")
+    assert contains_ascii(tight_out, "\"style\":\"plain\"")
+    assert contains_ascii(tight_out, "\"fallback\":true")
+    assert contains_ascii(tight_out, "no style fits; plain fallback")
+
+    let clamp_req: str = make_banner_json("A", "auto", 0i64, 0i64)
+    let crb: [u8] = clamp_req
+    let clamp_out: [u8; 512] = [0u8; 512]
+    let clamp_err: [u8; 256] = [0u8; 256]
+    let clamp_need: u64 = ttfx_web_banner(crb, mut clamp_out, mut clamp_err)
+    assert clamp_need > 1u64
+    assert contains_ascii(clamp_out, "\"style\":\"mini\"")
+    assert contains_ascii(clamp_out, "\"width\":5")
+    assert contains_ascii(clamp_out, "\"height\":2")
+    assert contains_ascii(clamp_out, "auto fallback to mini")
 }
