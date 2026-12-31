@@ -1,0 +1,4583 @@
+{
+  "version": 1,
+  "effects": [
+    {
+      "id": "highlight",
+      "title": "highlight",
+      "blurb": "diagonal light band, then settle",
+      "tags": [
+        "reveal",
+        "gradient"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "HEMOGLOBIN\nUNDER GLASS",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "artery",
+          "blurb": "diagonal red sweep",
+          "text": "HEMOGLOBIN\nUNDER GLASS",
+          "seed": 7,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--highlight-brightness",
+            "2.2",
+            "--highlight-direction",
+            "diagonal_bottom_left_to_top_right",
+            "--highlight-width",
+            "12",
+            "--final-gradient-stops",
+            "ff3347",
+            "ff9048",
+            "e8d5b7",
+            "--final-gradient-steps",
+            "16",
+            "--final-gradient-direction",
+            "diagonal"
+          ]
+        },
+        {
+          "name": "scan",
+          "blurb": "cold horizontal scan",
+          "text": "ASH TO ARTERY\nONE LINE AT A TIME",
+          "seed": 19,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--highlight-brightness",
+            "1.4",
+            "--highlight-direction",
+            "column_left_to_right",
+            "--highlight-width",
+            "6",
+            "--final-gradient-stops",
+            "4ade80",
+            "2dd4bf",
+            "e8d5b7",
+            "--final-gradient-steps",
+            "12",
+            "--final-gradient-direction",
+            "horizontal"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--highlight-brightness",
+          "value": "FLOAT",
+          "hint": "brightness multiplier"
+        },
+        {
+          "flag": "--highlight-direction",
+          "value": "DIRECTION",
+          "hint": "sweep direction (character group)"
+        },
+        {
+          "flag": "--highlight-width",
+          "value": "N",
+          "hint": "highlight band width"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-steps",
+          "value": "N...",
+          "hint": "final gradient step counts"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "wipe",
+      "title": "wipe",
+      "blurb": "hard sweep with a clean edge",
+      "tags": [
+        "reveal",
+        "sweep"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "ASH TO ARTERY\nONE LINE AT A TIME",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "curtain",
+          "blurb": "slow vertical curtain",
+          "text": "ASH TO ARTERY\nONE LINE AT A TIME",
+          "seed": 11,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--wipe-direction",
+            "row_top_to_bottom",
+            "--wipe-delay",
+            "2",
+            "--wipe-ease",
+            "in_out_cubic",
+            "--final-gradient-stops",
+            "dc1f3a",
+            "e8d5b7",
+            "--final-gradient-steps",
+            "14",
+            "--final-gradient-frames",
+            "6",
+            "--final-gradient-direction",
+            "vertical"
+          ]
+        },
+        {
+          "name": "blink",
+          "blurb": "fast radial wipe",
+          "text": "BLINK\nAND MISS IT",
+          "seed": 23,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--wipe-direction",
+            "center_to_outside",
+            "--wipe-delay",
+            "0",
+            "--wipe-ease",
+            "out_quart",
+            "--final-gradient-stops",
+            "090909",
+            "dc1f3a",
+            "ff9048",
+            "--final-gradient-direction",
+            "radial"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--wipe-direction",
+          "value": "DIRECTION",
+          "hint": "wipe direction (character group)"
+        },
+        {
+          "flag": "--wipe-delay",
+          "value": "N",
+          "hint": "frames to delay the wipe"
+        },
+        {
+          "flag": "--wipe-ease",
+          "value": "EASING",
+          "hint": "wipe easing curve"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-steps",
+          "value": "N...",
+          "hint": "final gradient step counts"
+        },
+        {
+          "flag": "--final-gradient-frames",
+          "value": "N",
+          "hint": "final gradient transition frames"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "colorshift",
+      "title": "colorshift",
+      "blurb": "cycling spectral gradient across text",
+      "tags": [
+        "gradient",
+        "motion"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "RED SHIFT\nBLACK TO BONE",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "blood-red",
+          "blurb": "arterial palette cycling in place",
+          "text": "RED SHIFT\nBLACK TO BONE",
+          "seed": 5,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--gradient-stops",
+            "090909",
+            "8b0012",
+            "dc1f3a",
+            "ff4258",
+            "e8d5b7",
+            "--gradient-steps",
+            "16",
+            "--gradient-frames",
+            "4",
+            "--travel-direction",
+            "diagonal",
+            "--cycles",
+            "2",
+            "--final-gradient-stops",
+            "dc1f3a",
+            "ff9048",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "vertical"
+          ]
+        },
+        {
+          "name": "aurora",
+          "blurb": "emerald, teal, mint and gold wash",
+          "text": "RAVENWOOD\nNIGHT SIGNAL",
+          "seed": 17,
+          "cols": 80,
+          "rows": 24,
+          "fps": 30,
+          "options": [
+            "--gradient-stops",
+            "4ade80",
+            "2dd4bf",
+            "64d8b0",
+            "f8c86c",
+            "--cycles",
+            "4",
+            "--no-travel",
+            "--skip-final-gradient",
+            "--final-gradient-direction",
+            "horizontal"
+          ]
+        },
+        {
+          "name": "one-shot",
+          "blurb": "single reversed pass with no loop",
+          "text": "ONE PASS\nTHEN STOP",
+          "seed": 31,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--gradient-stops",
+            "e8d5b7",
+            "ff9048",
+            "dc1f3a",
+            "--gradient-frames",
+            "3",
+            "--cycles",
+            "1",
+            "--no-loop",
+            "--reverse-travel-direction",
+            "--final-gradient-stops",
+            "e8d5b7",
+            "ff9048",
+            "--final-gradient-direction",
+            "diagonal"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--gradient-stops",
+          "value": "COLOR...",
+          "hint": "cycling gradient colours"
+        },
+        {
+          "flag": "--gradient-steps",
+          "value": "N...",
+          "hint": "gradient step counts"
+        },
+        {
+          "flag": "--gradient-frames",
+          "value": "N",
+          "hint": "frames per gradient step"
+        },
+        {
+          "flag": "--travel-direction",
+          "value": "DIR",
+          "hint": "gradient travel direction"
+        },
+        {
+          "flag": "--cycles",
+          "value": "N",
+          "hint": "number of colour cycles"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        },
+        {
+          "flag": "--no-travel",
+          "value": "",
+          "hint": "do not move the gradient origin"
+        },
+        {
+          "flag": "--skip-final-gradient",
+          "value": "",
+          "hint": "skip the settle gradient"
+        },
+        {
+          "flag": "--no-loop",
+          "value": "",
+          "hint": "stop after one cycle"
+        },
+        {
+          "flag": "--reverse-travel-direction",
+          "value": "",
+          "hint": "reverse travel direction"
+        }
+      ]
+    },
+    {
+      "id": "randomsequence",
+      "title": "randomsequence",
+      "blurb": "glyphs flicker in at random",
+      "tags": [
+        "reveal",
+        "chaotic"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "NOISE\nTHEN SIGNAL",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "fast-static",
+          "blurb": "rapid noisy reveal",
+          "text": "NOISE\nTHEN SIGNAL",
+          "seed": 9,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--speed",
+            "0.02",
+            "--final-gradient-stops",
+            "e8d5b7",
+            "dc1f3a",
+            "--final-gradient-steps",
+            "8",
+            "--final-gradient-frames",
+            "4",
+            "--final-gradient-direction",
+            "horizontal"
+          ]
+        },
+        {
+          "name": "slow-burn",
+          "blurb": "slow ember reveal",
+          "text": "SLOW\nBURN",
+          "seed": 27,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--speed",
+            "0.004",
+            "--final-gradient-stops",
+            "ff9048",
+            "ff4258",
+            "8b0012",
+            "--final-gradient-steps",
+            "16",
+            "--final-gradient-frames",
+            "12",
+            "--final-gradient-direction",
+            "radial"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--speed",
+          "value": "FLOAT",
+          "hint": "character reveal speed"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-steps",
+          "value": "N...",
+          "hint": "final gradient step counts"
+        },
+        {
+          "flag": "--final-gradient-frames",
+          "value": "N",
+          "hint": "final gradient transition frames"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "expand",
+      "title": "expand",
+      "blurb": "characters swell out from the centre",
+      "tags": [
+        "reveal",
+        "gradient"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "EXPAND\nFROM WITHIN",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "slow-bloom",
+          "blurb": "radial bloom with cubic easing",
+          "text": "EXPAND\nFROM WITHIN",
+          "seed": 13,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--expand-easing",
+            "in_out_cubic",
+            "--movement-speed",
+            "0.2",
+            "--final-gradient-stops",
+            "8b0012",
+            "dc1f3a",
+            "e8d5b7",
+            "--final-gradient-steps",
+            "16",
+            "--final-gradient-direction",
+            "radial"
+          ]
+        },
+        {
+          "name": "snap",
+          "blurb": "quick horizontal snap",
+          "text": "SPREAD\nOUT",
+          "seed": 29,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--expand-easing",
+            "out_expo",
+            "--movement-speed",
+            "0.8",
+            "--final-gradient-stops",
+            "e8d5b7",
+            "ff9048",
+            "dc1f3a",
+            "--final-gradient-direction",
+            "horizontal"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--expand-easing",
+          "value": "EASING",
+          "hint": "expansion easing curve"
+        },
+        {
+          "flag": "--movement-speed",
+          "value": "FLOAT",
+          "hint": "movement speed multiplier"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-steps",
+          "value": "N...",
+          "hint": "final gradient step counts"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "scattered",
+      "title": "scattered",
+      "blurb": "letters scatter, then find their places",
+      "tags": [
+        "reveal",
+        "motion"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "SCATTER\nGATHER",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "drift",
+          "blurb": "soft drift into place",
+          "text": "SCATTER\nGATHER",
+          "seed": 3,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--movement-speed",
+            "0.35",
+            "--movement-easing",
+            "in_out_sine",
+            "--final-gradient-stops",
+            "e8d5b7",
+            "8a8a8a",
+            "ff4258",
+            "--final-gradient-frames",
+            "6",
+            "--final-gradient-direction",
+            "diagonal"
+          ]
+        },
+        {
+          "name": "snap-back",
+          "blurb": "springy radial return",
+          "text": "FALL\nBACK",
+          "seed": 21,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--movement-speed",
+            "0.7",
+            "--movement-easing",
+            "out_back",
+            "--final-gradient-stops",
+            "dc1f3a",
+            "ff9048",
+            "e8d5b7",
+            "--final-gradient-frames",
+            "12",
+            "--final-gradient-direction",
+            "radial"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--movement-speed",
+          "value": "FLOAT",
+          "hint": "movement speed multiplier"
+        },
+        {
+          "flag": "--movement-easing",
+          "value": "EASING",
+          "hint": "movement easing curve"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-frames",
+          "value": "N",
+          "hint": "final gradient transition frames"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "waves",
+      "title": "waves",
+      "blurb": "cold tide through the glyphs",
+      "tags": [
+        "motion",
+        "gradient"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "BLOOD TIDE\n────────────────",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "tide",
+          "blurb": "one slow crest, bone to red",
+          "text": "BLOOD TIDE\n────────────────",
+          "seed": 42,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--wave-symbols",
+            "▁",
+            "▂",
+            "▃",
+            "▄",
+            "▅",
+            "▆",
+            "▇",
+            "█",
+            "▇",
+            "▆",
+            "▅",
+            "▄",
+            "▃",
+            "▂",
+            "▁",
+            "--wave-gradient-stops",
+            "e8d5b7",
+            "ff9048",
+            "dc1f3a",
+            "--wave-gradient-steps",
+            "12",
+            "--wave-count",
+            "3",
+            "--wave-length",
+            "3",
+            "--wave-direction",
+            "column_left_to_right",
+            "--wave-easing",
+            "in_out_sine",
+            "--final-gradient-stops",
+            "dc1f3a",
+            "ff4258",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "diagonal"
+          ]
+        },
+        {
+          "name": "undertow",
+          "blurb": "ascii crests, diagonal pull",
+          "text": "UNDERTOW\n~~~~~~~~",
+          "seed": 64,
+          "cols": 80,
+          "rows": 24,
+          "fps": 30,
+          "options": [
+            "--wave-symbols",
+            "~",
+            "≈",
+            "=",
+            "≈",
+            "~",
+            "--wave-count",
+            "6",
+            "--wave-length",
+            "1",
+            "--wave-direction",
+            "diagonal_top_left_to_bottom_right",
+            "--wave-easing",
+            "in_out_quad",
+            "--wave-gradient-stops",
+            "2dd4bf",
+            "4ade80",
+            "f8c86c",
+            "--final-gradient-stops",
+            "4ade80",
+            "2dd4bf",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "horizontal"
+          ]
+        },
+        {
+          "name": "diamond",
+          "blurb": "centre-out diamond swell",
+          "text": "◇ DIAMOND ◇\n◆ ◆ ◆",
+          "seed": 88,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--wave-symbols",
+            "◇",
+            "◆",
+            "◇",
+            "·",
+            "--wave-count",
+            "2",
+            "--wave-length",
+            "4",
+            "--wave-direction",
+            "center_to_outside",
+            "--wave-easing",
+            "out_elastic",
+            "--wave-gradient-stops",
+            "f8c86c",
+            "fbbf24",
+            "f86856",
+            "--final-gradient-stops",
+            "e8d5b7",
+            "ff9048"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--wave-symbols",
+          "value": "SYMBOL...",
+          "hint": "wave crest glyphs"
+        },
+        {
+          "flag": "--wave-gradient-stops",
+          "value": "COLOR...",
+          "hint": "wave band colours"
+        },
+        {
+          "flag": "--wave-gradient-steps",
+          "value": "N...",
+          "hint": "wave gradient step counts"
+        },
+        {
+          "flag": "--wave-count",
+          "value": "N",
+          "hint": "number of wave crests"
+        },
+        {
+          "flag": "--wave-length",
+          "value": "N",
+          "hint": "wave length"
+        },
+        {
+          "flag": "--wave-direction",
+          "value": "DIRECTION",
+          "hint": "wave travel direction (character group)"
+        },
+        {
+          "flag": "--wave-easing",
+          "value": "EASING",
+          "hint": "wave easing curve"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "middleout",
+      "title": "middleout",
+      "blurb": "split open from the middle",
+      "tags": [
+        "reveal",
+        "motion"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "MIDDLE\n<----->\nOUT",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "horizontal",
+          "blurb": "horizontal split",
+          "text": "MIDDLE\n<----->\nOUT",
+          "seed": 15,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--starting-color",
+            "e8d5b7",
+            "--expand-direction",
+            "horizontal",
+            "--center-movement-speed",
+            "0.4",
+            "--full-movement-speed",
+            "0.8",
+            "--center-easing",
+            "in_out_sine",
+            "--full-easing",
+            "out_cubic",
+            "--final-gradient-stops",
+            "8b0012",
+            "dc1f3a",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "horizontal"
+          ]
+        },
+        {
+          "name": "vertical-snap",
+          "blurb": "vertical split with a snap",
+          "text": "SPLIT\nIN TWO",
+          "seed": 33,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--starting-color",
+            "ff9048",
+            "--expand-direction",
+            "vertical",
+            "--center-movement-speed",
+            "0.9",
+            "--full-movement-speed",
+            "0.5",
+            "--final-gradient-stops",
+            "4ade80",
+            "2dd4bf",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "vertical"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--starting-color",
+          "value": "COLOR",
+          "hint": "initial character colour"
+        },
+        {
+          "flag": "--expand-direction",
+          "value": "vertical|horizontal",
+          "hint": "expansion axis"
+        },
+        {
+          "flag": "--center-movement-speed",
+          "value": "FLOAT",
+          "hint": "centre reveal speed"
+        },
+        {
+          "flag": "--full-movement-speed",
+          "value": "FLOAT",
+          "hint": "outer reveal speed"
+        },
+        {
+          "flag": "--center-easing",
+          "value": "EASING",
+          "hint": "centre easing curve"
+        },
+        {
+          "flag": "--full-easing",
+          "value": "EASING",
+          "hint": "outer easing curve"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "pour",
+      "title": "pour",
+      "blurb": "text pours down from the edge",
+      "tags": [
+        "reveal",
+        "motion"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "POUR\nDOWN",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "down",
+          "blurb": "pour down with a gap",
+          "text": "POUR\nDOWN",
+          "seed": 18,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--pour-direction",
+            "down",
+            "--pour-speed",
+            "3",
+            "--movement-speed-range",
+            "0.3-0.7",
+            "--gap",
+            "2",
+            "--starting-color",
+            "e8d5b7",
+            "--movement-easing",
+            "in_quad",
+            "--final-gradient-stops",
+            "dc1f3a",
+            "ff9048",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "vertical"
+          ]
+        },
+        {
+          "name": "up",
+          "blurb": "pour up from the floor",
+          "text": "FALL\nUPWARD",
+          "seed": 36,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--pour-direction",
+            "up",
+            "--pour-speed",
+            "5",
+            "--movement-speed-range",
+            "0.5-1.2",
+            "--gap",
+            "1",
+            "--starting-color",
+            "ff9048",
+            "--movement-easing",
+            "out_cubic",
+            "--final-gradient-stops",
+            "2dd4bf",
+            "4ade80",
+            "e8d5b7",
+            "--final-gradient-frames",
+            "4",
+            "--final-gradient-direction",
+            "diagonal"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--pour-direction",
+          "value": "up|down|left|right",
+          "hint": "pour direction"
+        },
+        {
+          "flag": "--pour-speed",
+          "value": "N",
+          "hint": "pour speed"
+        },
+        {
+          "flag": "--movement-speed-range",
+          "value": "MIN-MAX",
+          "hint": "pour flight speed range"
+        },
+        {
+          "flag": "--gap",
+          "value": "N",
+          "hint": "gap between groups"
+        },
+        {
+          "flag": "--starting-color",
+          "value": "COLOR",
+          "hint": "initial character colour"
+        },
+        {
+          "flag": "--movement-easing",
+          "value": "EASING",
+          "hint": "movement easing curve"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        },
+        {
+          "flag": "--final-gradient-frames",
+          "value": "N",
+          "hint": "final gradient transition frames"
+        }
+      ]
+    },
+    {
+      "id": "sweep",
+      "title": "sweep",
+      "blurb": "two passes of block glyphs",
+      "tags": [
+        "sweep",
+        "gradient"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "SWEEP\nCLEAN",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "double-pass",
+          "blurb": "left-right sweep in blocks",
+          "text": "SWEEP\nCLEAN",
+          "seed": 12,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--sweep-symbols",
+            "█",
+            "▓",
+            "▒",
+            "░",
+            "--first-sweep-direction",
+            "column_right_to_left",
+            "--second-sweep-direction",
+            "column_left_to_right",
+            "--final-gradient-stops",
+            "dc1f3a",
+            "ff9048",
+            "e8d5b7",
+            "--final-gradient-steps",
+            "10",
+            "--final-gradient-direction",
+            "vertical"
+          ]
+        },
+        {
+          "name": "diagonal",
+          "blurb": "ascii diagonal sweep",
+          "text": "CROSS\nSWEEP",
+          "seed": 44,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--sweep-symbols",
+            "#",
+            "+",
+            "*",
+            "·",
+            "--first-sweep-direction",
+            "diagonal_top_left_to_bottom_right",
+            "--second-sweep-direction",
+            "diagonal_bottom_right_to_top_left",
+            "--final-gradient-stops",
+            "4ade80",
+            "2dd4bf",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "diagonal"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--sweep-symbols",
+          "value": "SYMBOL...",
+          "hint": "sweep trail glyphs"
+        },
+        {
+          "flag": "--first-sweep-direction",
+          "value": "DIRECTION",
+          "hint": "first sweep direction"
+        },
+        {
+          "flag": "--second-sweep-direction",
+          "value": "DIRECTION",
+          "hint": "second sweep direction"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-steps",
+          "value": "N...",
+          "hint": "final gradient step counts"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "decrypt",
+      "title": "decrypt",
+      "blurb": "ciphertext resolves into readable text",
+      "tags": [
+        "digital",
+        "reveal"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "DECRYPT\nRAVENWOOD\nACCESS GRANTED",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "green-code",
+          "blurb": "phosphor ciphertext, cold resolve",
+          "text": "DECRYPT\nRAVENWOOD\nACCESS GRANTED",
+          "seed": 42,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--typing-speed",
+            "3",
+            "--ciphertext-colors",
+            "008000",
+            "00cb00",
+            "00ff00",
+            "--final-gradient-stops",
+            "00ff66",
+            "e8d5b7",
+            "--final-gradient-steps",
+            "16",
+            "--final-gradient-direction",
+            "horizontal"
+          ]
+        },
+        {
+          "name": "red-alert",
+          "blurb": "red ciphertext, amber resolve",
+          "text": "CIPHER\nBREACH\nACCEPTED",
+          "seed": 57,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--typing-speed",
+            "1",
+            "--ciphertext-colors",
+            "8b0012",
+            "dc1f3a",
+            "ff4258",
+            "--final-gradient-stops",
+            "ff4258",
+            "ffb102",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "vertical"
+          ]
+        },
+        {
+          "name": "quick",
+          "blurb": "fast teal decode",
+          "text": "DECODE\nTHIS",
+          "seed": 71,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--typing-speed",
+            "5",
+            "--ciphertext-colors",
+            "2dd4bf",
+            "4ade80",
+            "e8d5b7",
+            "--final-gradient-stops",
+            "e8d5b7",
+            "ff9048",
+            "--final-gradient-direction",
+            "diagonal"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--typing-speed",
+          "value": "N",
+          "hint": "characters typed per tick"
+        },
+        {
+          "flag": "--ciphertext-colors",
+          "value": "COLOR...",
+          "hint": "cipher glyph colours"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-steps",
+          "value": "N...",
+          "hint": "final gradient step counts"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "pulse",
+      "title": "pulse",
+      "blurb": "one flat frame of arterial colour",
+      "tags": [
+        "original",
+        "typographic"
+      ],
+      "origin": "original",
+      "default": {
+        "text": "ARTERIAL\nPULSE",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "arterial",
+          "blurb": "deep arterial red frame",
+          "text": "ARTERIAL\nPULSE",
+          "seed": 42,
+          "cols": 80,
+          "rows": 24,
+          "fps": 30,
+          "options": [
+            "--pulse-color",
+            "dc1f3a"
+          ]
+        },
+        {
+          "name": "bone",
+          "blurb": "pale bone frame",
+          "text": "BONE\nWHITE",
+          "seed": 8,
+          "cols": 80,
+          "rows": 24,
+          "fps": 30,
+          "options": [
+            "--pulse-color",
+            "e8d5b7"
+          ]
+        },
+        {
+          "name": "phosphor",
+          "blurb": "terminal green frame",
+          "text": "PHOSPHOR",
+          "seed": 16,
+          "cols": 80,
+          "rows": 24,
+          "fps": 30,
+          "options": [
+            "--pulse-color",
+            "4ade80"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--pulse-color",
+          "value": "COLOR",
+          "hint": "flat colour for one frame"
+        }
+      ]
+    },
+    {
+      "id": "beams",
+      "title": "beams",
+      "blurb": "mono beams build rows and columns",
+      "tags": [
+        "grid",
+        "reveal"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "BEAMS\nBUILD",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "scanlines",
+          "blurb": "block beams and a fast wipe",
+          "text": "BEAMS\nBUILD",
+          "seed": 14,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--beam-row-symbols",
+            "▂",
+            "▃",
+            "▄",
+            "--beam-column-symbols",
+            "▌",
+            "▐",
+            "--beam-delay",
+            "4",
+            "--beam-row-speed-range",
+            "10-24",
+            "--beam-column-speed-range",
+            "8-18",
+            "--beam-gradient-stops",
+            "dc1f3a",
+            "ff9048",
+            "--beam-gradient-steps",
+            "4",
+            "--beam-gradient-frames",
+            "3",
+            "--final-gradient-stops",
+            "e8d5b7",
+            "ff4258",
+            "--final-wipe-speed",
+            "4"
+          ]
+        },
+        {
+          "name": "ice",
+          "blurb": "thin ascii beams, horizontal finish",
+          "text": "ICE\nGRID",
+          "seed": 30,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--beam-row-symbols",
+            "=",
+            "-",
+            "·",
+            "--beam-column-symbols",
+            "|",
+            "!",
+            "--beam-delay",
+            "8",
+            "--beam-gradient-stops",
+            "2dd4bf",
+            "4ade80",
+            "e8d5b7",
+            "--beam-gradient-steps",
+            "6",
+            "--beam-gradient-frames",
+            "2",
+            "--final-gradient-stops",
+            "4ade80",
+            "2dd4bf",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "horizontal",
+            "--final-wipe-speed",
+            "2"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--beam-row-symbols",
+          "value": "SYMBOL...",
+          "hint": "row beam glyphs"
+        },
+        {
+          "flag": "--beam-column-symbols",
+          "value": "SYMBOL...",
+          "hint": "column beam glyphs"
+        },
+        {
+          "flag": "--beam-delay",
+          "value": "N",
+          "hint": "beam launch delay"
+        },
+        {
+          "flag": "--beam-row-speed-range",
+          "value": "MIN-MAX",
+          "hint": "row beam speed range"
+        },
+        {
+          "flag": "--beam-column-speed-range",
+          "value": "MIN-MAX",
+          "hint": "column beam speed range"
+        },
+        {
+          "flag": "--beam-gradient-stops",
+          "value": "COLOR...",
+          "hint": "beam gradient colours"
+        },
+        {
+          "flag": "--beam-gradient-steps",
+          "value": "N...",
+          "hint": "beam gradient steps"
+        },
+        {
+          "flag": "--beam-gradient-frames",
+          "value": "N",
+          "hint": "beam gradient frames"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-wipe-speed",
+          "value": "N",
+          "hint": "final wipe speed"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "binarypath",
+      "title": "binarypath",
+      "blurb": "bit streams trace the path",
+      "tags": [
+        "digital",
+        "reveal"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "BINARY\nPATH",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "green-bits",
+          "blurb": "green bit streams",
+          "text": "BINARY\nPATH",
+          "seed": 6,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--binary-colors",
+            "008000",
+            "00ff00",
+            "e8d5b7",
+            "--movement-speed",
+            "1.4",
+            "--active-binary-groups",
+            "0.12",
+            "--final-gradient-stops",
+            "00ff66",
+            "2dd4bf",
+            "--final-gradient-direction",
+            "horizontal"
+          ]
+        },
+        {
+          "name": "red-bits",
+          "blurb": "red bit streams, radial settle",
+          "text": "0101\n1010",
+          "seed": 24,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--binary-colors",
+            "8b0012",
+            "dc1f3a",
+            "ff9048",
+            "--movement-speed",
+            "0.8",
+            "--active-binary-groups",
+            "0.05",
+            "--final-gradient-stops",
+            "dc1f3a",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "radial"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--binary-colors",
+          "value": "COLOR...",
+          "hint": "binary stream colours"
+        },
+        {
+          "flag": "--movement-speed",
+          "value": "FLOAT",
+          "hint": "movement speed multiplier"
+        },
+        {
+          "flag": "--active-binary-groups",
+          "value": "0..1",
+          "hint": "fraction of active binary groups"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "blackhole",
+      "title": "blackhole",
+      "blurb": "stars fall into a dark core",
+      "tags": [
+        "dark",
+        "particles"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "EVENT\nHORIZON",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "event-horizon",
+          "blurb": "dark core, red stars",
+          "text": "EVENT\nHORIZON",
+          "seed": 2,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--blackhole-color",
+            "090909",
+            "--star-colors",
+            "e8d5b7",
+            "ff9048",
+            "ff4258",
+            "--final-gradient-stops",
+            "8b0012",
+            "dc1f3a",
+            "e8d5b7",
+            "--final-gradient-steps",
+            "16",
+            "--final-gradient-direction",
+            "radial"
+          ]
+        },
+        {
+          "name": "white-dwarf",
+          "blurb": "bone core, cold stars",
+          "text": "WHITE\nDWARF",
+          "seed": 28,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--blackhole-color",
+            "e8d5b7",
+            "--star-colors",
+            "2dd4bf",
+            "4ade80",
+            "f8c86c",
+            "--final-gradient-stops",
+            "e8d5b7",
+            "4ade80",
+            "2dd4bf",
+            "--final-gradient-direction",
+            "diagonal"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--blackhole-color",
+          "value": "COLOR",
+          "hint": "black hole core colour"
+        },
+        {
+          "flag": "--star-colors",
+          "value": "COLOR...",
+          "hint": "falling star colours"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-steps",
+          "value": "N...",
+          "hint": "final gradient step counts"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "blooddrip",
+      "title": "blooddrip",
+      "blurb": "viscous drips bleed below the text",
+      "tags": [
+        "original",
+        "dark",
+        "physics"
+      ],
+      "origin": "original",
+      "default": {
+        "text": "BLOOD\nIN THE\nMACHINE",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "slow-bleed",
+          "blurb": "slow viscous bleed",
+          "text": "BLOOD\nIN THE\nMACHINE",
+          "seed": 42,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--blood-colors",
+            "ff3347",
+            "c4001a",
+            "8b0012",
+            "4a0009",
+            "--drip-chance",
+            "0.18",
+            "--drip-speed",
+            "0.45",
+            "--drip-length",
+            "8",
+            "--drip-delay",
+            "22",
+            "--drop-symbol",
+            "●"
+          ]
+        },
+        {
+          "name": "stigmata",
+          "blurb": "dense, fast, dark red",
+          "text": "STIGMATA\n// xiii",
+          "seed": 66,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--blood-colors",
+            "ff4258",
+            "dc1f3a",
+            "8b0012",
+            "--drip-chance",
+            "0.28",
+            "--drip-speed",
+            "0.8",
+            "--drip-length",
+            "10",
+            "--drip-delay",
+            "8",
+            "--drop-symbol",
+            "•"
+          ]
+        },
+        {
+          "name": "thin-lines",
+          "blurb": "sparse drip sources, dot drops",
+          "text": "THIN\nLINES",
+          "seed": 81,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--drip-chance",
+            "0.10",
+            "--drip-speed",
+            "0.6",
+            "--drip-length",
+            "4",
+            "--drip-delay",
+            "30",
+            "--drop-symbol",
+            "."
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--blood-colors",
+          "value": "COLOR...",
+          "hint": "fresh-to-coagulated blood palette"
+        },
+        {
+          "flag": "--drip-chance",
+          "value": "0..1",
+          "hint": "probability a glyph becomes a drip source"
+        },
+        {
+          "flag": "--drip-speed",
+          "value": "FLOAT",
+          "hint": "maximum fall speed in cells per frame"
+        },
+        {
+          "flag": "--drip-length",
+          "value": "N",
+          "hint": "maximum trailing thread length"
+        },
+        {
+          "flag": "--drip-delay",
+          "value": "N",
+          "hint": "maximum frames before a bead starts"
+        },
+        {
+          "flag": "--drop-symbol",
+          "value": "SYMBOL",
+          "hint": "single glyph for drops and splats"
+        }
+      ]
+    },
+    {
+      "id": "bouncyballs",
+      "title": "bouncyballs",
+      "blurb": "balls bounce in and settle",
+      "tags": [
+        "particles",
+        "motion"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "BOUNCE\nSETTLE",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "rubber",
+          "blurb": "red rubber balls, fast bounce",
+          "text": "BOUNCE\nSETTLE",
+          "seed": 16,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--ball-colors",
+            "dc1f3a",
+            "ff9048",
+            "e8d5b7",
+            "--ball-symbols",
+            "●",
+            "○",
+            "•",
+            "--ball-delay",
+            "3",
+            "--movement-speed",
+            "0.6",
+            "--movement-easing",
+            "out_bounce",
+            "--final-gradient-stops",
+            "dc1f3a",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "horizontal"
+          ]
+        },
+        {
+          "name": "slow-roll",
+          "blurb": "teal balls, elastic landing",
+          "text": "DROP\nROLL\nSETTLE",
+          "seed": 35,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--ball-colors",
+            "2dd4bf",
+            "4ade80",
+            "--ball-symbols",
+            "o",
+            "O",
+            "0",
+            "--ball-delay",
+            "8",
+            "--movement-speed",
+            "0.3",
+            "--movement-easing",
+            "out_elastic",
+            "--final-gradient-stops",
+            "4ade80",
+            "2dd4bf",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "vertical"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--ball-colors",
+          "value": "COLOR...",
+          "hint": "ball colours"
+        },
+        {
+          "flag": "--ball-symbols",
+          "value": "SYMBOL...",
+          "hint": "ball glyphs"
+        },
+        {
+          "flag": "--ball-delay",
+          "value": "N",
+          "hint": "ball launch delay"
+        },
+        {
+          "flag": "--movement-speed",
+          "value": "FLOAT",
+          "hint": "movement speed multiplier"
+        },
+        {
+          "flag": "--movement-easing",
+          "value": "EASING",
+          "hint": "movement easing curve"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "bubbles",
+      "title": "bubbles",
+      "blurb": "bubbles rise, then pop",
+      "tags": [
+        "particles",
+        "motion"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "BUBBLES\nRISE POP",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "soda",
+          "blurb": "row-by-row pop, warm and cold",
+          "text": "BUBBLES\nRISE POP",
+          "seed": 10,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--bubble-colors",
+            "e8d5b7",
+            "bfe9ff",
+            "ff9048",
+            "--pop-color",
+            "ff4258",
+            "--bubble-speed",
+            "0.7",
+            "--bubble-delay",
+            "12",
+            "--pop-condition",
+            "row",
+            "--movement-easing",
+            "out_sine",
+            "--final-gradient-stops",
+            "e8d5b7",
+            "2dd4bf",
+            "--final-gradient-direction",
+            "vertical"
+          ]
+        },
+        {
+          "name": "rainbow-pop",
+          "blurb": "rainbow bubbles pop anywhere",
+          "text": "POP\nANYWHERE",
+          "seed": 26,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--rainbow",
+            "--pop-color",
+            "ffffff",
+            "--bubble-speed",
+            "0.4",
+            "--bubble-delay",
+            "24",
+            "--pop-condition",
+            "anywhere",
+            "--movement-easing",
+            "in_out_sine",
+            "--final-gradient-stops",
+            "4ade80",
+            "f8c86c",
+            "f86856",
+            "--final-gradient-direction",
+            "diagonal"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--bubble-colors",
+          "value": "COLOR...",
+          "hint": "bubble colours"
+        },
+        {
+          "flag": "--pop-color",
+          "value": "COLOR",
+          "hint": "pop flash colour"
+        },
+        {
+          "flag": "--bubble-speed",
+          "value": "FLOAT",
+          "hint": "bubble rise speed"
+        },
+        {
+          "flag": "--bubble-delay",
+          "value": "N",
+          "hint": "bubble spawn delay"
+        },
+        {
+          "flag": "--pop-condition",
+          "value": "row|bottom|anywhere",
+          "hint": "when bubbles pop"
+        },
+        {
+          "flag": "--movement-easing",
+          "value": "EASING",
+          "hint": "movement easing curve"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        },
+        {
+          "flag": "--rainbow",
+          "value": "",
+          "hint": "use rainbow hues"
+        }
+      ]
+    },
+    {
+      "id": "burn",
+      "title": "burn",
+      "blurb": "letters burn down to embers",
+      "tags": [
+        "dark",
+        "reveal"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "BURN\nTO EMBER",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "ember",
+          "blurb": "warm embers with smoke",
+          "text": "BURN\nTO EMBER",
+          "seed": 4,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--starting-color",
+            "837373",
+            "--burn-colors",
+            "ff9048",
+            "dc1f3a",
+            "4a0009",
+            "--smoke-chance",
+            "0.6",
+            "--final-gradient-stops",
+            "dc1f3a",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "vertical"
+          ]
+        },
+        {
+          "name": "ash",
+          "blurb": "pale ash, diagonal finish",
+          "text": "ASH\nTO ASH",
+          "seed": 22,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--starting-color",
+            "b0b0b0",
+            "--burn-colors",
+            "f8c86c",
+            "ff9048",
+            "8b0012",
+            "--smoke-chance",
+            "0.3",
+            "--final-gradient-stops",
+            "8a8a8a",
+            "e8d5b7",
+            "--final-gradient-steps",
+            "8",
+            "--final-gradient-direction",
+            "diagonal"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--starting-color",
+          "value": "COLOR",
+          "hint": "initial character colour"
+        },
+        {
+          "flag": "--burn-colors",
+          "value": "COLOR...",
+          "hint": "burning ember colours"
+        },
+        {
+          "flag": "--smoke-chance",
+          "value": "0..1",
+          "hint": "fraction of glyphs releasing smoke"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        },
+        {
+          "flag": "--final-gradient-steps",
+          "value": "N...",
+          "hint": "final gradient step counts"
+        }
+      ]
+    },
+    {
+      "id": "crumble",
+      "title": "crumble",
+      "blurb": "text crumbles into falling dust",
+      "tags": [
+        "chaotic",
+        "reveal"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "CRUMBLE\nTO DUST",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "dust",
+          "blurb": "grey dust, vertical settle",
+          "text": "CRUMBLE\nTO DUST",
+          "seed": 20,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--final-gradient-stops",
+            "8a8a8a",
+            "e8d5b7",
+            "--final-gradient-steps",
+            "10",
+            "--final-gradient-direction",
+            "vertical"
+          ]
+        },
+        {
+          "name": "red-dust",
+          "blurb": "arterial dust, diagonal settle",
+          "text": "DUST\nTO DUST",
+          "seed": 41,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--final-gradient-stops",
+            "4a0009",
+            "dc1f3a",
+            "ff9048",
+            "--final-gradient-steps",
+            "16",
+            "--final-gradient-direction",
+            "diagonal"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-steps",
+          "value": "N...",
+          "hint": "final gradient step counts"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "errorcorrect",
+      "title": "errorcorrect",
+      "blurb": "errors swap, then verify clean",
+      "tags": [
+        "digital",
+        "glitch"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "ERR0R\nC0RRECT",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "parity",
+          "blurb": "heavy error pairs, green correction",
+          "text": "ERR0R\nC0RRECT",
+          "seed": 7,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--error-pairs",
+            "0.2",
+            "--swap-delay",
+            "4",
+            "--error-color",
+            "ff4258",
+            "--correct-color",
+            "4ade80",
+            "--movement-speed",
+            "1.1",
+            "--final-gradient-stops",
+            "4ade80",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "horizontal"
+          ]
+        },
+        {
+          "name": "red-pen",
+          "blurb": "sparse errors, bone correction",
+          "text": "FIX\nTHE LINE",
+          "seed": 25,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--error-pairs",
+            "0.08",
+            "--swap-delay",
+            "10",
+            "--error-color",
+            "e74c3c",
+            "--correct-color",
+            "e8d5b7",
+            "--movement-speed",
+            "0.6",
+            "--final-gradient-stops",
+            "e8d5b7",
+            "ff9048",
+            "--final-gradient-direction",
+            "vertical"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--error-pairs",
+          "value": "FLOAT",
+          "hint": "error pair density"
+        },
+        {
+          "flag": "--swap-delay",
+          "value": "N",
+          "hint": "frames between swaps"
+        },
+        {
+          "flag": "--error-color",
+          "value": "COLOR",
+          "hint": "error highlight colour"
+        },
+        {
+          "flag": "--correct-color",
+          "value": "COLOR",
+          "hint": "corrected highlight colour"
+        },
+        {
+          "flag": "--movement-speed",
+          "value": "FLOAT",
+          "hint": "movement speed multiplier"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "fireworks",
+      "title": "fireworks",
+      "blurb": "sparks burst over the text",
+      "tags": [
+        "particles",
+        "light"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "FIREWORKS\nOVERHEAD",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "finale",
+          "blurb": "dense burst, warm and cold",
+          "text": "FIREWORKS\nOVERHEAD",
+          "seed": 1,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--firework-colors",
+            "ff4258",
+            "ffb102",
+            "4ade80",
+            "2dd4bf",
+            "e8d5b7",
+            "--firework-symbol",
+            "*",
+            "--firework-volume",
+            "0.08",
+            "--launch-delay",
+            "20",
+            "--explode-distance",
+            "0.3",
+            "--final-gradient-stops",
+            "ff9048",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "horizontal"
+          ]
+        },
+        {
+          "name": "sparse",
+          "blurb": "sparse anywhere bursts",
+          "text": "SPARKS\nIN THE DARK",
+          "seed": 39,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--explode-anywhere",
+            "--firework-colors",
+            "e8d5b7",
+            "ff9048",
+            "--firework-symbol",
+            "+",
+            "--firework-volume",
+            "0.03",
+            "--launch-delay",
+            "35",
+            "--explode-distance",
+            "0.15",
+            "--final-gradient-stops",
+            "8b0012",
+            "ff4258",
+            "--final-gradient-direction",
+            "radial"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--firework-colors",
+          "value": "COLOR...",
+          "hint": "firework burst colours"
+        },
+        {
+          "flag": "--firework-symbol",
+          "value": "SYMBOL",
+          "hint": "burst spark glyph"
+        },
+        {
+          "flag": "--firework-volume",
+          "value": "0..1",
+          "hint": "fraction of characters in bursts"
+        },
+        {
+          "flag": "--launch-delay",
+          "value": "N",
+          "hint": "delay between launches"
+        },
+        {
+          "flag": "--explode-distance",
+          "value": "0..1",
+          "hint": "burst spread radius"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        },
+        {
+          "flag": "--explode-anywhere",
+          "value": "",
+          "hint": "allow explosions anywhere on canvas"
+        }
+      ]
+    },
+    {
+      "id": "laseretch",
+      "title": "laseretch",
+      "blurb": "a laser etches the text, cooling",
+      "tags": [
+        "light",
+        "reveal"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "LASER\nETCH",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "red-laser",
+          "blurb": "red laser, long spark cooling",
+          "text": "LASER\nETCH",
+          "seed": 12,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--etch-pattern",
+            "algorithm",
+            "--etch-speed",
+            "2",
+            "--etch-delay",
+            "2",
+            "--cool-gradient-stops",
+            "8a8a8a",
+            "e8d5b7",
+            "--laser-gradient-stops",
+            "ff4258",
+            "ffb102",
+            "--spark-gradient-stops",
+            "ffffff",
+            "ff9048",
+            "--spark-cooling-frames",
+            "10",
+            "--final-gradient-stops",
+            "dc1f3a",
+            "e8d5b7",
+            "--final-gradient-frames",
+            "6",
+            "--final-gradient-direction",
+            "vertical"
+          ]
+        },
+        {
+          "name": "scanline",
+          "blurb": "row-order etch, cold finish",
+          "text": "SCAN\nLINE",
+          "seed": 28,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--etch-pattern",
+            "row_top_to_bottom",
+            "--etch-speed",
+            "4",
+            "--etch-delay",
+            "0",
+            "--cool-gradient-stops",
+            "2dd4bf",
+            "e8d5b7",
+            "--laser-gradient-stops",
+            "4ade80",
+            "f8c86c",
+            "--spark-gradient-stops",
+            "ffffff",
+            "4ade80",
+            "--spark-cooling-frames",
+            "6",
+            "--final-gradient-stops",
+            "4ade80",
+            "2dd4bf",
+            "--final-gradient-direction",
+            "horizontal"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--etch-pattern",
+          "value": "algorithm|DIRECTION",
+          "hint": "etch order pattern"
+        },
+        {
+          "flag": "--etch-speed",
+          "value": "N",
+          "hint": "laser travel speed"
+        },
+        {
+          "flag": "--etch-delay",
+          "value": "N",
+          "hint": "laser start delay"
+        },
+        {
+          "flag": "--cool-gradient-stops",
+          "value": "COLOR...",
+          "hint": "cooled metal colours"
+        },
+        {
+          "flag": "--laser-gradient-stops",
+          "value": "COLOR...",
+          "hint": "laser beam colours"
+        },
+        {
+          "flag": "--spark-gradient-stops",
+          "value": "COLOR...",
+          "hint": "spark colours"
+        },
+        {
+          "flag": "--spark-cooling-frames",
+          "value": "N",
+          "hint": "frames for sparks to cool"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-frames",
+          "value": "N",
+          "hint": "final gradient transition frames"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "matrix",
+      "title": "matrix",
+      "blurb": "digital rain resolves the glyphs",
+      "tags": [
+        "digital",
+        "rain"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "MATRIX\nFOLLOW THE WHITE RABBIT",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "green-code",
+          "blurb": "green code rain, fast resolve",
+          "text": "MATRIX\nFOLLOW THE WHITE RABBIT",
+          "seed": 42,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--highlight-color",
+            "dbffdb",
+            "--rain-color-gradient",
+            "00ff66",
+            "008000",
+            "004400",
+            "--rain-symbols",
+            "0",
+            "1",
+            "#",
+            "@",
+            "%",
+            "&",
+            "*",
+            "--rain-fall-delay-range",
+            "2-8",
+            "--rain-column-delay-range",
+            "1-5",
+            "--rain-time",
+            "20",
+            "--symbol-swap-chance",
+            "0.01",
+            "--color-swap-chance",
+            "0.002",
+            "--resolve-delay",
+            "4",
+            "--final-gradient-stops",
+            "00ff66",
+            "e8d5b7",
+            "--final-gradient-frames",
+            "4",
+            "--final-gradient-direction",
+            "radial"
+          ]
+        },
+        {
+          "name": "red-code",
+          "blurb": "red code rain, shorter storm",
+          "text": "RED\nPILL",
+          "seed": 58,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--highlight-color",
+            "ffd0d0",
+            "--rain-color-gradient",
+            "ff4258",
+            "dc1f3a",
+            "4a0009",
+            "--rain-symbols",
+            "0",
+            "1",
+            "2",
+            "7",
+            "#",
+            "--rain-fall-delay-range",
+            "1-6",
+            "--rain-time",
+            "12",
+            "--symbol-swap-chance",
+            "0.02",
+            "--resolve-delay",
+            "2",
+            "--final-gradient-stops",
+            "ff4258",
+            "ff9048",
+            "--final-gradient-direction",
+            "vertical"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--highlight-color",
+          "value": "COLOR",
+          "hint": "bright leading glyph colour"
+        },
+        {
+          "flag": "--rain-color-gradient",
+          "value": "COLOR...",
+          "hint": "glyph rain gradient"
+        },
+        {
+          "flag": "--rain-symbols",
+          "value": "SYMBOL...",
+          "hint": "falling glyph set"
+        },
+        {
+          "flag": "--rain-fall-delay-range",
+          "value": "MIN-MAX",
+          "hint": "delay range between falls"
+        },
+        {
+          "flag": "--rain-column-delay-range",
+          "value": "MIN-MAX",
+          "hint": "delay range between columns"
+        },
+        {
+          "flag": "--rain-time",
+          "value": "N",
+          "hint": "rain phase duration"
+        },
+        {
+          "flag": "--symbol-swap-chance",
+          "value": "FLOAT",
+          "hint": "chance to swap a glyph each frame"
+        },
+        {
+          "flag": "--color-swap-chance",
+          "value": "FLOAT",
+          "hint": "chance to swap a colour each frame"
+        },
+        {
+          "flag": "--resolve-delay",
+          "value": "N",
+          "hint": "delay before resolving"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-frames",
+          "value": "N",
+          "hint": "final gradient transition frames"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "orbittingvolley",
+      "title": "orbittingvolley",
+      "blurb": "launchers orbit and fire characters",
+      "tags": [
+        "particles",
+        "motion"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "VOLLEY\nORBIT",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "four-corners",
+          "blurb": "arrow launchers, dense volley",
+          "text": "VOLLEY\nORBIT",
+          "seed": 13,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--top-launcher-symbol",
+            "▲",
+            "--right-launcher-symbol",
+            "▶",
+            "--bottom-launcher-symbol",
+            "▼",
+            "--left-launcher-symbol",
+            "◀",
+            "--launcher-movement-speed",
+            "0.9",
+            "--character-movement-speed",
+            "1.4",
+            "--volley-size",
+            "0.05",
+            "--launch-delay",
+            "20",
+            "--character-easing",
+            "out_sine",
+            "--final-gradient-stops",
+            "ff4258",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "radial"
+          ]
+        },
+        {
+          "name": "dots",
+          "blurb": "dot launchers, slow orbit",
+          "text": "ROUND\nAND ROUND",
+          "seed": 31,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--top-launcher-symbol",
+            "o",
+            "--right-launcher-symbol",
+            "o",
+            "--bottom-launcher-symbol",
+            "o",
+            "--left-launcher-symbol",
+            "o",
+            "--launcher-movement-speed",
+            "0.6",
+            "--character-movement-speed",
+            "1.0",
+            "--volley-size",
+            "0.03",
+            "--launch-delay",
+            "30",
+            "--character-easing",
+            "in_out_cubic",
+            "--final-gradient-stops",
+            "2dd4bf",
+            "4ade80",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "horizontal"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--top-launcher-symbol",
+          "value": "SYMBOL",
+          "hint": "top launcher glyph"
+        },
+        {
+          "flag": "--right-launcher-symbol",
+          "value": "SYMBOL",
+          "hint": "right launcher glyph"
+        },
+        {
+          "flag": "--bottom-launcher-symbol",
+          "value": "SYMBOL",
+          "hint": "bottom launcher glyph"
+        },
+        {
+          "flag": "--left-launcher-symbol",
+          "value": "SYMBOL",
+          "hint": "left launcher glyph"
+        },
+        {
+          "flag": "--launcher-movement-speed",
+          "value": "FLOAT",
+          "hint": "launcher orbit speed"
+        },
+        {
+          "flag": "--character-movement-speed",
+          "value": "FLOAT",
+          "hint": "character flight speed"
+        },
+        {
+          "flag": "--volley-size",
+          "value": "0..1",
+          "hint": "fraction of characters per volley"
+        },
+        {
+          "flag": "--launch-delay",
+          "value": "N",
+          "hint": "delay between launches"
+        },
+        {
+          "flag": "--character-easing",
+          "value": "EASING",
+          "hint": "character flight easing"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "overflow",
+      "title": "overflow",
+      "blurb": "gradient waves spill across the text",
+      "tags": [
+        "gradient",
+        "motion"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "OVERFLOW\nSPILLS",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "spill",
+          "blurb": "warm spill, repeated cycles",
+          "text": "OVERFLOW\nSPILLS",
+          "seed": 19,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--overflow-gradient-stops",
+            "ff9048",
+            "dc1f3a",
+            "e8d5b7",
+            "--overflow-cycles-range",
+            "2-5",
+            "--overflow-speed",
+            "4",
+            "--final-gradient-stops",
+            "dc1f3a",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "vertical"
+          ]
+        },
+        {
+          "name": "teal",
+          "blurb": "cold spill, fewer cycles",
+          "text": "SPILL\nOVER",
+          "seed": 37,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--overflow-gradient-stops",
+            "2dd4bf",
+            "4ade80",
+            "e8d5b7",
+            "--overflow-cycles-range",
+            "1-3",
+            "--overflow-speed",
+            "2",
+            "--final-gradient-stops",
+            "4ade80",
+            "2dd4bf",
+            "--final-gradient-direction",
+            "diagonal"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--overflow-gradient-stops",
+          "value": "COLOR...",
+          "hint": "overflow band colours"
+        },
+        {
+          "flag": "--overflow-cycles-range",
+          "value": "MIN-MAX",
+          "hint": "overflow cycle count range"
+        },
+        {
+          "flag": "--overflow-speed",
+          "value": "N",
+          "hint": "overflow travel speed"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "print",
+      "title": "print",
+      "blurb": "print head types line by line",
+      "tags": [
+        "typographic",
+        "reveal"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "PRINT\nLINE BY LINE",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "dot-matrix",
+          "blurb": "fast print head, horizontal finish",
+          "text": "PRINT\nLINE BY LINE",
+          "seed": 9,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--print-head-return-speed",
+            "2.0",
+            "--print-speed",
+            "4",
+            "--print-head-easing",
+            "in_out_quad",
+            "--final-gradient-stops",
+            "e8d5b7",
+            "ff9048",
+            "--final-gradient-steps",
+            "10",
+            "--final-gradient-direction",
+            "horizontal"
+          ]
+        },
+        {
+          "name": "slow-feed",
+          "blurb": "slow feed, vertical finish",
+          "text": "FEED\nLINE BY LINE",
+          "seed": 23,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--print-head-return-speed",
+            "0.8",
+            "--print-speed",
+            "1",
+            "--print-head-easing",
+            "out_cubic",
+            "--final-gradient-stops",
+            "4ade80",
+            "2dd4bf",
+            "--final-gradient-direction",
+            "vertical"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--print-head-return-speed",
+          "value": "FLOAT",
+          "hint": "print head return speed"
+        },
+        {
+          "flag": "--print-speed",
+          "value": "N",
+          "hint": "characters printed per tick"
+        },
+        {
+          "flag": "--print-head-easing",
+          "value": "EASING",
+          "hint": "print head easing"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-steps",
+          "value": "N...",
+          "hint": "final gradient step counts"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "rain",
+      "title": "rain",
+      "blurb": "symbols fall as vertical rain",
+      "tags": [
+        "rain",
+        "reveal"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "RAIN\nFALLS",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "blue-rain",
+          "blurb": "cold rain, slow fall range",
+          "text": "RAIN\nFALLS",
+          "seed": 5,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--rain-colors",
+            "2dd4bf",
+            "4ade80",
+            "e8d5b7",
+            "--movement-speed",
+            "0.25-0.6",
+            "--rain-symbols",
+            "|",
+            "/",
+            "\\",
+            "·",
+            "--movement-easing",
+            "out_cubic",
+            "--final-gradient-stops",
+            "2dd4bf",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "vertical"
+          ]
+        },
+        {
+          "name": "red-rain",
+          "blurb": "arterial rain, diagonal finish",
+          "text": "RED\nRAIN",
+          "seed": 29,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--rain-colors",
+            "ff4258",
+            "dc1f3a",
+            "4a0009",
+            "--movement-speed",
+            "0.4-0.9",
+            "--rain-symbols",
+            "|",
+            "!",
+            "'",
+            "·",
+            "--movement-easing",
+            "in_quart",
+            "--final-gradient-stops",
+            "ff4258",
+            "ff9048",
+            "--final-gradient-direction",
+            "diagonal"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--rain-colors",
+          "value": "COLOR...",
+          "hint": "rain glyph colours"
+        },
+        {
+          "flag": "--movement-speed",
+          "value": "MIN-MAX",
+          "hint": "rain fall speed range"
+        },
+        {
+          "flag": "--rain-symbols",
+          "value": "SYMBOL...",
+          "hint": "falling glyph set"
+        },
+        {
+          "flag": "--movement-easing",
+          "value": "EASING",
+          "hint": "movement easing curve"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "rings",
+      "title": "rings",
+      "blurb": "rings spin and disperse",
+      "tags": [
+        "geometry",
+        "motion"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "RINGS\nSPIN",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "slow-spin",
+          "blurb": "slow triple cycle, warm rings",
+          "text": "RINGS\nSPIN",
+          "seed": 17,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--ring-colors",
+            "dc1f3a",
+            "ff9048",
+            "e8d5b7",
+            "--ring-gap",
+            "0.15",
+            "--spin-duration",
+            "160",
+            "--spin-speed",
+            "0.2-0.5",
+            "--disperse-duration",
+            "160",
+            "--spin-disperse-cycles",
+            "3",
+            "--final-gradient-stops",
+            "dc1f3a",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "radial"
+          ]
+        },
+        {
+          "name": "pulse",
+          "blurb": "cold rings, faster cycle",
+          "text": "RING\nPULSE",
+          "seed": 43,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--ring-colors",
+            "2dd4bf",
+            "4ade80",
+            "--ring-gap",
+            "0.08",
+            "--spin-duration",
+            "100",
+            "--spin-speed",
+            "0.4-0.8",
+            "--disperse-duration",
+            "120",
+            "--spin-disperse-cycles",
+            "2",
+            "--final-gradient-stops",
+            "4ade80",
+            "2dd4bf",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "vertical"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--ring-colors",
+          "value": "COLOR...",
+          "hint": "ring colours"
+        },
+        {
+          "flag": "--ring-gap",
+          "value": "FLOAT",
+          "hint": "spacing between rings"
+        },
+        {
+          "flag": "--spin-duration",
+          "value": "N",
+          "hint": "spin phase duration"
+        },
+        {
+          "flag": "--spin-speed",
+          "value": "MIN-MAX",
+          "hint": "spin speed range"
+        },
+        {
+          "flag": "--disperse-duration",
+          "value": "N",
+          "hint": "disperse phase duration"
+        },
+        {
+          "flag": "--spin-disperse-cycles",
+          "value": "N",
+          "hint": "spin and disperse cycles"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "slice",
+      "title": "slice",
+      "blurb": "slices shear into place",
+      "tags": [
+        "typographic",
+        "motion"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "SLICE\nSHEAR",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "diagonal",
+          "blurb": "diagonal slices, fast settle",
+          "text": "SLICE\nSHEAR",
+          "seed": 8,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--slice-direction",
+            "diagonal",
+            "--movement-speed",
+            "0.4",
+            "--movement-easing",
+            "out_expo",
+            "--final-gradient-stops",
+            "ff9048",
+            "dc1f3a",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "diagonal"
+          ]
+        },
+        {
+          "name": "horizontal",
+          "blurb": "horizontal slices, cubic settle",
+          "text": "CUT\nACROSS",
+          "seed": 26,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--slice-direction",
+            "horizontal",
+            "--movement-speed",
+            "0.2",
+            "--movement-easing",
+            "in_out_cubic",
+            "--final-gradient-stops",
+            "4ade80",
+            "2dd4bf",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "horizontal"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--slice-direction",
+          "value": "vertical|horizontal|diagonal",
+          "hint": "slice axis"
+        },
+        {
+          "flag": "--movement-speed",
+          "value": "FLOAT",
+          "hint": "movement speed multiplier"
+        },
+        {
+          "flag": "--movement-easing",
+          "value": "EASING",
+          "hint": "movement easing curve"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "slide",
+      "title": "slide",
+      "blurb": "rows slide in with a gap",
+      "tags": [
+        "typographic",
+        "motion"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "SLIDE\nROW BY ROW",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "rows",
+          "blurb": "gapped rows, vertical settle",
+          "text": "SLIDE\nROW BY ROW",
+          "seed": 14,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--grouping",
+            "row",
+            "--gap",
+            "3",
+            "--movement-speed",
+            "0.6",
+            "--movement-easing",
+            "in_out_quad",
+            "--final-gradient-stops",
+            "e8d5b7",
+            "ff9048",
+            "--final-gradient-frames",
+            "6",
+            "--final-gradient-direction",
+            "vertical"
+          ]
+        },
+        {
+          "name": "columns-reverse",
+          "blurb": "merged columns sliding backwards",
+          "text": "REVERSE\nSLIDE",
+          "seed": 32,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--grouping",
+            "column",
+            "--gap",
+            "1",
+            "--reverse-direction",
+            "--merge",
+            "--movement-speed",
+            "1.0",
+            "--movement-easing",
+            "out_cubic",
+            "--final-gradient-stops",
+            "dc1f3a",
+            "ff4258",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "horizontal"
+          ]
+        },
+        {
+          "name": "diagonal",
+          "blurb": "diagonal groups with merge",
+          "text": "DIAGONAL\nSLIDE",
+          "seed": 51,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--grouping",
+            "diagonal",
+            "--gap",
+            "2",
+            "--merge",
+            "--movement-speed",
+            "0.8",
+            "--movement-easing",
+            "in_out_cubic",
+            "--final-gradient-stops",
+            "2dd4bf",
+            "4ade80",
+            "--final-gradient-direction",
+            "diagonal"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--grouping",
+          "value": "row|column|diagonal",
+          "hint": "slide grouping mode"
+        },
+        {
+          "flag": "--gap",
+          "value": "N",
+          "hint": "gap between groups"
+        },
+        {
+          "flag": "--movement-speed",
+          "value": "FLOAT",
+          "hint": "movement speed multiplier"
+        },
+        {
+          "flag": "--movement-easing",
+          "value": "EASING",
+          "hint": "movement easing curve"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-frames",
+          "value": "N",
+          "hint": "final gradient transition frames"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        },
+        {
+          "flag": "--reverse-direction",
+          "value": "",
+          "hint": "slide from the opposite side"
+        },
+        {
+          "flag": "--merge",
+          "value": "",
+          "hint": "merge groups while sliding"
+        }
+      ]
+    },
+    {
+      "id": "spray",
+      "title": "spray",
+      "blurb": "characters spray in from an edge",
+      "tags": [
+        "particles",
+        "reveal"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "SPRAY\nFROM EDGE",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "from-west",
+          "blurb": "west spray, warm horizontal finish",
+          "text": "SPRAY\nFROM EDGE",
+          "seed": 15,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--spray-position",
+            "w",
+            "--spray-volume",
+            "0.02",
+            "--movement-speed-range",
+            "0.4-0.9",
+            "--movement-easing",
+            "out_expo",
+            "--final-gradient-stops",
+            "ff9048",
+            "dc1f3a",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "horizontal"
+          ]
+        },
+        {
+          "name": "from-centre",
+          "blurb": "centre spray, cold radial finish",
+          "text": "CENTRE\nSPRAY",
+          "seed": 33,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--spray-position",
+            "center",
+            "--spray-volume",
+            "0.008",
+            "--movement-speed-range",
+            "0.6-1.2",
+            "--movement-easing",
+            "out_cubic",
+            "--final-gradient-stops",
+            "4ade80",
+            "2dd4bf",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "radial"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--spray-position",
+          "value": "n|ne|e|se|s|sw|w|nw|center",
+          "hint": "spray source position"
+        },
+        {
+          "flag": "--spray-volume",
+          "value": "0..1",
+          "hint": "fraction of characters sprayed"
+        },
+        {
+          "flag": "--movement-speed-range",
+          "value": "MIN-MAX",
+          "hint": "spray flight speed range"
+        },
+        {
+          "flag": "--movement-easing",
+          "value": "EASING",
+          "hint": "movement easing curve"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "spotlights",
+      "title": "spotlights",
+      "blurb": "moving beams reveal the text",
+      "tags": [
+        "light",
+        "dark"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "IN THE\nSPOTLIGHT",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "trio",
+          "blurb": "three beams, fast search",
+          "text": "IN THE\nSPOTLIGHT",
+          "seed": 11,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--beam-width-ratio",
+            "2.5",
+            "--beam-falloff",
+            "0.35",
+            "--search-duration",
+            "420",
+            "--search-speed-range",
+            "0.3-0.7",
+            "--spotlight-count",
+            "3",
+            "--final-gradient-stops",
+            "e8d5b7",
+            "ff9048",
+            "--final-gradient-direction",
+            "vertical"
+          ]
+        },
+        {
+          "name": "single",
+          "blurb": "one wide beam, slow search",
+          "text": "FOLLOW\nTHE LIGHT",
+          "seed": 27,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--beam-width-ratio",
+            "1.5",
+            "--beam-falloff",
+            "0.2",
+            "--search-duration",
+            "600",
+            "--search-speed-range",
+            "0.2-0.4",
+            "--spotlight-count",
+            "1",
+            "--final-gradient-stops",
+            "2dd4bf",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "horizontal"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--beam-width-ratio",
+          "value": "FLOAT",
+          "hint": "spotlight beam width ratio"
+        },
+        {
+          "flag": "--beam-falloff",
+          "value": "FLOAT",
+          "hint": "spotlight edge falloff"
+        },
+        {
+          "flag": "--search-duration",
+          "value": "N",
+          "hint": "spotlight search duration"
+        },
+        {
+          "flag": "--search-speed-range",
+          "value": "MIN-MAX",
+          "hint": "spotlight sweep speed range"
+        },
+        {
+          "flag": "--spotlight-count",
+          "value": "N",
+          "hint": "number of spotlights"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "swarm",
+      "title": "swarm",
+      "blurb": "a swarm assembles the characters",
+      "tags": [
+        "particles",
+        "motion"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "SWARM\nASSEMBLY",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "red-swarm",
+          "blurb": "dense coordinated swarm",
+          "text": "SWARM\nASSEMBLY",
+          "seed": 18,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--base-color",
+            "31a0d4",
+            "e8d5b7",
+            "--flash-color",
+            "f2ea79",
+            "--swarm-size",
+            "0.14",
+            "--swarm-coordination",
+            "0.85",
+            "--swarm-area-count-range",
+            "2-6",
+            "--final-gradient-stops",
+            "dc1f3a",
+            "ff9048",
+            "e8d5b7",
+            "--final-gradient-steps",
+            "12",
+            "--final-gradient-direction",
+            "horizontal"
+          ]
+        },
+        {
+          "name": "ember",
+          "blurb": "small loose ember swarm",
+          "text": "SPARK\nSWARM",
+          "seed": 36,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--base-color",
+            "ff4258",
+            "ff9048",
+            "--flash-color",
+            "ffffff",
+            "--swarm-size",
+            "0.08",
+            "--swarm-coordination",
+            "0.65",
+            "--swarm-area-count-range",
+            "1-4",
+            "--final-gradient-stops",
+            "ff4258",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "radial"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--base-color",
+          "value": "COLOR...",
+          "hint": "swarm base colours"
+        },
+        {
+          "flag": "--flash-color",
+          "value": "COLOR",
+          "hint": "swarm flash colour"
+        },
+        {
+          "flag": "--swarm-size",
+          "value": "0..1",
+          "hint": "fraction of characters in the swarm"
+        },
+        {
+          "flag": "--swarm-coordination",
+          "value": "0..1",
+          "hint": "swarm coordination factor"
+        },
+        {
+          "flag": "--swarm-area-count-range",
+          "value": "MIN-MAX",
+          "hint": "number of swarm areas"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-steps",
+          "value": "N...",
+          "hint": "final gradient step counts"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "synthgrid",
+      "title": "synthgrid",
+      "blurb": "grid draws, then types the text",
+      "tags": [
+        "grid",
+        "neon",
+        "digital"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "SYNTH\nGRID",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "neon-grid",
+          "blurb": "teal-green grid, block glyphs",
+          "text": "SYNTH\nGRID",
+          "seed": 6,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--grid-gradient-stops",
+            "2dd4bf",
+            "4ade80",
+            "f8c86c",
+            "--grid-gradient-steps",
+            "10",
+            "--grid-gradient-direction",
+            "diagonal",
+            "--text-gradient-stops",
+            "e8d5b7",
+            "ff9048",
+            "--text-gradient-steps",
+            "8",
+            "--text-gradient-direction",
+            "vertical",
+            "--grid-row-symbol",
+            "─",
+            "--grid-column-symbol",
+            "│",
+            "--text-generation-symbols",
+            "░",
+            "▒",
+            "▓",
+            "█",
+            "--max-active-blocks",
+            "0.15"
+          ]
+        },
+        {
+          "name": "red-grid",
+          "blurb": "red grid, ascii sparse blocks",
+          "text": "NEON\nDUSK",
+          "seed": 24,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--grid-gradient-stops",
+            "8b0012",
+            "dc1f3a",
+            "ff4258",
+            "--grid-gradient-direction",
+            "horizontal",
+            "--text-gradient-stops",
+            "e8d5b7",
+            "ffb102",
+            "--grid-row-symbol",
+            "-",
+            "--grid-column-symbol",
+            "|",
+            "--text-generation-symbols",
+            ".",
+            ":",
+            "+",
+            "#",
+            "--max-active-blocks",
+            "0.08"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--grid-gradient-stops",
+          "value": "COLOR...",
+          "hint": "grid gradient colours"
+        },
+        {
+          "flag": "--grid-gradient-steps",
+          "value": "N...",
+          "hint": "grid gradient steps"
+        },
+        {
+          "flag": "--grid-gradient-direction",
+          "value": "DIR",
+          "hint": "grid gradient direction"
+        },
+        {
+          "flag": "--text-gradient-stops",
+          "value": "COLOR...",
+          "hint": "text gradient colours"
+        },
+        {
+          "flag": "--text-gradient-steps",
+          "value": "N...",
+          "hint": "text gradient steps"
+        },
+        {
+          "flag": "--text-gradient-direction",
+          "value": "DIR",
+          "hint": "text gradient direction"
+        },
+        {
+          "flag": "--grid-row-symbol",
+          "value": "SYMBOL",
+          "hint": "horizontal grid glyph"
+        },
+        {
+          "flag": "--grid-column-symbol",
+          "value": "SYMBOL",
+          "hint": "vertical grid glyph"
+        },
+        {
+          "flag": "--text-generation-symbols",
+          "value": "SYMBOL...",
+          "hint": "text generation glyphs"
+        },
+        {
+          "flag": "--max-active-blocks",
+          "value": "0..1",
+          "hint": "maximum active grid blocks"
+        }
+      ]
+    },
+    {
+      "id": "thunderstorm",
+      "title": "thunderstorm",
+      "blurb": "storm rain, lightning, and glow",
+      "tags": [
+        "rain",
+        "light",
+        "dark"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "THUNDER\nAND LIGHTNING",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "night-storm",
+          "blurb": "blue lightning, orange glow",
+          "text": "THUNDER\nAND LIGHTNING",
+          "seed": 2,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--lightning-color",
+            "68a3e8",
+            "--glowing-text-color",
+            "ef5411",
+            "--text-glow-time",
+            "8",
+            "--raindrop-symbols",
+            "|",
+            "/",
+            "\\",
+            "--spark-symbols",
+            "*",
+            "+",
+            "·",
+            "--spark-glow-color",
+            "ff4d00",
+            "--spark-glow-time",
+            "20",
+            "--storm-time",
+            "16",
+            "--final-gradient-stops",
+            "68a3e8",
+            "e8d5b7",
+            "--final-gradient-frames",
+            "4",
+            "--final-gradient-direction",
+            "vertical"
+          ]
+        },
+        {
+          "name": "blood-storm",
+          "blurb": "red lightning, amber glow",
+          "text": "STORM\nFRONT",
+          "seed": 38,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--lightning-color",
+            "ff4258",
+            "--glowing-text-color",
+            "ffb102",
+            "--text-glow-time",
+            "5",
+            "--raindrop-symbols",
+            "/",
+            "\\",
+            "--spark-symbols",
+            "*",
+            "x",
+            "--spark-glow-color",
+            "dc1f3a",
+            "--spark-glow-time",
+            "14",
+            "--storm-time",
+            "10",
+            "--final-gradient-stops",
+            "dc1f3a",
+            "ff9048",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "diagonal"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--lightning-color",
+          "value": "COLOR",
+          "hint": "lightning flash colour"
+        },
+        {
+          "flag": "--glowing-text-color",
+          "value": "COLOR",
+          "hint": "text glow colour"
+        },
+        {
+          "flag": "--text-glow-time",
+          "value": "N",
+          "hint": "text glow duration in frames"
+        },
+        {
+          "flag": "--raindrop-symbols",
+          "value": "SYMBOL...",
+          "hint": "storm raindrop glyphs"
+        },
+        {
+          "flag": "--spark-symbols",
+          "value": "SYMBOL...",
+          "hint": "lightning spark glyphs"
+        },
+        {
+          "flag": "--spark-glow-color",
+          "value": "COLOR",
+          "hint": "spark glow colour"
+        },
+        {
+          "flag": "--spark-glow-time",
+          "value": "N",
+          "hint": "spark glow duration in frames"
+        },
+        {
+          "flag": "--storm-time",
+          "value": "N",
+          "hint": "storm duration"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-frames",
+          "value": "N",
+          "hint": "final gradient transition frames"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "unstable",
+      "title": "unstable",
+      "blurb": "text shakes apart then reassembles",
+      "tags": [
+        "chaotic",
+        "motion"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "UNSTABLE\nREASSEMBLE",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "red-shift",
+          "blurb": "fast explosion, springy return",
+          "text": "UNSTABLE\nREASSEMBLE",
+          "seed": 19,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--unstable-color",
+            "ff4258",
+            "--explosion-ease",
+            "out_expo",
+            "--explosion-speed",
+            "1.2",
+            "--reassembly-ease",
+            "out_back",
+            "--reassembly-speed",
+            "1.0",
+            "--final-gradient-stops",
+            "dc1f3a",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "vertical"
+          ]
+        },
+        {
+          "name": "slow-collapse",
+          "blurb": "slow collapse, radial finish",
+          "text": "SLOW\nCOLLAPSE",
+          "seed": 45,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--unstable-color",
+            "ff9200",
+            "--explosion-ease",
+            "in_out_cubic",
+            "--explosion-speed",
+            "0.6",
+            "--reassembly-ease",
+            "in_out_cubic",
+            "--reassembly-speed",
+            "0.7",
+            "--final-gradient-stops",
+            "ff9048",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "radial"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--unstable-color",
+          "value": "COLOR",
+          "hint": "pre-explosion highlight colour"
+        },
+        {
+          "flag": "--explosion-ease",
+          "value": "EASING",
+          "hint": "explosion easing curve"
+        },
+        {
+          "flag": "--explosion-speed",
+          "value": "FLOAT",
+          "hint": "explosion speed"
+        },
+        {
+          "flag": "--reassembly-ease",
+          "value": "EASING",
+          "hint": "reassembly easing curve"
+        },
+        {
+          "flag": "--reassembly-speed",
+          "value": "FLOAT",
+          "hint": "reassembly speed"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "vhstape",
+      "title": "vhstape",
+      "blurb": "tracking glitches on worn tape",
+      "tags": [
+        "glitch",
+        "digital"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "PLAY >\nTRACKING ERR",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "tracking",
+          "blurb": "frequent tracking lines, noise",
+          "text": "PLAY >\nTRACKING ERR",
+          "seed": 13,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--glitch-line-colors",
+            "ff4258",
+            "2dd4bf",
+            "--glitch-wave-colors",
+            "ffffff",
+            "2dd4bf",
+            "--noise-colors",
+            "8a8a8a",
+            "e8d5b7",
+            "--glitch-line-chance",
+            "0.08",
+            "--noise-chance",
+            "0.01",
+            "--total-glitch-time",
+            "480",
+            "--final-gradient-stops",
+            "e8d5b7",
+            "ff9048",
+            "--final-gradient-direction",
+            "horizontal"
+          ]
+        },
+        {
+          "name": "worn-tape",
+          "blurb": "worn tape, heavy noise",
+          "text": "REWIND\nTRACKING",
+          "seed": 47,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--glitch-line-colors",
+            "f8c86c",
+            "ff4258",
+            "--glitch-wave-colors",
+            "e8d5b7",
+            "--noise-colors",
+            "4a0009",
+            "e8d5b7",
+            "--glitch-line-chance",
+            "0.14",
+            "--noise-chance",
+            "0.02",
+            "--total-glitch-time",
+            "300",
+            "--final-gradient-stops",
+            "dc1f3a",
+            "e8d5b7",
+            "--final-gradient-direction",
+            "vertical"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--glitch-line-colors",
+          "value": "COLOR...",
+          "hint": "glitch line colours"
+        },
+        {
+          "flag": "--glitch-wave-colors",
+          "value": "COLOR...",
+          "hint": "glitch wave colours"
+        },
+        {
+          "flag": "--noise-colors",
+          "value": "COLOR...",
+          "hint": "noise glyph colours"
+        },
+        {
+          "flag": "--glitch-line-chance",
+          "value": "0..1",
+          "hint": "chance of a glitch line per frame"
+        },
+        {
+          "flag": "--noise-chance",
+          "value": "0..1",
+          "hint": "chance of noise per frame"
+        },
+        {
+          "flag": "--total-glitch-time",
+          "value": "N",
+          "hint": "total glitch duration"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        }
+      ]
+    },
+    {
+      "id": "smoke",
+      "title": "smoke",
+      "blurb": "smoke drifts up from the letters",
+      "tags": [
+        "dark",
+        "particles"
+      ],
+      "origin": "ttfx",
+      "default": {
+        "text": "SMOKE\nRISES",
+        "seed": 42,
+        "cols": 80,
+        "rows": 24,
+        "fps": 60,
+        "max_frames": 3000,
+        "options": []
+      },
+      "presets": [
+        {
+          "name": "rising",
+          "blurb": "grey smoke trails upward",
+          "text": "SMOKE\nRISES",
+          "seed": 10,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--starting-color",
+            "7a7a7a",
+            "--smoke-symbols",
+            "░",
+            "▒",
+            "▓",
+            "--smoke-gradient-stops",
+            "242424",
+            "6a6a6a",
+            "e8d5b7",
+            "--final-gradient-stops",
+            "e8d5b7",
+            "8a8a8a",
+            "--final-gradient-direction",
+            "vertical"
+          ]
+        },
+        {
+          "name": "full-canvas",
+          "blurb": "whole-canvas smoke with warm tips",
+          "text": "ASHCRAFT",
+          "seed": 34,
+          "cols": 80,
+          "rows": 24,
+          "fps": 60,
+          "options": [
+            "--starting-color",
+            "e8d5b7",
+            "--smoke-symbols",
+            ".",
+            ":",
+            "o",
+            "--use-whole-canvas",
+            "--smoke-gradient-stops",
+            "090909",
+            "4a0009",
+            "ff4258",
+            "--final-gradient-stops",
+            "ff9048",
+            "e8d5b7",
+            "--final-gradient-steps",
+            "10",
+            "--final-gradient-direction",
+            "radial"
+          ]
+        }
+      ],
+      "flags": [
+        {
+          "flag": "--starting-color",
+          "value": "COLOR",
+          "hint": "initial character colour"
+        },
+        {
+          "flag": "--smoke-symbols",
+          "value": "SYMBOL...",
+          "hint": "smoke puff glyphs"
+        },
+        {
+          "flag": "--smoke-gradient-stops",
+          "value": "COLOR...",
+          "hint": "smoke gradient colours"
+        },
+        {
+          "flag": "--final-gradient-stops",
+          "value": "COLOR...",
+          "hint": "final text gradient colours"
+        },
+        {
+          "flag": "--final-gradient-direction",
+          "value": "DIR",
+          "hint": "final gradient direction (horizontal|vertical|diagonal|radial)"
+        },
+        {
+          "flag": "--use-whole-canvas",
+          "value": "",
+          "hint": "emit smoke across the whole canvas"
+        },
+        {
+          "flag": "--final-gradient-steps",
+          "value": "N...",
+          "hint": "final gradient step counts"
+        }
+      ]
+    }
+  ]
+}

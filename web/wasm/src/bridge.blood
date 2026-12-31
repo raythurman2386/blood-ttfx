@@ -1,0 +1,225 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Freestanding WebAssembly bridge for the ttfx web platform. Raw C ABI exports only; built
+/// with `--target wasm32-unknown-unknown --emit cdylib`. No imports and no host capabilities.
+namespace ttfx_web_wasm
+
+const BRIDGE_VERSION: u32 = 1u32
+
+/// Copy as much of `s` as fits into `out` and return the full byte length of `s`.
+fn copy_str(s: str, mut out: [u8]) -> u64 {
+    let n: u64 = s.len()
+    let limit: u64 = if n < out.len() { n } else { out.len() }
+    let i: u64 = 0u64
+    while i < limit {
+        out[i] = std.text.byte(s, i)
+        i += 1u64
+    }
+    n
+}
+
+/// Copy `bytes` into `out` only when the whole value fits; always return its full length.
+fn copy_bytes_if_fits(bytes: [u8], mut out: [u8]) -> u64 {
+    let n: u64 = bytes.len()
+    if out.len() >= n {
+        let i: u64 = 0u64
+        while i < n {
+            out[i] = bytes[i]
+            i += 1u64
+        }
+    }
+    n
+}
+
+/// Write a concise human-readable error into `err_out` (truncated to its capacity).
+fn write_err(mut err_out: [u8], msg: str) {
+    let _ = copy_str(msg, mut err_out)
+}
+
+/// Strict UTF-8 decode of a byte slice, returning `.None` on malformed UTF-8.
+fn bytes_to_str(bytes: [u8]) -> Option<str> {
+    try {
+        let s: str = std.text.from_utf8_slice(bytes)?
+        Option.Some(s)
+    } catch {
+        std.Malformed { .. } => Option.None,
+    }
+}
+
+/// Decode and validate a request JSON DTO; on failure writes an error into `err_out`.
+fn decode_request(req_json: [u8], mut err_out: [u8]) -> Option<ttfx_web.OpenRequest> {
+    let text: str = match bytes_to_str(req_json) {
+        .Some(t) => t,
+        .None => {
+            write_err(mut err_out, "request is not valid UTF-8")
+            return .None
+        },
+    }
+    match ttfx_web.decode_open_request(text) {
+        .Some(req) => .Some(req),
+        .None => {
+            write_err(mut err_out, "invalid request JSON")
+            .None
+        },
+    }
+}
+
+/// Fully rendered session frames plus the metadata needed by the exporters.
+struct Collected {
+    frames: Vec<str>
+    fps: i64
+    width: i64
+    height: i64
+}
+
+/// Open a request, step it to completion (bounded by the session's own caps) and collect frames.
+fn collect_frames(req_json: [u8], mut err_out: [u8]) -> Option<Collected> {
+    let req: ttfx_web.OpenRequest = match decode_request(req_json, mut err_out) {
+        .Some(r) => r,
+        .None => return .None,
+    }
+    let s: ttfx_web.Session = match ttfx_web.Session.open(req) {
+        .Ready(session) => session,
+        .Bad(msg) => {
+            write_err(mut err_out, msg)
+            return .None
+        },
+    }
+    let frames: Vec<str> = []
+    loop {
+        if ttfx_web.Session.step(mut s) == 0i64 { break }
+        frames.push(ttfx_web.Session.current_frame(s))
+    }
+    let w: i64 = ttfx_web.Session.width(s)
+    let h: i64 = ttfx_web.Session.height(s)
+    let fps: i64 = ttfx_web.Session.fps(s)
+    .Some(Collected {
+        frames: move frames,
+        fps: if fps >= 1i64 { fps } else { 1i64 },
+        width: if w >= 1i64 { w } else { 1i64 },
+        height: if h >= 1i64 { h } else { 1i64 },
+    })
+}
+
+/// ABI version of this bridge (currently 1).
+@export("ttfx_web_version")
+pub fn ttfx_web_version() -> u32 {
+    BRIDGE_VERSION
+}
+
+/// Open a session from a JSON-encoded `OpenRequest`. Returns an opaque handle, or 0 on failure
+/// after copying a readable error message into `err_out`.
+@export("ttfx_web_open")
+pub fn ttfx_web_open(req_json: [u8], mut err_out: [u8]) -> u64 {
+    let req: ttfx_web.OpenRequest = match decode_request(req_json, mut err_out) {
+        .Some(r) => r,
+        .None => return 0u64,
+    }
+    match ttfx_web.Session.open(req) {
+        .Ready(session) => std.hot.box_new<ttfx_web.Session>(move session),
+        .Bad(msg) => {
+            write_err(mut err_out, msg)
+            0u64
+        },
+    }
+}
+
+/// Advance a session by one frame. Returns 1 when a new frame was stored as current, 0 when the
+/// effect finished / hit its frame cap / the handle is invalid.
+@export("ttfx_web_step")
+pub fn ttfx_web_step(handle: u64) -> i64 {
+    let .Some(s) = std.hot.try_box_take<ttfx_web.Session>(handle) else { return 0i64 }
+    let advanced: i64 = ttfx_web.Session.step(mut s)
+    std.hot.box_put<ttfx_web.Session>(handle, move s)
+    advanced
+}
+
+/// Current frame byte length, or 0 when the handle is invalid or no frame is ready.
+@export("ttfx_web_frame_len")
+pub fn ttfx_web_frame_len(handle: u64) -> u64 {
+    let .Some(s) = std.hot.try_box_take<ttfx_web.Session>(handle) else { return 0u64 }
+    let n: u64 = ttfx_web.Session.frame_len(s)
+    std.hot.box_put<ttfx_web.Session>(handle, move s)
+    n
+}
+
+/// Copy the current frame into `out` and return its full required byte length (0 if invalid).
+/// Does not advance the session.
+@export("ttfx_web_read_frame")
+pub fn ttfx_web_read_frame(handle: u64, mut out: [u8]) -> u64 {
+    let .Some(s) = std.hot.try_box_take<ttfx_web.Session>(handle) else { return 0u64 }
+    let n: u64 = ttfx_web.Session.copy_frame(s, mut out)
+    std.hot.box_put<ttfx_web.Session>(handle, move s)
+    n
+}
+
+/// Copy the session metadata JSON (width, height, fps, frame_index, done) into `out` and return
+/// its full required byte length (0 if invalid).
+@export("ttfx_web_meta_json")
+pub fn ttfx_web_meta_json(handle: u64, mut out: [u8]) -> u64 {
+    let .Some(s) = std.hot.try_box_take<ttfx_web.Session>(handle) else { return 0u64 }
+    let meta: str = ttfx_web.Session.meta_json(s)
+    std.hot.box_put<ttfx_web.Session>(handle, move s)
+    copy_str(meta, mut out)
+}
+
+/// Drop a session handle. Returns true when a live boxed session was freed.
+@export("ttfx_web_close")
+pub fn ttfx_web_close(handle: u64) -> bool {
+    std.hot.try_box_drop<ttfx_web.Session>(handle)
+}
+
+/// Render a request to completion and encode it as a `.ttfx` recording. Returns the full required
+/// byte length; bytes are copied into `out` only when `out` is large enough. Returns 0 on error.
+@export("ttfx_web_export_ttfx")
+pub fn ttfx_web_export_ttfx(req_json: [u8], label: [u8], mut out: [u8], mut err_out: [u8]) -> u64 {
+    let collected: Collected = match collect_frames(req_json, mut err_out) {
+        .Some(c) => c,
+        .None => return 0u64,
+    }
+    let label_str: str = match bytes_to_str(label) {
+        .Some(s) => s,
+        .None => {
+            write_err(mut err_out, "label is not valid UTF-8")
+            return 0u64
+        },
+    }
+    let rec: ttfx.Recording = ttfx.Recording {
+        fps: collected.fps,
+        canvas_width: collected.width,
+        canvas_height: collected.height,
+        label: label_str,
+        frames: move collected.frames,
+    }
+    let bytes: Vec<u8> = match ttfx.encode_recording(rec) {
+        .Some(b) => b,
+        .None => {
+            write_err(mut err_out, "failed to encode recording")
+            return 0u64
+        },
+    }
+    let view: [u8] = bytes
+    copy_bytes_if_fits(view, mut out)
+}
+
+/// Render a request to completion and produce a standalone HTML player. Returns the full required
+/// byte length; the document is copied into `out` truncated to its capacity. Returns 0 on error.
+@export("ttfx_web_export_html")
+pub fn ttfx_web_export_html(req_json: [u8], title: [u8], mut out: [u8], mut err_out: [u8]) -> u64 {
+    let collected: Collected = match collect_frames(req_json, mut err_out) {
+        .Some(c) => c,
+        .None => return 0u64,
+    }
+    let title_str: str = match bytes_to_str(title) {
+        .Some(s) => s,
+        .None => {
+            write_err(mut err_out, "title is not valid UTF-8")
+            return 0u64
+        },
+    }
+    let fps: i64 = collected.fps
+    let w: i64 = collected.width
+    let h: i64 = collected.height
+    let html: str = ttfx.export_html(title_str, fps, w, h, collected.frames)
+    copy_str(html, mut out)
+}

@@ -5,5 +5,7 @@ Workspace {
         ".",
         "host",
         "host/screensaver",
+        "web/session",
+        "web/wasm",
     ]
 }

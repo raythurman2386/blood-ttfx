@@ -1,0 +1,311 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// CLI option parser for the `orbittingvolley` effect (ttfx `OrbittingVolleyConfig`).
+namespace ttfx_web
+
+priv fn orbittingvolley_starts_dash(tok: str) -> bool {
+    tok.len() > 1u64 && tok.byte(0u64) == 45u8
+}
+
+priv fn orbittingvolley_split_eq(tok: str) -> Option<(str, str)> {
+    let at: u64 = std.text.find(tok, "=") ?? return .None
+    .Some((tok[0u64..at].clone(), tok[at + 1u64..tok.len()].clone()))
+}
+
+priv fn orbittingvolley_take_list(args: Vec<str>, start: u64) -> (Vec<str>, u64) {
+    let out: Vec<str> = []
+    let i: u64 = start
+    while i < args.len() {
+        let tok: str = args[i].clone()
+        if orbittingvolley_starts_dash(tok.clone()) { break }
+        out.push(tok)
+        i += 1u64
+    }
+    (out, i)
+}
+
+priv fn orbittingvolley_need_value(args: Vec<str>, i: u64) -> Option<(str, u64)> {
+    if i >= args.len() { return .None }
+    let tok: str = args[i].clone()
+    if orbittingvolley_starts_dash(tok.clone()) { return .None }
+    .Some((tok, i + 1u64))
+}
+
+/// Resolve a scalar option's value from either `--opt=value` or the next token.
+priv fn orbittingvolley_scalar_value(
+    args: Vec<str>, i: u64, inline_value: Option<str>,
+) -> Option<(str, u64)> {
+    match inline_value {
+        .Some(v) => .Some((v.clone(), i + 1u64)),
+        .None => orbittingvolley_need_value(args, i + 1u64),
+    }
+}
+
+priv fn orbittingvolley_parse_colors(vals: Vec<str>) -> Option<Vec<ttfx.Color>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<ttfx.Color> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_color_arg(vals[i]) {
+            .Some(c) => out.push(c),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+priv fn orbittingvolley_parse_steps(vals: Vec<str>) -> Option<Vec<i64>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<i64> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_positive_int(vals[i]) {
+            .Some(v) => out.push(v),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+pub fn parse_orbittingvolley_args(args: Vec<str>) -> Option<ttfx.OrbittingVolleyConfig> {
+    let cfg: ttfx.OrbittingVolleyConfig = ttfx.OrbittingVolleyConfig.default()
+    let seen_top: bool = false
+    let seen_right: bool = false
+    let seen_bottom: bool = false
+    let seen_left: bool = false
+    let seen_launcher_speed: bool = false
+    let seen_character_speed: bool = false
+    let seen_volley_size: bool = false
+    let seen_launch_delay: bool = false
+    let seen_easing: bool = false
+    let seen_stops: bool = false
+    let seen_steps: bool = false
+    let seen_direction: bool = false
+    let i: u64 = 0u64
+    while i < args.len() {
+        let raw: str = args[i].clone()
+        let a: str = raw.clone()
+        let inline_value: Option<str> = .None
+        match orbittingvolley_split_eq(raw.clone()) {
+            .Some((name, value)) => {
+                a = name
+                inline_value = .Some(value)
+            }
+            .None => {},
+        }
+        if a == "--top-launcher-symbol" {
+            if seen_top { return .None }
+            seen_top = true
+            match orbittingvolley_scalar_value(args, i, inline_value) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_symbol(v) { .Some(s) => cfg.top_launcher_symbol = s, .None => return .None }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--right-launcher-symbol" {
+            if seen_right { return .None }
+            seen_right = true
+            match orbittingvolley_scalar_value(args, i, inline_value) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_symbol(v) { .Some(s) => cfg.right_launcher_symbol = s, .None => return .None }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--bottom-launcher-symbol" {
+            if seen_bottom { return .None }
+            seen_bottom = true
+            match orbittingvolley_scalar_value(args, i, inline_value) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_symbol(v) { .Some(s) => cfg.bottom_launcher_symbol = s, .None => return .None }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--left-launcher-symbol" {
+            if seen_left { return .None }
+            seen_left = true
+            match orbittingvolley_scalar_value(args, i, inline_value) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_symbol(v) { .Some(s) => cfg.left_launcher_symbol = s, .None => return .None }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--launcher-movement-speed" {
+            if seen_launcher_speed { return .None }
+            seen_launcher_speed = true
+            match orbittingvolley_scalar_value(args, i, inline_value) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_positive_float(v) {
+                        .Some(f) => cfg.launcher_movement_speed = f,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--character-movement-speed" {
+            if seen_character_speed { return .None }
+            seen_character_speed = true
+            match orbittingvolley_scalar_value(args, i, inline_value) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_positive_float(v) {
+                        .Some(f) => cfg.character_movement_speed = f,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--volley-size" {
+            if seen_volley_size { return .None }
+            seen_volley_size = true
+            match orbittingvolley_scalar_value(args, i, inline_value) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_non_negative_ratio(v) {
+                        .Some(f) => cfg.volley_size = f,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--launch-delay" {
+            if seen_launch_delay { return .None }
+            seen_launch_delay = true
+            match orbittingvolley_scalar_value(args, i, inline_value) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_non_negative_int(v) {
+                        .Some(n) => cfg.launch_delay = n,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--character-easing" {
+            if seen_easing { return .None }
+            seen_easing = true
+            match orbittingvolley_scalar_value(args, i, inline_value) {
+                .Some((v, ni)) => {
+                    match ttfx.Easing.parse(v) {
+                        .Some(ez) => cfg.character_easing = ez,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--final-gradient-stops" {
+            let vals: Vec<str> = []
+            let ni: u64 = 0u64
+            match inline_value {
+                .Some(v) => {
+                    vals.push(v.clone())
+                    ni = i + 1u64
+                }
+                .None => {
+                    let (taken, next_i) = orbittingvolley_take_list(args, i + 1u64)
+                    vals = taken
+                    ni = next_i
+                }
+            }
+            match orbittingvolley_parse_colors(vals) {
+                .Some(cs) => {
+                    if !seen_stops {
+                        cfg.final_gradient_stops = cs
+                        seen_stops = true
+                    } else {
+                        let k: u64 = 0u64
+                        while k < cs.len() {
+                            cfg.final_gradient_stops.push(cs[k])
+                            k += 1u64
+                        }
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let vals: Vec<str> = []
+            let ni: u64 = 0u64
+            match inline_value {
+                .Some(v) => {
+                    vals.push(v.clone())
+                    ni = i + 1u64
+                }
+                .None => {
+                    let (taken, next_i) = orbittingvolley_take_list(args, i + 1u64)
+                    vals = taken
+                    ni = next_i
+                }
+            }
+            match orbittingvolley_parse_steps(vals) {
+                .Some(ss) => {
+                    if !seen_steps {
+                        cfg.final_gradient_steps = ss
+                        seen_steps = true
+                    } else {
+                        let k: u64 = 0u64
+                        while k < ss.len() {
+                            cfg.final_gradient_steps.push(ss[k])
+                            k += 1u64
+                        }
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--final-gradient-direction" {
+            if seen_direction { return .None }
+            seen_direction = true
+            match orbittingvolley_scalar_value(args, i, inline_value) {
+                .Some((v, ni)) => {
+                    match ttfx.GradientDirection.parse(v) {
+                        .Some(g) => cfg.final_gradient_direction = g,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else { return .None }
+    }
+    .Some(cfg)
+}
+
+test "orbittingvolley parser handles defaults, equals, repeats and rejects bad values" {
+    let def = parse_orbittingvolley_args([]) ?? return
+    assert def.top_launcher_symbol == "█"
+    assert def.launcher_movement_speed == 0.8
+    assert def.character_movement_speed == 1.5
+    assert def.volley_size == 0.03
+    assert def.launch_delay == 30i64
+    assert def.character_easing is ttfx.Easing.OutSine
+    assert def.final_gradient_stops.len() == 2u64
+    assert def.final_gradient_steps.len() == 1u64 && def.final_gradient_steps[0] == 12i64
+    assert def.final_gradient_direction is ttfx.GradientDirection.Radial
+
+    let eq = parse_orbittingvolley_args(
+        ["--top-launcher-symbol=@", "--launch-delay=5", "--final-gradient-stops=ff0000"].to_vec(),
+    ) ?? return
+    assert eq.top_launcher_symbol == "@"
+    assert eq.launch_delay == 5i64
+    assert eq.final_gradient_stops.len() == 1u64
+
+    let rep = parse_orbittingvolley_args(
+        ["--final-gradient-stops", "ff0000", "--final-gradient-stops", "00ff00",
+         "--final-gradient-steps", "3", "--final-gradient-steps", "9"].to_vec(),
+    ) ?? return
+    assert rep.final_gradient_stops.len() == 2u64
+    assert rep.final_gradient_steps.len() == 2u64 && rep.final_gradient_steps[1] == 9i64
+
+    assert parse_orbittingvolley_args(["--launch-delay", "1", "--launch-delay", "2"].to_vec()) is .None
+    assert parse_orbittingvolley_args(["--volley-size", "-0.0"].to_vec()) is .None
+    assert parse_orbittingvolley_args(["--final-gradient-stops=ff0000", "00ff00"].to_vec()) is .None
+    assert parse_orbittingvolley_args(["--bogus", "1"].to_vec()) is .None
+}

@@ -1,0 +1,143 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Self-contained CLI option parser for the `vhstape` effect
+/// (ttfx legacy `VhsTapeConfig`).
+namespace ttfx_web
+
+priv fn vhstape_take_list(args: Vec<str>, start: u64) -> (Vec<str>, u64) {
+    let out: Vec<str> = []
+    let i: u64 = start
+    while i < args.len() {
+        let tok: str = args[i].clone()
+        if tok.len() > 1u64 && tok.byte(0u64) == 45u8 { break }
+        out.push(tok)
+        i += 1u64
+    }
+    (out, i)
+}
+
+priv fn vhstape_need_value(args: Vec<str>, i: u64) -> Option<(str, u64)> {
+    if i >= args.len() { return .None }
+    .Some((args[i].clone(), i + 1u64))
+}
+
+priv fn vhstape_parse_colors(vals: Vec<str>) -> Option<Vec<ttfx.Color>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<ttfx.Color> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_color_arg(vals[i]) {
+            .Some(c) => out.push(c),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+priv fn vhstape_parse_steps(vals: Vec<str>) -> Option<Vec<i64>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<i64> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_positive_int(vals[i]) {
+            .Some(v) => out.push(v),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+/// vhstape config parser: exact clap options and defaults from
+/// `effects/vhstape.rs`.
+pub fn parse_vhstape_args(args: Vec<str>) -> Option<ttfx.VhsTapeConfig> {
+    let cfg: ttfx.VhsTapeConfig = ttfx.VhsTapeConfig.default()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: view str = args[i]
+        if a == "--glitch-line-colors" {
+            let (vals, ni) = vhstape_take_list(args, i + 1u64)
+            match vhstape_parse_colors(vals) {
+                .Some(cs) => cfg.glitch_line_colors = cs,
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--glitch-wave-colors" {
+            let (vals, ni) = vhstape_take_list(args, i + 1u64)
+            match vhstape_parse_colors(vals) {
+                .Some(cs) => cfg.glitch_wave_colors = cs,
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--noise-colors" {
+            let (vals, ni) = vhstape_take_list(args, i + 1u64)
+            match vhstape_parse_colors(vals) {
+                .Some(cs) => cfg.noise_colors = cs,
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--glitch-line-chance" {
+            match vhstape_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_non_negative_ratio(v) {
+                        .Some(f) => cfg.glitch_line_chance = f,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--noise-chance" {
+            match vhstape_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_non_negative_ratio(v) {
+                        .Some(f) => cfg.noise_chance = f,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--total-glitch-time" {
+            match vhstape_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_positive_int(v) {
+                        .Some(n) => cfg.total_glitch_time = n,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--final-gradient-stops" {
+            let (vals, ni) = vhstape_take_list(args, i + 1u64)
+            match vhstape_parse_colors(vals) {
+                .Some(cs) => cfg.final_gradient_stops = cs,
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = vhstape_take_list(args, i + 1u64)
+            match vhstape_parse_steps(vals) {
+                .Some(ss) => cfg.final_gradient_steps = ss,
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--final-gradient-direction" {
+            match vhstape_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.GradientDirection.parse(v) {
+                        .Some(g) => cfg.final_gradient_direction = g,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else {
+            return .None
+        }
+    }
+    .Some(cfg)
+}

@@ -1,0 +1,16 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Freestanding WebAssembly bridge for the ttfx web platform. Raw C ABI exports only;
+/// built with `--target wasm32-unknown-unknown --emit cdylib`.
+Package {
+    name: "ttfx-web-wasm"
+    version: "0.1.0"
+    src: "src"
+    caps: []
+    ffi: Ffi { symbols: ["ttfx_web_*"] }
+    deps: [
+        Dep { name: "ttfx", source: .Path { path: "../.." } }
+        Dep { name: "ttfx-web", source: .Path { path: "../session" } }
+    ]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

@@ -1,0 +1,103 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Native-side tests for the bridge ABI: open/step/frame/meta/close, error reporting and
+/// two-phase `.ttfx` export.
+namespace ttfx_web_wasm
+
+priv fn make_json(cols: i64, max_frames: u64) -> str {
+    "{\"effect\":\"highlight\",\"input\":\"hello\",\"options\":[],\"seed\":42,\"cols\":${cols},\"rows\":24,\"fps\":60,\"max_frames\":${max_frames},\"no_color\":false,\"wrap_text\":false,\"xterm_colors\":false,\"anchor_canvas\":\"sw\",\"anchor_text\":\"sw\"}"
+}
+
+priv fn contains_ascii(bytes: [u8], needle: str) -> bool {
+    let n: u64 = needle.len()
+    if n == 0u64 { return true }
+    if bytes.len() < n { return false }
+    let i: u64 = 0u64
+    while i + n <= bytes.len() {
+        let j: u64 = 0u64
+        while j < n {
+            if bytes[i + j] != std.text.byte(needle, j) { break }
+            j += 1u64
+        }
+        if j == n { return true }
+        i += 1u64
+    }
+    false
+}
+
+test "bridge open step frame meta close" {
+    let req: str = make_json(80i64, 3u64)
+    let rb: [u8] = req
+    let err: [u8; 1024] = [0u8; 1024]
+    let h: u64 = ttfx_web_open(rb, mut err)
+    assert h != 0u64
+    assert ttfx_web_version() == 1u32
+    assert ttfx_web_frame_len(h) == 0u64
+    assert ttfx_web_step(h) == 1i64
+    let fl: u64 = ttfx_web_frame_len(h)
+    assert fl > 0u64
+    let out: [u8; 8192] = [0u8; 8192]
+    let got: u64 = ttfx_web_read_frame(h, mut out)
+    assert got == fl
+    assert got <= 8192u64
+    let meta: [u8; 512] = [0u8; 512]
+    let mn: u64 = ttfx_web_meta_json(h, mut meta)
+    assert mn > 0u64
+    assert mn <= 512u64
+    assert contains_ascii(meta, "\"width\":80")
+    assert contains_ascii(meta, "\"frame_index\":1")
+    assert ttfx_web_step(h) == 1i64
+    assert ttfx_web_step(h) == 1i64
+    assert ttfx_web_step(h) == 0i64
+    assert ttfx_web_step(h) == 0i64
+    assert ttfx_web_close(h) == true
+    assert ttfx_web_close(h) == false
+    assert ttfx_web_step(h) == 0i64
+    assert ttfx_web_frame_len(h) == 0u64
+    assert ttfx_web_read_frame(h, mut out) == 0u64
+    assert ttfx_web_meta_json(h, mut meta) == 0u64
+}
+
+test "bridge reports request errors in err_out" {
+    let bad_cols: str = make_json(10i64, 3u64)
+    let bcb: [u8] = bad_cols
+    let err1: [u8; 256] = [0u8; 256]
+    assert ttfx_web_open(bcb, mut err1) == 0u64
+    assert contains_ascii(err1, "columns")
+
+    let too_many: str = make_json(80i64, 3001u64)
+    let tmb: [u8] = too_many
+    let err2: [u8; 256] = [0u8; 256]
+    assert ttfx_web_open(tmb, mut err2) == 0u64
+    assert contains_ascii(err2, "max_frames")
+
+    let bad_json: [u8] = "not json"
+    let err3: [u8; 256] = [0u8; 256]
+    assert ttfx_web_open(bad_json, mut err3) == 0u64
+    assert contains_ascii(err3, "invalid request JSON")
+}
+
+test "bridge two-phase ttfx export" {
+    let req: str = make_json(80i64, 3u64)
+    let rb: [u8] = req
+    let label: [u8] = "web"
+    let err: [u8; 256] = [0u8; 256]
+    let probe: [u8; 1] = [0u8; 1]
+    let need: u64 = ttfx_web_export_ttfx(rb, label, mut probe, mut err)
+    assert need > 1u64
+    assert need <= 8192u64
+    assert probe[0] == 0u8
+    let out: [u8; 8192] = [0u8; 8192]
+    let got: u64 = ttfx_web_export_ttfx(rb, label, mut out, mut err)
+    assert got == need
+    assert out[0] == 84u8
+    assert out[1] == 84u8
+    assert out[2] == 70u8
+    assert out[3] == 88u8
+
+    let bad_cols: str = make_json(10i64, 3u64)
+    let bcb: [u8] = bad_cols
+    let err2: [u8; 256] = [0u8; 256]
+    assert ttfx_web_export_ttfx(bcb, label, mut out, mut err2) == 0u64
+    assert contains_ascii(err2, "columns")
+}

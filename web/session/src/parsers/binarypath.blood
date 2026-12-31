@@ -1,0 +1,122 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Host option parser for the binarypath effect (self-contained ttfx_cli helpers).
+namespace ttfx_web
+
+priv fn bp_starts_dash(s: str) -> bool {
+    s.len() > 0u64 && s.byte(0u64) == 45u8
+}
+
+priv fn bp_take_list(args: Vec<str>, start: u64) -> (Vec<str>, u64) {
+    let out: Vec<str> = []
+    let i: u64 = start
+    while i < args.len() {
+        let tok: str = args[i].clone()
+        if bp_starts_dash(tok.clone()) && tok.len() > 1u64 { break }
+        out.push(tok)
+        i += 1u64
+    }
+    (out, i)
+}
+
+priv fn bp_need_value(args: Vec<str>, i: u64) -> Option<(str, u64)> {
+    if i >= args.len() { return .None }
+    .Some((args[i].clone(), i + 1u64))
+}
+
+priv fn bp_parse_colors(vals: Vec<str>) -> Option<Vec<ttfx.Color>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<ttfx.Color> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_color_arg(vals[i]) {
+            .Some(c) => out.push(c),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+priv fn bp_parse_steps(vals: Vec<str>) -> Option<Vec<i64>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<i64> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_positive_int(vals[i]) {
+            .Some(v) => out.push(v),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+/// binarypath config parser: exact clap options and defaults from
+/// `effects/binarypath.rs` (final-gradient-stops/steps/direction,
+/// binary-colors, movement-speed, active-binary-groups).
+pub fn parse_binarypath_args(args: Vec<str>) -> Option<ttfx.BinaryPathConfig> {
+    let cfg: ttfx.BinaryPathConfig = ttfx.BinaryPathConfig.default()
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: view str = args[i]
+        if a == "--final-gradient-stops" {
+            let (vals, ni) = bp_take_list(args, i + 1u64)
+            match bp_parse_colors(vals) {
+                .Some(cs) => cfg.final_gradient_stops = cs,
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = bp_take_list(args, i + 1u64)
+            match bp_parse_steps(vals) {
+                .Some(ss) => cfg.final_gradient_steps = ss,
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--final-gradient-direction" {
+            match bp_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.GradientDirection.parse(v) {
+                        .Some(g) => cfg.final_gradient_direction = g,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--binary-colors" {
+            let (vals, ni) = bp_take_list(args, i + 1u64)
+            match bp_parse_colors(vals) {
+                .Some(cs) => cfg.binary_colors = cs,
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--movement-speed" {
+            match bp_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_positive_float(v) {
+                        .Some(f) => cfg.movement_speed = f,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--active-binary-groups" {
+            match bp_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_non_negative_ratio(v) {
+                        .Some(f) => cfg.active_binary_groups = f,
+                        .None => return .None,
+                    }
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else {
+            return .None
+        }
+    }
+    .Some(cfg)
+}

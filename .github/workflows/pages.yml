@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+# SPDX-License-Identifier: MIT
+# Deploy the static ttfx web platform (web/site) to GitHub Pages.
+name: Deploy web platform to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/site/**"
+      - "web/wasm/**"
+      - "web/session/**"
+      - "tools/web/test_site.mjs"
+      - "web/wasm/test_bridge.mjs"
+      - "tools/web/test_manifest_parity.mjs"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify checked-in WASM and site tests
+        run: |
+          test -s web/site/assets/ttfx_web.wasm
+          REQUIRE_BRIDGE=1 node tools/web/test_site.mjs
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

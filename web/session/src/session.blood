@@ -1,0 +1,571 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Pure, host-agnostic web session facade for ttfx: JSON request decoding, bounded
+/// deterministic session stepping, all 39 effects behind a closed enum, and CLI-compatible
+/// option parsing. No host capabilities and no I/O.
+namespace ttfx_web
+
+pub const MAX_INPUT_BYTES: u64 = 8192u64
+pub const MIN_COLS: i64 = 20i64
+pub const MAX_COLS: i64 = 240i64
+pub const MIN_ROWS: i64 = 8i64
+pub const MAX_ROWS: i64 = 120i64
+pub const MIN_FPS: i64 = 1i64
+pub const MAX_FPS: i64 = 60i64
+pub const DEFAULT_MAX_FRAMES: u64 = 3000u64
+pub const MAX_FRAMES_CAP: u64 = 3000u64
+
+/// Request DTO for `Session.open`. JS supplies every field; anchors use `Anchor.parse` names
+/// (`n`, `ne`, `e`, `se`, `s`, `sw`, `w`, `nw`, `c`).
+@derive(std.Json)
+pub struct OpenRequest {
+    pub effect: str
+    pub input: str
+    pub options: Vec<str>
+    pub seed: u64
+    pub cols: i64
+    pub rows: i64
+    pub fps: i64
+    pub max_frames: u64
+    pub no_color: bool
+    pub wrap_text: bool
+    pub xterm_colors: bool
+    pub anchor_canvas: str
+    pub anchor_text: str
+}
+
+/// Decode an `OpenRequest` from JSON text (strict typed `std.json.decode`). Returns `.None`
+/// when the JSON is malformed, a field is missing, or a field has the wrong type.
+pub fn decode_open_request(text: str) -> Option<OpenRequest> {
+    try {
+        let req: OpenRequest = std.json.decode<OpenRequest>(text)?
+        Option.Some(req)
+    } catch { std.json.Bad { .. } => Option.None }
+}
+
+/// Closed sum of every selectable effect state (Blood has no trait objects).
+pub enum EffectSlot {
+    Highlight(ttfx.Highlight)
+    Wipe(ttfx.Wipe)
+    ColorShift(ttfx.ColorShift)
+    RandomSequence(ttfx.RandomSequence)
+    Expand(ttfx.Expand)
+    Scattered(ttfx.Scattered)
+    Waves(ttfx.Waves)
+    Middleout(ttfx.Middleout)
+    Pour(ttfx.Pour)
+    Sweep(ttfx.Sweep)
+    Decrypt(ttfx.Decrypt)
+    Beams(ttfx.Beams)
+    Rain(ttfx.Rain)
+    BouncyBalls(ttfx.BouncyBalls)
+    Overflow(ttfx.Overflow)
+    Slice(ttfx.Slice)
+    Slide(ttfx.Slide)
+    Spray(ttfx.Spray)
+    Spotlights(ttfx.Spotlights)
+    BinaryPath(ttfx.BinaryPath)
+    Bubbles(ttfx.Bubbles)
+    Blackhole(ttfx.Blackhole)
+    ErrorCorrect(ttfx.ErrorCorrect)
+    Fireworks(ttfx.Fireworks)
+    Unstable(ttfx.Unstable)
+    SynthGrid(ttfx.SynthGrid)
+    Rings(ttfx.Rings)
+    Crumble(ttfx.Crumble)
+    VhsTape(ttfx.VhsTape)
+    Burn(ttfx.Burn)
+    Smoke(ttfx.Smoke)
+    Print(ttfx.Print)
+    OrbittingVolley(ttfx.OrbittingVolley)
+    Matrix(ttfx.Matrix)
+    LaserEtch(ttfx.LaserEtch)
+    Swarm(ttfx.Swarm)
+    Thunderstorm(ttfx.Thunderstorm)
+    BloodDrip(ttfx.BloodDrip)
+    Pulse(ttfx.Pulse)
+}
+
+/// Whether `name` is one of the 39 supported effect names.
+pub fn is_known_effect(name: str) -> bool {
+    if name == "highlight" { return true }
+    if name == "wipe" { return true }
+    if name == "colorshift" { return true }
+    if name == "randomsequence" { return true }
+    if name == "expand" { return true }
+    if name == "scattered" { return true }
+    if name == "waves" { return true }
+    if name == "middleout" { return true }
+    if name == "pour" { return true }
+    if name == "sweep" { return true }
+    if name == "decrypt" { return true }
+    if name == "beams" { return true }
+    if name == "rain" { return true }
+    if name == "bouncyballs" { return true }
+    if name == "overflow" { return true }
+    if name == "slice" { return true }
+    if name == "slide" { return true }
+    if name == "spray" { return true }
+    if name == "spotlights" { return true }
+    if name == "binarypath" { return true }
+    if name == "bubbles" { return true }
+    if name == "blackhole" { return true }
+    if name == "errorcorrect" { return true }
+    if name == "fireworks" { return true }
+    if name == "unstable" { return true }
+    if name == "synthgrid" { return true }
+    if name == "rings" { return true }
+    if name == "crumble" { return true }
+    if name == "vhstape" { return true }
+    if name == "burn" { return true }
+    if name == "smoke" { return true }
+    if name == "print" { return true }
+    if name == "orbittingvolley" { return true }
+    if name == "matrix" { return true }
+    if name == "laseretch" { return true }
+    if name == "swarm" { return true }
+    if name == "thunderstorm" { return true }
+    if name == "blooddrip" { return true }
+    if name == "pulse" { return true }
+    false
+}
+
+/// Parse CLI-style effect options into a concrete effect slot. Unknown effect names and any
+/// invalid/duplicate/rejected option return `.None`, matching the native CLI parsers.
+pub fn parse_effect(name: str, args: Vec<str>) -> Option<EffectSlot> {
+    match name {
+        "highlight" => match parse_highlight_args(args) {
+            .Some(cfg) => .Some(.Highlight(ttfx.Highlight.new(cfg))),
+            .None => .None,
+        },
+        "wipe" => match parse_wipe_args(args) {
+            .Some(cfg) => .Some(.Wipe(ttfx.Wipe.new(cfg))),
+            .None => .None,
+        },
+        "colorshift" => match parse_colorshift_args(args) {
+            .Some(cfg) => .Some(.ColorShift(ttfx.ColorShift.new(cfg))),
+            .None => .None,
+        },
+        "randomsequence" => match parse_randomsequence_args(args) {
+            .Some(cfg) => .Some(.RandomSequence(ttfx.RandomSequence.new(cfg))),
+            .None => .None,
+        },
+        "expand" => match parse_expand_args(args) {
+            .Some(cfg) => .Some(.Expand(ttfx.Expand.new(cfg))),
+            .None => .None,
+        },
+        "scattered" => match parse_scattered_args(args) {
+            .Some(cfg) => .Some(.Scattered(ttfx.Scattered.new(cfg))),
+            .None => .None,
+        },
+        "waves" => match parse_waves_args(args) {
+            .Some(cfg) => .Some(.Waves(ttfx.Waves.new(cfg))),
+            .None => .None,
+        },
+        "middleout" => match parse_middleout_args(args) {
+            .Some(cfg) => .Some(.Middleout(ttfx.Middleout.new(cfg))),
+            .None => .None,
+        },
+        "pour" => match parse_pour_args(args) {
+            .Some(cfg) => .Some(.Pour(ttfx.Pour.new(cfg))),
+            .None => .None,
+        },
+        "sweep" => match parse_sweep_args(args) {
+            .Some(cfg) => .Some(.Sweep(ttfx.Sweep.new(cfg))),
+            .None => .None,
+        },
+        "decrypt" => match parse_decrypt_args(args) {
+            .Some(cfg) => .Some(.Decrypt(ttfx.Decrypt.new(cfg))),
+            .None => .None,
+        },
+        "beams" => match parse_beams_args(args) {
+            .Some(cfg) => .Some(.Beams(ttfx.Beams.new(cfg))),
+            .None => .None,
+        },
+        "rain" => match parse_rain_args(args) {
+            .Some(cfg) => .Some(.Rain(ttfx.Rain.new(cfg))),
+            .None => .None,
+        },
+        "bouncyballs" => match parse_bouncyballs_args(args) {
+            .Some(cfg) => .Some(.BouncyBalls(ttfx.BouncyBalls.new(cfg))),
+            .None => .None,
+        },
+        "overflow" => match parse_overflow_args(args) {
+            .Some(cfg) => .Some(.Overflow(ttfx.Overflow.new(cfg))),
+            .None => .None,
+        },
+        "slice" => match parse_slice_args(args) {
+            .Some(cfg) => .Some(.Slice(ttfx.Slice.new(cfg))),
+            .None => .None,
+        },
+        "slide" => match parse_slide_args(args) {
+            .Some(cfg) => .Some(.Slide(ttfx.Slide.new(cfg))),
+            .None => .None,
+        },
+        "spray" => match parse_spray_args(args) {
+            .Some(cfg) => .Some(.Spray(ttfx.Spray.new(cfg))),
+            .None => .None,
+        },
+        "spotlights" => match parse_spotlights_args(args) {
+            .Some(cfg) => .Some(.Spotlights(ttfx.Spotlights.new(cfg))),
+            .None => .None,
+        },
+        "binarypath" => match parse_binarypath_args(args) {
+            .Some(cfg) => .Some(.BinaryPath(ttfx.BinaryPath.new(cfg))),
+            .None => .None,
+        },
+        "bubbles" => match parse_bubbles_args(args) {
+            .Some(cfg) => .Some(.Bubbles(ttfx.Bubbles.new(cfg))),
+            .None => .None,
+        },
+        "blackhole" => match parse_blackhole_args(args) {
+            .Some(cfg) => .Some(.Blackhole(ttfx.Blackhole.new(cfg))),
+            .None => .None,
+        },
+        "errorcorrect" => match parse_errorcorrect_args(args) {
+            .Some(cfg) => .Some(.ErrorCorrect(ttfx.ErrorCorrect.new(cfg))),
+            .None => .None,
+        },
+        "fireworks" => match parse_fireworks_args(args) {
+            .Some(cfg) => .Some(.Fireworks(ttfx.Fireworks.new(cfg))),
+            .None => .None,
+        },
+        "unstable" => match parse_unstable_args(args) {
+            .Some(cfg) => .Some(.Unstable(ttfx.Unstable.new(cfg))),
+            .None => .None,
+        },
+        "synthgrid" => match parse_synthgrid_args(args) {
+            .Some(cfg) => .Some(.SynthGrid(ttfx.SynthGrid.new(cfg))),
+            .None => .None,
+        },
+        "rings" => match parse_rings_args(args) {
+            .Some(cfg) => .Some(.Rings(ttfx.Rings.new(cfg))),
+            .None => .None,
+        },
+        "crumble" => match parse_crumble_args(args) {
+            .Some(cfg) => .Some(.Crumble(ttfx.Crumble.new(cfg))),
+            .None => .None,
+        },
+        "vhstape" => match parse_vhstape_args(args) {
+            .Some(cfg) => .Some(.VhsTape(ttfx.VhsTape.new(cfg))),
+            .None => .None,
+        },
+        "burn" => match parse_burn_args(args) {
+            .Some(cfg) => .Some(.Burn(ttfx.Burn.new(cfg))),
+            .None => .None,
+        },
+        "smoke" => match parse_smoke_args(args) {
+            .Some(cfg) => .Some(.Smoke(ttfx.Smoke.new(cfg))),
+            .None => .None,
+        },
+        "print" => match parse_print_args(args) {
+            .Some(cfg) => .Some(.Print(ttfx.Print.new(cfg))),
+            .None => .None,
+        },
+        "orbittingvolley" => match parse_orbittingvolley_args(args) {
+            .Some(cfg) => .Some(.OrbittingVolley(ttfx.OrbittingVolley.new(cfg))),
+            .None => .None,
+        },
+        "matrix" => match parse_matrix_args(args) {
+            .Some(cfg) => .Some(.Matrix(ttfx.Matrix.new(cfg))),
+            .None => .None,
+        },
+        "laseretch" => match parse_laseretch_args(args) {
+            .Some(cfg) => .Some(.LaserEtch(ttfx.LaserEtch.new(cfg))),
+            .None => .None,
+        },
+        "swarm" => match parse_swarm_args(args) {
+            .Some(cfg) => .Some(.Swarm(ttfx.Swarm.new(cfg))),
+            .None => .None,
+        },
+        "thunderstorm" => match parse_thunderstorm_args(args) {
+            .Some(cfg) => .Some(.Thunderstorm(ttfx.Thunderstorm.new(cfg))),
+            .None => .None,
+        },
+        "blooddrip" => match parse_blooddrip_args(args) {
+            .Some(cfg) => .Some(.BloodDrip(ttfx.BloodDrip.new(cfg))),
+            .None => .None,
+        },
+        "pulse" => match parse_pulse_args(args) {
+            .Some(cfg) => .Some(.Pulse(ttfx.Pulse.new(cfg))),
+            .None => .None,
+        },
+        _ => .None,
+    }
+}
+
+/// Call `build` on the concrete effect inside `slot`, reconstructing the enum in place.
+pub fn build_slot(mut slot: EffectSlot, mut ctx: ttfx.EngineCtx) -> Option<ttfx.EngineError> {
+    match move slot {
+        .Highlight(e) => { let r = e.build(mut ctx); slot = .Highlight(e); r },
+        .Wipe(e) => { let r = e.build(mut ctx); slot = .Wipe(e); r },
+        .ColorShift(e) => { let r = e.build(mut ctx); slot = .ColorShift(e); r },
+        .RandomSequence(e) => { let r = e.build(mut ctx); slot = .RandomSequence(e); r },
+        .Expand(e) => { let r = e.build(mut ctx); slot = .Expand(e); r },
+        .Scattered(e) => { let r = e.build(mut ctx); slot = .Scattered(e); r },
+        .Waves(e) => { let r = e.build(mut ctx); slot = .Waves(e); r },
+        .Middleout(e) => { let r = e.build(mut ctx); slot = .Middleout(e); r },
+        .Pour(e) => { let r = e.build(mut ctx); slot = .Pour(e); r },
+        .Sweep(e) => { let r = e.build(mut ctx); slot = .Sweep(e); r },
+        .Decrypt(e) => { let r = e.build(mut ctx); slot = .Decrypt(e); r },
+        .Beams(e) => { let r = e.build(mut ctx); slot = .Beams(e); r },
+        .Rain(e) => { let r = e.build(mut ctx); slot = .Rain(e); r },
+        .BouncyBalls(e) => { let r = e.build(mut ctx); slot = .BouncyBalls(e); r },
+        .Overflow(e) => { let r = e.build(mut ctx); slot = .Overflow(e); r },
+        .Slice(e) => { let r = e.build(mut ctx); slot = .Slice(e); r },
+        .Slide(e) => { let r = e.build(mut ctx); slot = .Slide(e); r },
+        .Spray(e) => { let r = e.build(mut ctx); slot = .Spray(e); r },
+        .Spotlights(e) => { let r = e.build(mut ctx); slot = .Spotlights(e); r },
+        .BinaryPath(e) => { let r = e.build(mut ctx); slot = .BinaryPath(e); r },
+        .Bubbles(e) => { let r = e.build(mut ctx); slot = .Bubbles(e); r },
+        .Blackhole(e) => { let r = e.build(mut ctx); slot = .Blackhole(e); r },
+        .ErrorCorrect(e) => { let r = e.build(mut ctx); slot = .ErrorCorrect(e); r },
+        .Fireworks(e) => { let r = e.build(mut ctx); slot = .Fireworks(e); r },
+        .Unstable(e) => { let r = e.build(mut ctx); slot = .Unstable(e); r },
+        .SynthGrid(e) => { let r = e.build(mut ctx); slot = .SynthGrid(e); r },
+        .Rings(e) => { let r = e.build(mut ctx); slot = .Rings(e); r },
+        .Crumble(e) => { let r = e.build(mut ctx); slot = .Crumble(e); r },
+        .VhsTape(e) => { let r = e.build(mut ctx); slot = .VhsTape(e); r },
+        .Burn(e) => { let r = e.build(mut ctx); slot = .Burn(e); r },
+        .Smoke(e) => { let r = e.build(mut ctx); slot = .Smoke(e); r },
+        .Print(e) => { let r = e.build(mut ctx); slot = .Print(e); r },
+        .OrbittingVolley(e) => { let r = e.build(mut ctx); slot = .OrbittingVolley(e); r },
+        .Matrix(e) => { let r = e.build(mut ctx); slot = .Matrix(e); r },
+        .LaserEtch(e) => { let r = e.build(mut ctx); slot = .LaserEtch(e); r },
+        .Swarm(e) => { let r = e.build(mut ctx); slot = .Swarm(e); r },
+        .Thunderstorm(e) => { let r = e.build(mut ctx); slot = .Thunderstorm(e); r },
+        .BloodDrip(e) => { let r = e.build(mut ctx); slot = .BloodDrip(e); r },
+        .Pulse(e) => { let r = e.build(mut ctx); slot = .Pulse(e); r },
+    }
+}
+
+/// Call `next_frame` on the concrete effect inside `slot`, reconstructing the enum in place.
+pub fn next_frame_slot(mut slot: EffectSlot, mut ctx: ttfx.EngineCtx) -> Option<str> {
+    match move slot {
+        .Highlight(e) => { let r = e.next_frame(mut ctx); slot = .Highlight(e); r },
+        .Wipe(e) => { let r = e.next_frame(mut ctx); slot = .Wipe(e); r },
+        .ColorShift(e) => { let r = e.next_frame(mut ctx); slot = .ColorShift(e); r },
+        .RandomSequence(e) => { let r = e.next_frame(mut ctx); slot = .RandomSequence(e); r },
+        .Expand(e) => { let r = e.next_frame(mut ctx); slot = .Expand(e); r },
+        .Scattered(e) => { let r = e.next_frame(mut ctx); slot = .Scattered(e); r },
+        .Waves(e) => { let r = e.next_frame(mut ctx); slot = .Waves(e); r },
+        .Middleout(e) => { let r = e.next_frame(mut ctx); slot = .Middleout(e); r },
+        .Pour(e) => { let r = e.next_frame(mut ctx); slot = .Pour(e); r },
+        .Sweep(e) => { let r = e.next_frame(mut ctx); slot = .Sweep(e); r },
+        .Decrypt(e) => { let r = e.next_frame(mut ctx); slot = .Decrypt(e); r },
+        .Beams(e) => { let r = e.next_frame(mut ctx); slot = .Beams(e); r },
+        .Rain(e) => { let r = e.next_frame(mut ctx); slot = .Rain(e); r },
+        .BouncyBalls(e) => { let r = e.next_frame(mut ctx); slot = .BouncyBalls(e); r },
+        .Overflow(e) => { let r = e.next_frame(mut ctx); slot = .Overflow(e); r },
+        .Slice(e) => { let r = e.next_frame(mut ctx); slot = .Slice(e); r },
+        .Slide(e) => { let r = e.next_frame(mut ctx); slot = .Slide(e); r },
+        .Spray(e) => { let r = e.next_frame(mut ctx); slot = .Spray(e); r },
+        .Spotlights(e) => { let r = e.next_frame(mut ctx); slot = .Spotlights(e); r },
+        .BinaryPath(e) => { let r = e.next_frame(mut ctx); slot = .BinaryPath(e); r },
+        .Bubbles(e) => { let r = e.next_frame(mut ctx); slot = .Bubbles(e); r },
+        .Blackhole(e) => { let r = e.next_frame(mut ctx); slot = .Blackhole(e); r },
+        .ErrorCorrect(e) => { let r = e.next_frame(mut ctx); slot = .ErrorCorrect(e); r },
+        .Fireworks(e) => { let r = e.next_frame(mut ctx); slot = .Fireworks(e); r },
+        .Unstable(e) => { let r = e.next_frame(mut ctx); slot = .Unstable(e); r },
+        .SynthGrid(e) => { let r = e.next_frame(mut ctx); slot = .SynthGrid(e); r },
+        .Rings(e) => { let r = e.next_frame(mut ctx); slot = .Rings(e); r },
+        .Crumble(e) => { let r = e.next_frame(mut ctx); slot = .Crumble(e); r },
+        .VhsTape(e) => { let r = e.next_frame(mut ctx); slot = .VhsTape(e); r },
+        .Burn(e) => { let r = e.next_frame(mut ctx); slot = .Burn(e); r },
+        .Smoke(e) => { let r = e.next_frame(mut ctx); slot = .Smoke(e); r },
+        .Print(e) => { let r = e.next_frame(mut ctx); slot = .Print(e); r },
+        .OrbittingVolley(e) => { let r = e.next_frame(mut ctx); slot = .OrbittingVolley(e); r },
+        .Matrix(e) => { let r = e.next_frame(mut ctx); slot = .Matrix(e); r },
+        .LaserEtch(e) => { let r = e.next_frame(mut ctx); slot = .LaserEtch(e); r },
+        .Swarm(e) => { let r = e.next_frame(mut ctx); slot = .Swarm(e); r },
+        .Thunderstorm(e) => { let r = e.next_frame(mut ctx); slot = .Thunderstorm(e); r },
+        .BloodDrip(e) => { let r = e.next_frame(mut ctx); slot = .BloodDrip(e); r },
+        .Pulse(e) => { let r = e.next_frame(mut ctx); slot = .Pulse(e); r },
+    }
+}
+
+/// Result of opening a request: a ready session or a human-readable validation/build error.
+pub enum SessionOpen {
+    Ready(Session)
+    Bad(str)
+}
+
+/// A bounded, deterministic, host-agnostic effect session. Virtual clock is always enabled so
+/// `matrix`/`thunderstorm` frame counts depend only on fps and options.
+pub struct Session {
+    ctx: ttfx.EngineCtx
+    effect: EffectSlot
+    built: bool
+    done: bool
+    frame_index: u64
+    current: str
+    width: i64
+    height: i64
+    fps: i64
+    max_frames: u64
+}
+
+priv fn engine_error_text(e: ttfx.EngineError) -> str {
+    match e {
+        ttfx.EngineError.UnsupportedAnsiSequence(seq) => "Unsupported ANSI sequence in input data: ${seq.clone()}",
+        ttfx.EngineError.Other(msg) => msg.clone(),
+    }
+}
+
+pub fn Session.open(req: OpenRequest) -> SessionOpen {
+    if std.text.trim_view(req.input).len() == 0u64 {
+        return SessionOpen.Bad("input is empty")
+    }
+    if req.input.len() > MAX_INPUT_BYTES {
+        return SessionOpen.Bad("input exceeds 8192 bytes")
+    }
+    if req.cols < MIN_COLS || req.cols > MAX_COLS {
+        return SessionOpen.Bad("columns must be between 20 and 240")
+    }
+    if req.rows < MIN_ROWS || req.rows > MAX_ROWS {
+        return SessionOpen.Bad("rows must be between 8 and 120")
+    }
+    if req.fps < MIN_FPS || req.fps > MAX_FPS {
+        return SessionOpen.Bad("fps must be between 1 and 60")
+    }
+    let max_frames: u64 = if req.max_frames == 0u64 { DEFAULT_MAX_FRAMES } else { req.max_frames }
+    if max_frames > MAX_FRAMES_CAP {
+        return SessionOpen.Bad("max_frames exceeds 3000")
+    }
+    let effect_name: str = req.effect.clone()
+    if effect_name.len() == 0u64 {
+        return SessionOpen.Bad("effect name is required")
+    }
+    if !is_known_effect(effect_name.clone()) {
+        return SessionOpen.Bad("unknown effect: ${effect_name.clone()}")
+    }
+    let slot: EffectSlot = match parse_effect(effect_name.clone(), req.options.clone()) {
+        .Some(s) => s,
+        .None => return SessionOpen.Bad("bad ${effect_name.clone()} options"),
+    }
+
+    let cfg: ttfx.TerminalConfig = ttfx.TerminalConfig.default()
+    cfg.canvas_width = req.cols
+    cfg.canvas_height = req.rows
+    cfg.frame_rate = req.fps
+    cfg.no_color = req.no_color
+    cfg.wrap_text = req.wrap_text
+    cfg.xterm_colors = req.xterm_colors
+    cfg.anchor_canvas = match ttfx.Anchor.parse(req.anchor_canvas.clone()) {
+        .Some(a) => a,
+        .None => return SessionOpen.Bad("invalid anchor_canvas: ${req.anchor_canvas.clone()}"),
+    }
+    cfg.anchor_text = match ttfx.Anchor.parse(req.anchor_text.clone()) {
+        .Some(a) => a,
+        .None => return SessionOpen.Bad("invalid anchor_text: ${req.anchor_text.clone()}"),
+    }
+
+    let ctx_opt: Option<ttfx.EngineCtx> = ttfx.EngineCtx.parse(
+        req.input.clone(), cfg, req.cols, req.rows, ttfx.Rng.seeded(req.seed),
+    )
+    let ctx: ttfx.EngineCtx = match ctx_opt {
+        .Some(c) => c,
+        .None => return SessionOpen.Bad("could not parse input"),
+    }
+    ctx.virtual_clock = true
+    ctx.clock_dt = 1.0 / req.fps.to_f64()
+
+    match build_slot(mut slot, mut ctx) {
+        .Some(err) => return SessionOpen.Bad(engine_error_text(err)),
+        .None => {},
+    }
+    let visible_width: i64 = if ctx.visible_right > 0i64 { ctx.visible_right } else { 1i64 }
+    let visible_height: i64 = if ctx.visible_top > 0i64 { ctx.visible_top } else { 1i64 }
+    SessionOpen.Ready(Session {
+        ctx: ctx,
+        effect: slot,
+        built: true,
+        done: false,
+        frame_index: 0u64,
+        current: "",
+        width: visible_width,
+        height: visible_height,
+        fps: req.fps,
+        max_frames: max_frames,
+    })
+}
+
+/// Produce the next frame. Returns 1 when `current_frame` was updated and `frame_index`
+/// incremented, or 0 when the effect finished or the max-frames cap was reached (sets `done`).
+pub fn Session.step(mut s: Session) -> i64 {
+    if s.done || !s.built {
+        s.done = true
+        return 0i64
+    }
+    if s.frame_index >= s.max_frames {
+        s.done = true
+        return 0i64
+    }
+    let frame_opt: Option<str> = next_frame_slot(mut s.effect, mut s.ctx)
+    match frame_opt {
+        .Some(frame) => {
+            s.current = frame
+            s.frame_index += 1u64
+            1i64
+        }
+        .None => {
+            s.done = true
+            0i64
+        }
+    }
+}
+
+pub fn Session.frame_len(s: Session) -> u64 {
+    s.current.len()
+}
+
+/// Copy as much of the current frame as fits in `out` and return the full required byte length.
+pub fn Session.copy_frame(s: Session, mut out: [u8]) -> u64 {
+    let n: u64 = s.current.len()
+    let limit: u64 = if n < out.len() { n } else { out.len() }
+    let i: u64 = 0u64
+    while i < limit {
+        out[i] = s.current.byte(i)
+        i += 1u64
+    }
+    n
+}
+
+/// Metadata JSON with exact fields: width, height, fps, frame_index, done.
+pub fn Session.meta_json(s: Session) -> str {
+    let done_text: str = if s.is_done() { "true" } else { "false" }
+    "{\"width\":${s.width},\"height\":${s.height},\"fps\":${s.fps},\"frame_index\":${s.frame_index},\"done\":$done_text}"
+}
+
+pub fn Session.width(s: Session) -> i64 {
+    s.width
+}
+
+pub fn Session.height(s: Session) -> i64 {
+    s.height
+}
+
+pub fn Session.fps(s: Session) -> i64 {
+    s.fps
+}
+
+pub fn Session.frame_index(s: Session) -> u64 {
+    s.frame_index
+}
+
+/// Alias of `frame_index`: number of frames produced so far.
+pub fn Session.frame_count(s: Session) -> u64 {
+    s.frame_index
+}
+
+pub fn Session.max_frames(s: Session) -> u64 {
+    s.max_frames
+}
+
+pub fn Session.is_done(s: Session) -> bool {
+    s.done || s.frame_index >= s.max_frames
+}
+
+pub fn Session.current_frame(s: Session) -> str {
+    s.current.clone()
+}

@@ -30,12 +30,13 @@ Working foundation ported from ttfx's legacy engine (`TTFX_FX=0` reference):
 | Screensaver runtime | Native `ttfx screensaver`: alt-screen, raw-mode any-key exit, key/signal cleanup, resize restart, hot reload, hold |
 | Screensaver controller | Native Blood `ttfx-screensaver` CLI (`host/screensaver/`): start/stop/status/restart/log, config parsing, process-group cleanup for the KDE Wayland setup |
 | HTML export | `ttfx export` standalone browser player with inline ANSI SGR renderer (`src/formats/export.blood`) |
+| Web platform | Static Explore / Generate / Embed / effect-docs site over the pure-Blood WASM engine (`web/session/`, `web/wasm/`, `web/site/`): 39 effects, 84 presets, Ravenwood showcase, `#r=` recipe permalinks, `.ttfx`/HTML downloads, safe SGR renderer, no framework/CDN/accounts |
 | Motion controls | `--speed`, `--plain` / `--reduced-motion`, `NO_COLOR`, `TERM=dumb`, `TTFX_REDUCED_MOTION` |
-| Blood tests | **101 pass** (`blood test .`) |
+| Blood tests | **116 pass** (`blood test .`; core/effects, host, screensaver, web session and bridge) |
 | M0 layout/render parity | **112 / 112** golden cases byte-exact (`tools/parity/m0_check.sh`) |
 | Effect frame parity | **230 cases / 460 golden rows** byte-exact (`tools/parity/check.sh`; identical to both ttfx engines via `tools/parity/compare_ref.sh`) |
 | Non-parity stdout/stderr parity | **164 / 164 cases across all 37 effects** byte-exact stdout, stderr and `frames=N` vs both engines (`tools/parity/stdout_check.sh`) |
-| Lints | `blood lint ttfx`, `blood lint ttfx-cli` and `blood lint ttfx-screensaver` clean |
+| Lints | `ttfx`, `ttfx-cli`, `ttfx-screensaver`, `ttfx-web` and `ttfx-web-wasm` clean |
 
 All 37 ttfx effects are ported and verified — the initial 11 plus the 26 Wave 1–4 effects
 built on the Wave 0 particle/spanning-tree/clock/event infrastructure — plus original
@@ -73,6 +74,12 @@ printf 'Blood in the machine\n' | ./target/ttfx-blood --canvas-height 14 --ancho
 
 # Native full-screen screensaver (centered, hot-reloads -i file, any key exits)
 ./target/ttfx-blood screensaver -i logo.txt --hold 2
+
+# Browser platform: pure-Blood WASM engine + static Blood-ink site (see web/README.md)
+bash tools/web/build_wasm.sh             # rebuild web/site/assets/ttfx_web.wasm
+python3 tools/web/serve.py               # http://127.0.0.1:8080/
+bash tools/web/verify_web.sh             # wasm build + bridge/site/preset-parity gates
+# GitHub Pages: enable Settings → Pages → Source: GitHub Actions; .github/workflows/pages.yml deploys web/site
 ```
 
 Effect options mirror ttfx/TTE, for example:
@@ -164,7 +171,7 @@ per ttfx's parity suites.
 ```text
 .
 ├── package.blood, package.lock     Pure core package (`ttfx`, `caps: []`)
-├── workspace.blood                 Workspace: core + native host + screensaver controller
+├── workspace.blood                 Workspace: core + native host + screensaver + web session/wasm
 ├── src/
 │   ├── core/                       Shared pure utilities (types, RNG, geometry, graphics, …)
 │   ├── engine/                     Input parser, engine/model, particles, spanning trees, parsers
@@ -175,12 +182,18 @@ per ttfx's parity suites.
 │   ├── package.blood               Capability-gated native host package (`ttfx-cli`)
 │   ├── src/                        CLI/run loop, TTY runtime, host tests and per-effect parsers
 │   └── screensaver/                Native `ttfx-screensaver` controller package (`host/screensaver/src/`)
+├── web/
+│   ├── session/                    Pure (`caps: []`) `ttfx-web` facade: 39-effect dispatch, CLI-parity parsers, caps
+│   ├── wasm/                       Freestanding zero-import WASM bridge (`ttfx-web-wasm`, raw C ABI)
+│   └── site/                       Static Blood-ink site (Explore/Play/Embed/effect docs), data + assets
 ├── experiments/
 │   └── effects/                    Parked `pipes`/`aquarium` prototypes + research notes (not built)
 ├── tools/
 │   ├── parity/                     Golden cases/hashes and differential parity scripts
 │   ├── bench/                      All-37 benchmarks and recorded results
 │   ├── demo/                       Screensaver launcher, CLI smoke suite and GIF helper
+│   ├── web/                        WASM build, static server, site/bridge/preset-parity checks
+│   ├── webgen/                     Manifest/gallery validator (runtime checks against CLI)
 │   └── verify.sh                   Full local verification chain
 ├── docs/                           Parity, benchmarks, architecture, custom effects, roadmap, media
 ├── AGENTS.md                       Contributor/agent rules and code map
@@ -198,7 +211,12 @@ per ttfx's parity suites.
 | `src/formats/` | `recording.blood` (`.ttfx` codec) and `export.blood` (standalone HTML player exporter) |
 | `src/tests/` | Core, engine, format, particle/spanning-tree and Wave 0 tests (plus per-effect tests; 90 core/effect tests) |
 | `host/src/` | `main.blood` CLI/dispatch/run loop, `tty_runtime.blood` terminal runtime, `wave0_tests.blood`, and `parsers/<name>.blood` for the 26 per-effect option parsers |
-| `host/screensaver/` | Native Blood `ttfx-screensaver` controller CLI (11 tests; total suite 101 tests) for the KDE Plasma Wayland screensaver setup |
+| `host/screensaver/` | Native Blood `ttfx-screensaver` controller CLI (11 tests) for the KDE Plasma Wayland screensaver setup |
+| `web/session/` | Pure `ttfx-web` package: `OpenRequest` JSON DTO, 39-variant `EffectSlot`, `Session` (bounded/deterministic virtual clock), host-parity option parsers copied from `host/` |
+| `web/wasm/` | `ttfx-web-wasm` cdylib bridge (`ttfx_web_open/step/frame_len/read_frame/meta_json/close/export_ttfx/export_html`, zero imports) + Node parity tests |
+| `web/site/` | Static site (`index`, `play`, `embed`, `effect`), `data/effects.json` + `gallery.json`, hand-written `ttfx-bridge.js`, recipe codec, safe SGR renderer, CSS/blood-ink assets |
+| `tools/web/` | `build_wasm.sh`, `serve.py`, `test_site.mjs`, `test_manifest_parity.mjs`, `verify_web.sh` |
+| `tools/webgen/` | `validate_manifest.py`: static + `--run` CLI validation of every effect/preset/gallery recipe |
 | `experiments/effects/` | Parked `pipes`/`aquarium` prototypes, parsers and research notes for future redesign; excluded from packages/tests |
 | `tools/parity/` | Inputs, 230 cases / 460 golden rows, M0 hashes, `check.sh`, `m0_check.sh`, `compare_ref.sh`, `stdout_check.sh` |
 | `tools/bench/` | Benchmark harness (`bench.py`), inputs and `results.json` |

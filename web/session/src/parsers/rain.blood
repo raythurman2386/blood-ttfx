@@ -1,0 +1,193 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// CLI option parser for `ttfx rain` (manual clap-compatible parsing).
+namespace ttfx_web
+
+priv fn rain_take_list(args: Vec<str>, start: u64) -> (Vec<str>, u64) {
+    let out: Vec<str> = []
+    let i: u64 = start
+    while i < args.len() {
+        let tok: str = args[i].clone()
+        if tok.len() > 1u64 && tok.byte(0u64) == 45u8 { break }
+        out.push(tok)
+        i += 1u64
+    }
+    (out, i)
+}
+
+priv fn rain_need_value(args: Vec<str>, i: u64) -> Option<(str, u64)> {
+    if i >= args.len() { return .None }
+    .Some((args[i].clone(), i + 1u64))
+}
+
+priv fn rain_parse_colors(vals: Vec<str>) -> Option<Vec<ttfx.Color>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<ttfx.Color> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_color_arg(vals[i]) {
+            .Some(c) => out.push(c),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+priv fn rain_parse_symbols(vals: Vec<str>) -> Option<Vec<str>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<str> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_symbol(vals[i]) {
+            .Some(sym) => out.push(sym),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+priv fn rain_parse_steps(vals: Vec<str>) -> Option<Vec<i64>> {
+    if vals.len() == 0u64 { return .None }
+    let out: Vec<i64> = []
+    let i: u64 = 0u64
+    while i < vals.len() {
+        match ttfx.parse_positive_int(vals[i]) {
+            .Some(v) => out.push(v),
+            .None => return .None,
+        }
+        i += 1u64
+    }
+    .Some(out)
+}
+
+pub fn parse_rain_args(args: Vec<str>) -> Option<ttfx.RainConfig> {
+    let cfg: ttfx.RainConfig = ttfx.RainConfig.default()
+    let seen_rain_colors: bool = false
+    let seen_movement_speed: bool = false
+    let seen_rain_symbols: bool = false
+    let seen_final_gradient_stops: bool = false
+    let seen_final_gradient_steps: bool = false
+    let seen_final_gradient_direction: bool = false
+    let seen_movement_easing: bool = false
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: view str = args[i]
+        if a == "--rain-colors" {
+            let (vals, ni) = rain_take_list(args, i + 1u64)
+            match rain_parse_colors(vals) {
+                .Some(cs) => {
+                    if seen_rain_colors {
+                        let k: u64 = 0u64
+                        while k < cs.len() {
+                            cfg.rain_colors.push(cs[k])
+                            k += 1u64
+                        }
+                    } else {
+                        cfg.rain_colors = cs
+                        seen_rain_colors = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--movement-speed" {
+            if seen_movement_speed { return .None }
+            match rain_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.parse_positive_float_range(v) {
+                        .Some(r) => cfg.movement_speed = r,
+                        .None => return .None,
+                    }
+                    seen_movement_speed = true
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--rain-symbols" {
+            let (vals, ni) = rain_take_list(args, i + 1u64)
+            match rain_parse_symbols(vals) {
+                .Some(v) => {
+                    if seen_rain_symbols {
+                        let k: u64 = 0u64
+                        while k < v.len() {
+                            cfg.rain_symbols.push(v[k].clone())
+                            k += 1u64
+                        }
+                    } else {
+                        cfg.rain_symbols = v
+                        seen_rain_symbols = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--final-gradient-stops" {
+            let (vals, ni) = rain_take_list(args, i + 1u64)
+            match rain_parse_colors(vals) {
+                .Some(cs) => {
+                    if seen_final_gradient_stops {
+                        let k: u64 = 0u64
+                        while k < cs.len() {
+                            cfg.final_gradient_stops.push(cs[k])
+                            k += 1u64
+                        }
+                    } else {
+                        cfg.final_gradient_stops = cs
+                        seen_final_gradient_stops = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--final-gradient-steps" {
+            let (vals, ni) = rain_take_list(args, i + 1u64)
+            match rain_parse_steps(vals) {
+                .Some(ss) => {
+                    if seen_final_gradient_steps {
+                        let k: u64 = 0u64
+                        while k < ss.len() {
+                            cfg.final_gradient_steps.push(ss[k])
+                            k += 1u64
+                        }
+                    } else {
+                        cfg.final_gradient_steps = ss
+                        seen_final_gradient_steps = true
+                    }
+                }
+                .None => return .None,
+            }
+            i = ni
+        } else if a == "--final-gradient-direction" {
+            if seen_final_gradient_direction { return .None }
+            match rain_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.GradientDirection.parse(v) {
+                        .Some(g) => cfg.final_gradient_direction = g,
+                        .None => return .None,
+                    }
+                    seen_final_gradient_direction = true
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else if a == "--movement-easing" {
+            if seen_movement_easing { return .None }
+            match rain_need_value(args, i + 1u64) {
+                .Some((v, ni)) => {
+                    match ttfx.Easing.parse(v) {
+                        .Some(e) => cfg.movement_easing = e,
+                        .None => return .None,
+                    }
+                    seen_movement_easing = true
+                    i = ni
+                }
+                .None => return .None,
+            }
+        } else {
+            return .None
+        }
+    }
+    .Some(cfg)
+}

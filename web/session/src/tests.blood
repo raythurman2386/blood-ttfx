@@ -1,0 +1,267 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 blood-ttfx contributors
+// SPDX-License-Identifier: MIT
+/// Tests for the pure web session facade: request decoding, caps, parser coverage, stepping,
+/// frame copying, metadata and determinism.
+namespace ttfx_web
+
+priv fn make_req(effect: str, input: str) -> OpenRequest {
+    OpenRequest {
+        effect: effect.clone(),
+        input: input.clone(),
+        options: [],
+        seed: 42u64,
+        cols: 80i64,
+        rows: 24i64,
+        fps: 60i64,
+        max_frames: 0u64,
+        no_color: false,
+        wrap_text: false,
+        xterm_colors: false,
+        anchor_canvas: "sw",
+        anchor_text: "sw",
+    }
+}
+
+priv fn try_open(req: OpenRequest) -> Option<Session> {
+    match Session.open(req) {
+        .Ready(s) => .Some(s),
+        .Bad(_) => .None,
+    }
+}
+
+priv fn open_error(req: OpenRequest) -> str {
+    match Session.open(req) {
+        .Ready(_) => {
+            assert false
+            ""
+        }
+        .Bad(msg) => msg,
+    }
+}
+
+priv fn all_effect_names() -> Vec<str> {
+    [
+        "highlight", "wipe", "colorshift", "randomsequence", "expand", "scattered", "waves",
+        "middleout", "pour", "sweep", "decrypt", "beams", "rain", "bouncyballs", "overflow",
+        "slice", "slide", "spray", "spotlights", "binarypath", "bubbles", "blackhole",
+        "errorcorrect", "fireworks", "unstable", "synthgrid", "rings", "crumble", "vhstape",
+        "burn", "smoke", "print", "orbittingvolley", "matrix", "laseretch", "swarm",
+        "thunderstorm", "blooddrip", "pulse",
+    ].to_vec()
+}
+
+test "open step frame and metadata for highlight waves blooddrip pulse" {
+    let names: Vec<str> = ["highlight", "waves", "blooddrip", "pulse"].to_vec()
+    assert names.len() == 4u64
+    let i: u64 = 0u64
+    while i < names.len() {
+        let name: str = names[i].clone()
+        let s: Session = match try_open(make_req(name.clone(), "hello\nworld")) {
+            .Some(s) => s,
+            .None => { assert false; return },
+        }
+        assert Session.width(s) == 80i64
+        assert Session.height(s) == 24i64
+        assert Session.fps(s) == 60i64
+        assert Session.max_frames(s) == 3000u64
+        assert Session.frame_index(s) == 0u64
+        assert Session.frame_count(s) == 0u64
+        assert Session.is_done(s) == false
+        assert Session.frame_len(s) == 0u64
+
+        let produced: i64 = Session.step(mut s)
+        assert produced == 1i64
+        assert Session.frame_index(s) == 1u64
+        assert Session.frame_count(s) == 1u64
+        assert Session.is_done(s) == false
+        let frame: str = Session.current_frame(s)
+        assert frame.len() > 0u64
+        assert Session.frame_len(s) == frame.len()
+
+        let meta: str = Session.meta_json(s)
+        assert meta.contains("\"width\":80")
+        assert meta.contains("\"height\":24")
+        assert meta.contains("\"fps\":60")
+        assert meta.contains("\"frame_index\":1")
+        assert meta.contains("\"done\":false")
+
+        let small: [u8; 8] = [0u8; 8]
+        let required: u64 = Session.copy_frame(s, mut small)
+        assert required == frame.len()
+        let n: u64 = if required < 8u64 { required } else { 8u64 }
+        let j: u64 = 0u64
+        while j < n {
+            assert small[j] == frame.byte(j)
+            j += 1u64
+        }
+        i += 1u64
+    }
+}
+
+test "pulse finishes and max_frames caps stepping" {
+    let pulse: Session = match try_open(make_req("pulse", "hi")) {
+        .Some(s) => s,
+        .None => { assert false; return },
+    }
+    assert Session.step(mut pulse) == 1i64
+    assert Session.is_done(pulse) == false
+    assert Session.step(mut pulse) == 0i64
+    assert Session.is_done(pulse) == true
+    assert Session.meta_json(pulse).contains("\"done\":true")
+    assert Session.step(mut pulse) == 0i64
+
+    let one_req: OpenRequest = make_req("highlight", "hello")
+    one_req.max_frames = 1u64
+    let capped: Session = match try_open(one_req) {
+        .Some(s) => s,
+        .None => { assert false; return },
+    }
+    assert Session.max_frames(capped) == 1u64
+    assert Session.step(mut capped) == 1i64
+    assert Session.frame_index(capped) == 1u64
+    assert Session.is_done(capped) == true
+    assert Session.meta_json(capped).contains("\"done\":true")
+    assert Session.step(mut capped) == 0i64
+}
+
+test "same seed produces identical frames" {
+    let a: Session = match try_open(make_req("waves", "hello\nworld")) {
+        .Some(s) => s,
+        .None => { assert false; return },
+    }
+    let b: Session = match try_open(make_req("waves", "hello\nworld")) {
+        .Some(s) => s,
+        .None => { assert false; return },
+    }
+    let i: u64 = 0u64
+    while i < 8u64 {
+        assert Session.step(mut a) == 1i64
+        assert Session.step(mut b) == 1i64
+        let fa: str = Session.current_frame(a)
+        let fb: str = Session.current_frame(b)
+        assert fa == fb
+        i += 1u64
+    }
+    assert Session.meta_json(a) == Session.meta_json(b)
+}
+
+test "all 39 effects parse and run one frame" {
+    let names: Vec<str> = all_effect_names()
+    assert names.len() == 39u64
+    let empty: Vec<str> = []
+    let i: u64 = 0u64
+    while i < names.len() {
+        let name: str = names[i].clone()
+        match parse_effect(name.clone(), empty.clone()) {
+            .Some(_) => {},
+            .None => { assert false; return },
+        }
+        let s: Session = match try_open(make_req(name.clone(), "hello\nworld")) {
+            .Some(s) => s,
+            .None => { assert false; return },
+        }
+        assert Session.step(mut s) == 1i64
+        assert Session.frame_len(s) > 0u64
+        assert Session.frame_index(s) == 1u64
+        assert Session.width(s) == 80i64
+        assert Session.height(s) == 24i64
+        i += 1u64
+    }
+}
+
+test "option parser parity and errors" {
+    assert parse_effect("highlight", ["--bogus"].to_vec()) is .None
+    assert parse_effect("highlight", ["--highlight-brightness", "0"].to_vec()) is .None
+    assert parse_effect("waves", ["--wave-count", "3"].to_vec()) is .Some(_)
+    assert parse_effect("waves", ["--wave-symbols", "~", "-", "="].to_vec()) is .Some(_)
+    assert parse_effect("waves", ["--wave-count", "0"].to_vec()) is .None
+    let empty: Vec<str> = []
+    assert parse_effect("no-such-effect", empty) is .None
+
+    let err_req: OpenRequest = make_req("highlight", "hello")
+    err_req.options = ["--bogus"].to_vec()
+    let err: str = open_error(err_req)
+    assert err.contains("bad highlight options")
+}
+
+test "open rejects caps and invalid anchors" {
+    let blank: OpenRequest = make_req("highlight", "   \n\t ")
+    assert open_error(blank).contains("input is empty")
+
+    let too_long_req: OpenRequest = make_req("highlight", "hello")
+    let big: str = std.text.with_capacity(9000u64)
+    let k: u64 = 0u64
+    while k < 8193u64 {
+        big.push("a")
+        k += 1u64
+    }
+    too_long_req.input = big
+    assert open_error(too_long_req).contains("8192")
+
+    let bad_cols_low: OpenRequest = make_req("highlight", "hello")
+    bad_cols_low.cols = 19i64
+    assert open_error(bad_cols_low).contains("columns")
+
+    let bad_cols_high: OpenRequest = make_req("highlight", "hello")
+    bad_cols_high.cols = 241i64
+    assert open_error(bad_cols_high).contains("columns")
+
+    let bad_rows_low: OpenRequest = make_req("highlight", "hello")
+    bad_rows_low.rows = 7i64
+    assert open_error(bad_rows_low).contains("rows")
+
+    let bad_rows_high: OpenRequest = make_req("highlight", "hello")
+    bad_rows_high.rows = 121i64
+    assert open_error(bad_rows_high).contains("rows")
+
+    let bad_fps_low: OpenRequest = make_req("highlight", "hello")
+    bad_fps_low.fps = 0i64
+    assert open_error(bad_fps_low).contains("fps")
+
+    let bad_fps_high: OpenRequest = make_req("highlight", "hello")
+    bad_fps_high.fps = 61i64
+    assert open_error(bad_fps_high).contains("fps")
+
+    let bad_max: OpenRequest = make_req("highlight", "hello")
+    bad_max.max_frames = 3001u64
+    assert open_error(bad_max).contains("max_frames")
+
+    let no_effect: OpenRequest = make_req("", "hello")
+    assert open_error(no_effect).contains("effect name")
+
+    let unknown: OpenRequest = make_req("bogus", "hello")
+    assert open_error(unknown).contains("unknown effect")
+
+    let bad_anchor_canvas: OpenRequest = make_req("highlight", "hello")
+    bad_anchor_canvas.anchor_canvas = "xx"
+    assert open_error(bad_anchor_canvas).contains("anchor_canvas")
+
+    let bad_anchor_text: OpenRequest = make_req("highlight", "hello")
+    bad_anchor_text.anchor_text = "xx"
+    assert open_error(bad_anchor_text).contains("anchor_text")
+}
+
+test "OpenRequest JSON decode works" {
+    let text: str = "{\"effect\":\"highlight\",\"input\":\"hi\",\"options\":[\"--highlight-width\",\"2\"],\"seed\":7,\"cols\":80,\"rows\":24,\"fps\":60,\"max_frames\":0,\"no_color\":false,\"wrap_text\":false,\"xterm_colors\":false,\"anchor_canvas\":\"sw\",\"anchor_text\":\"sw\"}"
+    let req: OpenRequest = try { std.json.decode<OpenRequest>(text)? } catch { std.json.Bad { .. } => { assert false; return } }
+    assert req.effect == "highlight"
+    assert req.input == "hi"
+    assert req.options.len() == 2u64
+    assert req.seed == 7u64
+    assert req.cols == 80i64
+    assert req.rows == 24i64
+    assert req.fps == 60i64
+    assert req.max_frames == 0u64
+    assert req.no_color == false
+    assert req.wrap_text == false
+    assert req.xterm_colors == false
+    assert req.anchor_canvas == "sw"
+    assert req.anchor_text == "sw"
+    let ok: Session = match try_open(req) {
+        .Some(s) => s,
+        .None => { assert false; return },
+    }
+    assert Session.step(mut ok) == 1i64
+    assert decode_open_request("not json") is .None
+    assert decode_open_request("{\"effect\":\"highlight\"}") is .None
+}
