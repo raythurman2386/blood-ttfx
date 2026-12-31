@@ -2,9 +2,9 @@
 
 ## Rules
 
-- Blood **0.0.28** only. No `let mut`, no `&`/`&mut`, no `as` casts, no `use`/imports, no `use` traits objects (`dyn`), no closures stored in locals/fields (inline call arguments only). Methods are `fn Type.method(receiver: Type, ...)`. `mut` parameters are in-out borrows: pass `mut x` at call sites and do not move the parameter out.
+- Blood **0.0.29** only. No `let mut`, no `&`/`&mut`, no `as` casts, no `use`/imports, no `use` traits objects (`dyn`), no closures stored in locals/fields (inline call arguments only). Methods are `fn Type.method(receiver: Type, ...)`. `mut` parameters are in-out borrows: pass `mut x` at call sites and do not move the parameter out.
 - Optional values: `.Some(v)`/`.None`; prefer explicit `Type.Some(...)` inside `try` when there is no expected type context.
-- Toolchain: Blood **0.0.28** and Clang must be on `PATH` (or set `BLOOD_CC` to the Clang binary). `tools/verify.sh` uses the current environment and creates its own `target/tmp`; it also understands the old `/tmp/opencode` bundle if present. In this workspace the verified toolchain is at `/mnt/development/blood-0.0.25-toolchain` with `BLOOD_CC=/mnt/development/gk-review/bv-bin/clang`.
+- Toolchain: Blood **0.0.29** and Clang must be on `PATH` (or set `BLOOD_CC` to the Clang binary). `tools/verify.sh` uses the current environment and creates its own `target/tmp`; it also understands the old `/tmp/opencode` bundle if present. In this workspace the verified toolchain is at `/mnt/development/blood-0.0.25-toolchain` with `BLOOD_CC=/mnt/development/gk-review/bv-bin/clang`.
 - Core purity: root package keeps `caps: []`; no FFI, no I/O in core `.blood` files. The only real-I/O code lives in `host/` (`needs { std.sys.Host }`).
 - Keep behavior byte-identical with ttfx's legacy engine (`TTFX_FX=0`). When porting new effects, compare `--parity-dump` output against the reference binary for both seeds and add/update `tools/parity/golden.tsv` only from the reference oracle, never from the Blood implementation.
 - Do not commit, push, tag or publish without review. Keep SPDX headers and `NOTICE`/`LICENSE` in sync with derived files.

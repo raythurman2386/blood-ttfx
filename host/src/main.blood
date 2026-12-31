@@ -702,7 +702,7 @@ priv fn env_i64(name: str) -> Option<i64> needs { std.sys.Env } {
     }
 }
 
-priv fn terminal_dimensions() -> (i64, i64) needs { std.sys.Env, std.sys.Tty } {
+priv fn terminal_dimensions() -> (i64, i64) needs { std.sys.Env, std.sys.Tty, std.os.Libc } {
     let cols: Option<i64> = env_i64("COLUMNS")
     let lines: Option<i64> = env_i64("LINES")
     if cols is .Some(c) && lines is .Some(l) {
@@ -807,7 +807,7 @@ pub fn record_dims(ctx: ttfx.EngineCtx) -> (i64, i64) {
 
 pub fn run_effect<E: ttfx.Effect>(
     mut effect: E, mut ctx: ttfx.EngineCtx, flags: RunFlags,
-) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.Poll, std.sys.Signals, std.sys.Tty, std.sys.Env } {
+) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.Poll, std.sys.Signals, std.sys.Tty, std.sys.Env, std.os.Libc } {
     let recording: bool = match flags.record_file {
         .Some(_) => true,
         .None => false,
@@ -960,7 +960,7 @@ pub fn run_effect<E: ttfx.Effect>(
 priv fn run_effect_terminal_live<E: ttfx.Effect>(
     mut effect: E, mut ctx: ttfx.EngineCtx, flags: RunFlags, mut signals: ttfx_cli.SignalSession,
     clock_start_ns: u64,
-) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Poll, std.sys.Signals, std.sys.Tty, std.sys.Env } {
+) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Poll, std.sys.Signals, std.sys.Tty, std.sys.Env, std.os.Libc } {
     let prep: str = crlf_text(ctx.prep_canvas_bytes())
     if !write_out(prep) { return 0u8 }
     let frame_out: str = std.text.with_capacity(4096u64)
@@ -1124,7 +1124,7 @@ priv fn signal_exit_code(sig: std.sys.Signal) -> u8 {
 priv fn play_tty(
     rec: ttfx.Recording, fps: i64, repeat: i64, hold_s: f64, speed: f64,
     alt_screen: bool, no_eol: bool, mut signals: ttfx_cli.SignalSession,
-) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Poll, std.sys.Signals, std.sys.Tty } {
+) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Poll, std.sys.Signals, std.sys.Tty, std.os.Libc } {
     let raw_session: Option<ttfx_cli.RawSession> = ttfx_cli.raw_enter()
     let _ = ttfx_cli.drain_input()
     if alt_screen {
@@ -1219,7 +1219,7 @@ priv fn play_tty(
     status
 }
 
-priv fn run_play(args: Vec<str>) -> u8 needs { std.sys.Host } {
+priv fn run_play(args: Vec<str>) -> u8 needs { std.sys.Host, std.os.Libc } {
     let path: str = ""
     let repeat: i64 = 1i64
     let hold_s: f64 = 0.0
@@ -1384,7 +1384,7 @@ priv fn run_play(args: Vec<str>) -> u8 needs { std.sys.Host } {
 
 pub fn dispatch_effect(
     effect_name: str, effect_args: Vec<str>, mut ctx: ttfx.EngineCtx, flags: RunFlags,
-) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.Poll, std.sys.Signals, std.sys.Tty, std.sys.Env } {
+) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.Poll, std.sys.Signals, std.sys.Tty, std.sys.Env, std.os.Libc } {
     if effect_name == "highlight" {
         let cfg = match parse_highlight_args(effect_args) { .Some(c) => c, .None => { err_line("Error: bad highlight options"); return 1u8 } }
         let eff = ttfx.Highlight.new(cfg)
@@ -1603,7 +1603,7 @@ priv fn screensaver_wait(seconds: f64, mut signals: ttfx_cli.SignalSession) -> b
     }
 }
 
-fn run_screensaver(cli_in: Cli, input_data: str) -> u8 needs { std.sys.Host } {
+fn run_screensaver(cli_in: Cli, input_data: str) -> u8 needs { std.sys.Host, std.os.Libc } {
     let cfg: ttfx.TerminalConfig = cli_in.config.clone()
     let auto_dims: bool = cfg.canvas_width == -1i64 && cfg.canvas_height == -1i64
     if cfg.canvas_width == -1i64 { cfg.canvas_width = 0i64 }
@@ -1700,7 +1700,7 @@ fn run_screensaver(cli_in: Cli, input_data: str) -> u8 needs { std.sys.Host } {
     status
 }
 
-pub fn main() -> u8 needs { std.sys.Host } {
+pub fn main() -> u8 needs { std.sys.Host, std.os.Libc } {
     let argv: Vec<str> = []
     let ai: u64 = 0u64
     while std.sys.Env.arg(ai) is .Some(a) {
