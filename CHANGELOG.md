@@ -9,7 +9,8 @@
     visible-dims meta) and CLI-parity option parsers mirrored from `host/`. 9 tests.
   - `web/wasm/` (package `ttfx-web-wasm`): zero-import `wasm32-unknown-unknown` cdylib
     bridge (`ttfx_web_open/step/frame_len/read_frame/meta_json/close/export_ttfx/
-    export_html`; 2,068,937 B raw / 722,290 B gzip) + hand-written `ttfx-bridge.js`.
+    export_html`; 1,918,441 B raw / 663,460 B gzip with the pinned Blood toolchain) +
+    hand-written `ttfx-bridge.js`.
     3 Blood tests + 9 Node tests (native parity for frames, u64 seeds, all 39 effects,
     byte-identical `.ttfx`/HTML exports).
   - `web/site/`: no-build Blood-ink site (`index.html` Explore, `play.html` playground,

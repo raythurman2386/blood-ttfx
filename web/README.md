@@ -28,9 +28,14 @@ long as `.wasm` is served as `application/wasm` and all paths stay under the sit
 ## GitHub Pages
 
 Deployment is static and ready to go: the checked-in `web/site/assets/ttfx_web.wasm`
-means CI does not need the Blood compiler. `.github/workflows/pages.yml` verifies the asset,
-runs `REQUIRE_BRIDGE=1 node tools/web/test_site.mjs`, uploads `web/site` as the Pages artifact
-and deploys it.
+means Pages CI does not need the Blood compiler. `.github/workflows/pages.yml` verifies the
+asset, runs `REQUIRE_BRIDGE=1 node tools/web/test_site.mjs`, uploads `web/site` as the Pages
+artifact and deploys it on `main` using GitHub-hosted `ubuntu-latest` runners.
+
+`.github/workflows/ci.yml` runs on every pull request and push to `main`: a fast `web` job
+(Node 22: site tests + manifest validation) and a `blood` job on `ubuntu-latest` that installs
+the Blood toolchain pinned by `package.lock` plus Clang/lld, then runs `tools/verify.sh` and
+`tools/web/verify_web.sh`.
 
 1. Push the repo to GitHub (`main`).
 2. In **Settings → Pages**, set **Source** to **GitHub Actions** (the workflow also runs on

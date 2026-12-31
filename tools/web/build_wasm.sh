@@ -5,19 +5,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-# This repository requires Blood 0.0.25. If the `blood` on PATH is another
-# version (or missing), prefer the pinned toolchain when it is available.
-if ! command -v blood >/dev/null 2>&1 || ! blood --version 2>/dev/null | grep -q '^blood 0\.0\.25'; then
-  if [ -d /mnt/development/blood-0.0.25-toolchain ]; then
-    export PATH="/mnt/development/blood-0.0.25-toolchain:$PATH"
-  else
-    echo "build_wasm.sh: Blood 0.0.25 not found on PATH or at /mnt/development/blood-0.0.25-toolchain" >&2
-    exit 2
-  fi
-fi
-if [ -z "${BLOOD_CC:-}" ] && [ -x /mnt/development/gk-review/bv-bin/clang ]; then
-  export BLOOD_CC=/mnt/development/gk-review/bv-bin/clang
-fi
+# Prefer the Blood version pinned by package.lock (local dev helper; CI installs it on PATH).
+source tools/web/blood_env.sh
+blood_ensure_pinned
 
 out="web/site/assets/ttfx_web.wasm"
 mkdir -p "$(dirname "$out")"

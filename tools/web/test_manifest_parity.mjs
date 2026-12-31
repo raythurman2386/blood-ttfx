@@ -31,10 +31,17 @@ function ensureNative() {
   if (!env.BLOOD_CC && fs.existsSync('/mnt/development/gk-review/bv-bin/clang')) {
     env.BLOOD_CC = '/mnt/development/gk-review/bv-bin/clang';
   }
+  let want = null;
+  try {
+    const lock = fs.readFileSync(path.join(ROOT, 'package.lock'), 'utf8');
+    const m = /refs\/tags\/v([0-9][0-9.]*)/.exec(lock);
+    if (m) want = m[1];
+  } catch { /* package.lock is optional for ad-hoc runs */ }
   const ver = spawnSync('blood', ['--version'], { env, encoding: 'utf8' });
-  const isPinned = ver.status === 0 && /^blood 0\.0\.25/.test(ver.stdout || '');
-  if (!isPinned && fs.existsSync('/mnt/development/blood-0.0.25-toolchain')) {
-    env.PATH = `/mnt/development/blood-0.0.25-toolchain:${env.PATH || ''}`;
+  const isPinned = ver.status === 0 && (!want || (ver.stdout || '').startsWith(`blood ${want}`));
+  if (!isPinned && want) {
+    const toolchain = `/mnt/development/blood-${want}-toolchain`;
+    if (fs.existsSync(toolchain)) env.PATH = `${toolchain}:${env.PATH || ''}`;
   }
   fs.mkdirSync(path.dirname(NATIVE_PATH), { recursive: true });
   const built = spawnSync(

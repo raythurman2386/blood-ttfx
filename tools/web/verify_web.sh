@@ -6,23 +6,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-# This repository requires Blood 0.0.25. Prefer the pinned toolchain when the
-# `blood` on PATH is another version (or missing).
-if ! command -v blood >/dev/null 2>&1 || ! blood --version 2>/dev/null | grep -q '^blood 0\.0\.25'; then
-  if [ -d /mnt/development/blood-0.0.25-toolchain ]; then
-    export PATH="/mnt/development/blood-0.0.25-toolchain:$PATH"
-  else
-    echo "verify_web.sh: Blood 0.0.25 not found on PATH or at /mnt/development/blood-0.0.25-toolchain" >&2
-    exit 2
-  fi
-fi
-if ! blood --version 2>/dev/null | grep -q '^blood 0\.0\.25'; then
-  echo "verify_web.sh: expected Blood 0.0.25, got: $(blood --version 2>&1 || true)" >&2
-  exit 2
-fi
-if [ -z "${BLOOD_CC:-}" ] && [ -x /mnt/development/gk-review/bv-bin/clang ]; then
-  export BLOOD_CC=/mnt/development/gk-review/bv-bin/clang
-fi
+# Prefer the Blood version pinned by package.lock (local dev helper; CI installs it on PATH).
+source tools/web/blood_env.sh
+blood_ensure_pinned
 
 for tool in blood node python3 wasm-ld; do
   if ! command -v "$tool" >/dev/null 2>&1; then
