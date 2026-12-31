@@ -205,6 +205,10 @@ printf %s 'hello\nworld' | ttfx --seed 42 --canvas-width 80 --canvas-height 24 -
 ```
 
 `--max-frames` is emitted only when `max_frames > 0`; boolean flags are emitted only when true.
+The command expects the `ttfx` CLI on your `PATH`. In this repo the built binary is
+`target/ttfx-blood`; install it as `ttfx` with `./tools/install-cli.sh` (or replace `ttfx`
+with `./target/ttfx-blood` when running from the repo root). `ttfx-screensaver` is a separate
+KDE/Wayland service controller (`start|stop|status|restart|log`), not the effect runner.
 
 ### Embed snippet
 

@@ -73,6 +73,14 @@
     `.foot-meta`, placeholders (6.16–6.40:1); terminal fit formula supports 20–240 cols at
     320–1440 with no clipping/scrollbars; added missing `#presets-note`; coarse touch targets;
     skip links focusable targets; contrast/touch audit items addressed. 29 site tests.
+- CLI install/usability:
+  - Added `tools/install-cli.sh` (installs `target/ttfx-blood` as `$HOME/.local/bin/ttfx`;
+    `--build` rebuilds with the pinned Blood toolchain) so copied website CLI commands work.
+  - Playground/effect docs and `web/README`/root README now note that copied CLI commands
+    expect `ttfx` on `PATH` (or use `./target/ttfx-blood`), and that `ttfx-screensaver` is the
+    KDE/Wayland service controller (`start|stop|status|restart|log`) rather than the effect
+    runner. `ttfx-screensaver` usage text now clarifies this and points to `ttfx <effect>` /
+    `ttfx screensaver`.
 
 ## Unreleased — 2026-12-30
 

@@ -10,7 +10,7 @@ namespace ttfx_screensaver
 
 const VERSION: str = "ttfx-screensaver 0.3.0 (Blood)"
 const UNIT: str = "ttfx-screensaver.service"
-const USAGE: str = "usage: ttfx-screensaver [start|stop|status|restart|log]"
+const USAGE: str = "usage: ttfx-screensaver [start|stop|status|restart|log]\n\nmanages the installed screensaver service. to run an effect or the native screensaver\ndirectly, use `ttfx <effect> ...` or `ttfx screensaver ...` instead."
 
 /// Resolved filesystem locations for the installed screensaver.
 pub struct Paths {
